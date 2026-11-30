@@ -119,15 +119,19 @@ func (t *Table) extractStructFields(sample interface{}, colOffset int, nilTypes 
 		}
 
 		// Handle embedded structs recursively, tracking absolute column offset.
-		if field.Anonymous {
+		fieldType := field.Type
+		if fieldType.Kind() == reflect.Ptr {
+			fieldType = fieldType.Elem()
+		}
+		if field.Anonymous && fieldType.Kind() == reflect.Struct {
 			embedded := fieldValue.Interface()
-			nilEmbedded := fieldValue.Kind() == reflect.Ptr && fieldValue.IsNil() && fieldValue.Type().Elem().Kind() == reflect.Struct
+			nilEmbedded := fieldValue.Kind() == reflect.Ptr && fieldValue.IsNil()
 			if nilEmbedded {
 				if nilTypes[fieldValue.Type()] {
 					continue
 				}
 				nilTypes[fieldValue.Type()] = true
-				embedded = reflect.Zero(fieldValue.Type().Elem()).Interface()
+				embedded = reflect.Zero(fieldType).Interface()
 			}
 			h, val := t.extractStructFields(embedded, colOffset+len(headers), nilTypes)
 			if nilEmbedded {
