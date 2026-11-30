@@ -894,7 +894,16 @@ func (t *Table) printTopBottomCaption(w io.Writer, actualTableWidth int) {
 			}
 			t.logger.Debugf("[printCaption] Line %d: Alignment defaulted to %s based on Spot %v", i, align, t.caption.Spot)
 		}
-		paddedLine := tw.Pad(line, " ", paddingTargetWidth, align)
+		// tw.Pad truncates a line wider than the target width. WrapString keeps
+		// words whole, so a word (or an unbreakable run such as CJK text) wider
+		// than the table stays on one over-long line; padding it here would
+		// silently drop the overflow. Emit such a line unchanged instead.
+		var paddedLine string
+		if twwidth.Width(line) > paddingTargetWidth {
+			paddedLine = line
+		} else {
+			paddedLine = tw.Pad(line, " ", paddingTargetWidth, align)
+		}
 		t.logger.Debugf("[printCaption] Printing line %d: InputLine=%q, Align=%s, PaddingTargetWidth=%d, PaddedLine=%q",
 			i, line, align, paddingTargetWidth, paddedLine)
 		w.Write([]byte(paddedLine))
