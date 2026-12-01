@@ -496,25 +496,37 @@ func TestTwTagSkipDoesNotLeakConfigToNextColumn(t *testing.T) {
 
 func TestStructEmbeddedScalar(t *testing.T) {
 	type AccountID string
-	row := struct {
-		AccountID
-		Balance int
-	}{AccountID: "acct123", Balance: 420}
-
-	var buf bytes.Buffer
-	table := tablewriter.NewTable(&buf)
-	table.Configure(func(cfg *tablewriter.Config) {
-		cfg.Behavior.Structs.AutoHeader = tw.On
-	})
-	if err := table.Append(row); err != nil {
-		t.Fatal(err)
-	}
-	if err := table.Render(); err != nil {
-		t.Fatal(err)
-	}
-	want := "┌───────────┬─────────┐\n│ ACCOUNTID │ BALANCE │\n├───────────┼─────────┤\n│ acct123   │ 420     │\n└───────────┴─────────┘\n"
-	if got := buf.String(); got != want {
-		t.Fatalf("embedded scalar must render as a column:\ngot:\n%swant:\n%s", got, want)
+	accountID := AccountID("acct123")
+	for _, tc := range []struct {
+		name string
+		row  interface{}
+	}{
+		{"value", struct {
+			AccountID
+			Balance int
+		}{AccountID: accountID, Balance: 420}},
+		{"pointer", struct {
+			*AccountID
+			Balance int
+		}{AccountID: &accountID, Balance: 420}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			table := tablewriter.NewTable(&buf)
+			table.Configure(func(cfg *tablewriter.Config) {
+				cfg.Behavior.Structs.AutoHeader = tw.On
+			})
+			if err := table.Append(tc.row); err != nil {
+				t.Fatal(err)
+			}
+			if err := table.Render(); err != nil {
+				t.Fatal(err)
+			}
+			want := "┌───────────┬─────────┐\n│ ACCOUNTID │ BALANCE │\n├───────────┼─────────┤\n│ acct123   │ 420     │\n└───────────┴─────────┘\n"
+			if got := buf.String(); got != want {
+				t.Fatalf("embedded scalar must render as a column:\ngot:\n%swant:\n%s", got, want)
+			}
+		})
 	}
 }
 
