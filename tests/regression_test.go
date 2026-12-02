@@ -2,6 +2,7 @@ package tests
 
 import (
 	"bytes"
+	"fmt"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -10,6 +11,26 @@ import (
 	"github.com/olekukonko/tablewriter/pkg/twwidth"
 	"github.com/olekukonko/tablewriter/tw"
 )
+
+func TestWrapBreakKeepsGraphemes(t *testing.T) {
+	for _, cluster := range []string{"👨‍👩‍👧‍👦", "👍🏽", "🇮🇳", "e\u0301"} {
+		for _, width := range []int{3, 4} {
+			t.Run(fmt.Sprintf("%s/width%d", cluster, width), func(t *testing.T) {
+				var buf bytes.Buffer
+				table := tablewriter.NewTable(&buf, tablewriter.WithRowAutoWrap(tw.WrapBreak), tablewriter.WithRowMaxWidth(width))
+				if err := table.Append([]string{cluster + "abc"}); err != nil {
+					t.Fatal(err)
+				}
+				if err := table.Render(); err != nil {
+					t.Fatal(err)
+				}
+				if !strings.Contains(buf.String(), cluster) {
+					t.Fatalf("grapheme %q was split; table:\n%s", cluster, buf.String())
+				}
+			})
+		}
+	}
+}
 
 // / Regression Test
 // https://github.com/olekukonko/tablewriter/pull/335
