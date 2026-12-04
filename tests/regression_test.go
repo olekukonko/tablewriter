@@ -193,3 +193,50 @@ func TestWrapNormalKeepsMultiByteLastRuneBeforeTrailingSpaces(t *testing.T) {
 		})
 	}
 }
+
+// Regression Test
+// twwarp.WrapString widens its limit to the longest word, so a word wider than
+// a fixed column made WrapNormal build lines wider than the column, and the
+// renderer cut the end of those lines off. Words that do not fit must be split
+// instead, so every character of the cell reaches the output.
+func TestWrapNormalSplitsWordsWiderThanColumn(t *testing.T) {
+	const content = "a very long description text that wraps"
+	columnWidths := tw.NewMapper[int, int]()
+	columnWidths.Set(1, 10)
+
+	configs := map[string]tablewriter.Option{
+		"MaxWidth":      tablewriter.WithMaxWidth(20),
+		"Widths.Global": tablewriter.WithConfig(tablewriter.Config{Widths: tw.CellWidth{Global: 20}}),
+		"Widths.Column": tablewriter.WithConfig(tablewriter.Config{Widths: tw.CellWidth{PerColumn: columnWidths}}),
+		"TrimSpaceOff": tablewriter.WithConfig(tablewriter.Config{
+			Behavior: tw.Behavior{TrimSpace: tw.Off, TrimTab: tw.On},
+			Widths:   tw.CellWidth{PerColumn: columnWidths},
+		}),
+	}
+	for name, opt := range configs {
+		t.Run(name, func(t *testing.T) {
+			var buf bytes.Buffer
+			table := tablewriter.NewTable(&buf, opt)
+			table.Append([]string{"alpha", content})
+			if err := table.Render(); err != nil {
+				t.Fatalf("Render failed: %v", err)
+			}
+
+			var second strings.Builder
+			for _, line := range strings.Split(buf.String(), "\n") {
+				if width := twwidth.Width(line); width > 20 {
+					t.Errorf("rendered line is %d columns wide, exceeding 20: %q", width, line)
+				}
+				cells := strings.Split(strings.Trim(line, "│"), "│")
+				if len(cells) < 2 {
+					continue
+				}
+				second.WriteString(strings.TrimSpace(cells[1]))
+			}
+			want := strings.ReplaceAll(content, " ", "")
+			if got := strings.ReplaceAll(second.String(), " ", ""); got != want {
+				t.Fatalf("cell content was lost: got %q, want %q; table:\n%s", got, want, buf.String())
+			}
+		})
+	}
+}

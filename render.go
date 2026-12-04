@@ -164,6 +164,36 @@ func formatHeaderCellPerRun(cellContent string, sequences []string) string {
 	return sb.String()
 }
 
+// splitLongWords breaks every word of s that is wider than limit into pieces
+// that fit, separated by a space. The whitespace between words is kept as is.
+func splitLongWords(s string, limit int) string {
+	var b strings.Builder
+	word := 0
+	flush := func(end int) {
+		w := s[word:end]
+		for twwidth.Width(w) > limit {
+			runes := []rune(w)
+			n := max(tw.BreakPoint(w, limit), 1)
+			if n >= len(runes) {
+				break
+			}
+			b.WriteString(string(runes[:n]))
+			b.WriteString(tw.Space)
+			w = string(runes[n:])
+		}
+		b.WriteString(w)
+	}
+	for i, r := range s {
+		if unicode.IsSpace(r) {
+			flush(i)
+			b.WriteRune(r)
+			word = i + utf8.RuneLen(r)
+		}
+	}
+	flush(len(s))
+	return b.String()
+}
+
 // prepareContent processes cell content with formatting and wrapping.
 // Parameters include cells to process and config for formatting rules.
 // Returns a slice of string slices representing processed lines.
@@ -236,11 +266,16 @@ func (t *Table) prepareContent(cells []string, config tw.CellConfig, resolvedWid
 			if effectiveContentMaxWidth > 0 {
 				switch config.Formatting.AutoWrap {
 				case tw.WrapNormal:
-					var wrapped []string
+					wrap := twwarp.WrapStringWithSpaces
 					if t.config.Behavior.TrimSpace.Enabled() && t.config.Behavior.TrimTab.Enabled() {
-						wrapped, _ = twwarp.WrapString(line, effectiveContentMaxWidth)
-					} else {
-						wrapped, _ = twwarp.WrapStringWithSpaces(line, effectiveContentMaxWidth)
+						wrap = twwarp.WrapString
+					}
+					wrapped, limit := wrap(line, effectiveContentMaxWidth)
+					if limit > effectiveContentMaxWidth {
+						// A word is wider than the column, so the wrapper widened its
+						// limit and the extra width would be cut off when rendering.
+						// Split the long words and wrap again.
+						wrapped, _ = wrap(splitLongWords(line, effectiveContentMaxWidth), effectiveContentMaxWidth)
 					}
 					finalLinesForCell = append(finalLinesForCell, wrapped...)
 				case tw.WrapTruncate:
