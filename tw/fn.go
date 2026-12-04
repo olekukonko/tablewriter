@@ -9,6 +9,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/clipperhouse/uax29/v2/graphemes"
 	"github.com/olekukonko/tablewriter/pkg/twwidth"
 	// For mathematical operations like ceiling
 	// For string-to-number conversions
@@ -201,8 +202,9 @@ func Min(a, b int) int {
 	return b
 }
 
-// BreakPoint finds the rune index where the display width of a string first exceeds the specified limit.
-// It returns the number of runes if the entire string fits, or 0 if nothing fits.
+// BreakPoint finds a rune index at a grapheme boundary within the display-width limit.
+// It returns all runes if the string fits, or 0 for an empty string or non-positive limit.
+// The first grapheme is included even if it is wider than a positive limit, so callers can advance.
 func BreakPoint(s string, limit int) int {
 	// If limit is 0 or negative, nothing can fit
 	if limit <= 0 {
@@ -218,37 +220,42 @@ func BreakPoint(s string, limit int) int {
 	// string: a line broken in the middle of a colour sequence would carry
 	// half of the sequence to the next line.
 	sequences := escapeSequences(s)
+	text := s
+	if len(sequences) > 0 {
+		text = escapeFilter.ReplaceAllLiteralString(s, "")
+	}
 
 	currentWidth := 0
 	runeCount := 0
-	// Iterate over the string, accumulating display width
-	for i, sequence := 0, 0; i < len(s); {
-		if sequence < len(sequences) && i == sequences[sequence][0] {
-			// Skip the escape sequence: it is not text.
+	i, sequence := 0, 0
+	skipSequences := func() {
+		for sequence < len(sequences) && i == sequences[sequence][0] {
 			runeCount += utf8.RuneCountInString(s[i:sequences[sequence][1]])
 			i = sequences[sequence][1]
 			sequence++
-			continue
 		}
-		r, size := utf8.DecodeRuneInString(s[i:])
-		runeWidth := twwidth.Width(string(r)) // Calculate width of individual rune
-		if currentWidth+runeWidth > limit {
-			// Adding this rune would exceed the limit; breakpoint is before this rune
-			if currentWidth == 0 {
-				// First rune is too wide; allow breaking after it if limit > 0
-				if runeWidth > limit && limit > 0 {
-					return runeCount + 1
-				}
-				return runeCount
-			}
+	}
+	g := graphemes.FromString(text)
+	for g.Next() {
+		skipSequences()
+		cluster := g.Value()
+		width := twwidth.Width(cluster)
+		if currentWidth+width > limit && currentWidth > 0 {
 			return runeCount
 		}
-		currentWidth += runeWidth
-		runeCount++
-		i += size
+		for remaining := len(cluster); remaining > 0; {
+			skipSequences()
+			_, size := utf8.DecodeRuneInString(s[i:])
+			i += size
+			runeCount++
+			remaining -= size
+		}
+		currentWidth += width
+		if currentWidth > limit {
+			return runeCount
+		}
 	}
-
-	// Entire string fits within the limit
+	skipSequences()
 	return runeCount
 }
 

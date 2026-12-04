@@ -260,40 +260,10 @@ func (t *Table) prepareContent(cells []string, config tw.CellConfig, resolvedWid
 					breakCharWidth := twwidth.Width(tw.CharBreak)
 					for twwidth.Width(currentLine) > effectiveContentMaxWidth {
 						targetWidth := max(effectiveContentMaxWidth-breakCharWidth, 0)
-						breakPoint := tw.BreakPoint(currentLine, targetWidth)
+						breakPoint := tw.BreakPoint(currentLine, max(targetWidth, 1))
 						runes := []rune(currentLine)
-						if breakPoint <= 0 || breakPoint > len(runes) {
-							t.logger.Warnf("prepareContent: WrapBreak - Invalid BreakPoint %d for line '%s' at width %d. Attempting manual break.", breakPoint, currentLine, targetWidth)
-							actualBreakRuneCount := 0
-							tempWidth := 0
-							for charIdx, r := range runes {
-								runeStr := string(r)
-								rw := twwidth.Width(runeStr)
-								if tempWidth+rw > targetWidth && charIdx > 0 {
-									break
-								}
-								tempWidth += rw
-								actualBreakRuneCount = charIdx + 1
-								if tempWidth >= targetWidth && charIdx == 0 {
-									break
-								}
-							}
-							if actualBreakRuneCount == 0 && len(runes) > 0 {
-								actualBreakRuneCount = 1
-							}
-							if actualBreakRuneCount > 0 && actualBreakRuneCount <= len(runes) {
-								wrapped = append(wrapped, string(runes[:actualBreakRuneCount])+tw.CharBreak)
-								currentLine = string(runes[actualBreakRuneCount:])
-							} else {
-								t.logger.Warnf("prepareContent: WrapBreak - Cannot break line '%s'. Adding as is.", currentLine)
-								wrapped = append(wrapped, currentLine)
-								currentLine = ""
-								break
-							}
-						} else {
-							wrapped = append(wrapped, string(runes[:breakPoint])+tw.CharBreak)
-							currentLine = string(runes[breakPoint:])
-						}
+						wrapped = append(wrapped, string(runes[:breakPoint])+tw.CharBreak)
+						currentLine = string(runes[breakPoint:])
 					}
 					if twwidth.Width(currentLine) > 0 {
 						wrapped = append(wrapped, currentLine)

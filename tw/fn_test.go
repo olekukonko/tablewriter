@@ -55,6 +55,12 @@ func TestBreakPoint(t *testing.T) {
 		limit    int
 		expected int
 	}{
+		{name: "joined emoji", input: "👨‍👩‍👧‍👦x", limit: 2, expected: 7},
+		{name: "skin tone", input: "👍🏽x", limit: 2, expected: 2},
+		{name: "flag", input: "🇮🇳x", limit: 2, expected: 2},
+		{name: "combining character", input: "e\u0301x", limit: 1, expected: 2},
+		{name: "ANSI inside grapheme", input: "👨\x1b[31m‍👩‍👧‍👦x", limit: 2, expected: 12},
+		{name: "first grapheme exceeds limit", input: "👨‍👩‍👧‍👦x", limit: 1, expected: 7},
 		{
 			name:     "empty string",
 			input:    "",
