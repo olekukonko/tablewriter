@@ -271,6 +271,13 @@ func TestWrapNormalSplitColoredWordStaysBalanced(t *testing.T) {
 			t.Errorf("line %d has unbalanced SGR sequences: %q", i, line)
 		}
 	}
+	// every piece must keep the colour: its own line carries the red open
+	// sequence directly before the piece
+	for _, want := range []string{"ABCDEFGH", "IJKLMNOP", "QRST"} {
+		if !strings.Contains(out, open+want) {
+			t.Errorf("piece %q lost the red SGR sequence: %q", want, out)
+		}
+	}
 	// every letter of the word must survive the split
 	stripped := ansiColorRegex.ReplaceAllString(out, "")
 	for _, want := range []string{"ABCDEFGH", "IJKLMNOP", "QRST"} {
