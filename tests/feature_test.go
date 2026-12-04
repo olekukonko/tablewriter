@@ -89,7 +89,8 @@ func TestBatchGlobalWidthScaling(t *testing.T) {
 	│ Smith │     │ York │
 	│       │     │ City │
 	│ Bob   │ 30  │ Bost │
-	│ Johns │     │      │
+	│ Johns │     │ on   │
+	│ on    │     │      │
 	└───────┴─────┴──────┘
 `
 	if !visualCheck(t, "BatchGlobalWidthScaling", buf.String(), expected) {

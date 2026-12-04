@@ -70,6 +70,7 @@ func TestOceanTableStreaming_Simple(t *testing.T) {
         │ NAME │ AGE │   CITY   │
         ├──────┼─────┼──────────┤
         │ Alic │ 25  │ New York │
+        │ e    │     │          │
         │ Bob  │ 30  │ Boston   │
         └──────┴─────┴──────────┘
 `
