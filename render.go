@@ -166,19 +166,33 @@ func formatHeaderCellPerRun(cellContent string, sequences []string) string {
 
 // splitLongWords breaks every word of s that is wider than limit into pieces
 // that fit, separated by a space. The whitespace between words is kept as is.
+// A word carrying SGR (colour/style) sequences is split so that every piece
+// is balanced: each piece after the first re-opens the sequences that are
+// still in effect at the break, and each piece before the last resets them.
+// Otherwise the colour bleeds over the padding and the border until the
+// reset arrives on a later line.
 func splitLongWords(s string, limit int) string {
 	var b strings.Builder
 	word := 0
 	flush := func(end int) {
 		w := s[word:end]
+		var active []string // SGR sequences in effect at the current break
 		for twwidth.Width(w) > limit {
 			runes := []rune(w)
 			n := max(tw.BreakPoint(w, limit), 1)
 			if n >= len(runes) {
 				break
 			}
-			b.WriteString(string(runes[:n]))
+			chunk := string(runes[:n])
+			active = trackSGR(active, chunk)
+			b.WriteString(chunk)
+			if len(active) > 0 {
+				b.WriteString(ansiReset)
+			}
 			b.WriteString(tw.Space)
+			for _, seq := range active {
+				b.WriteString(seq)
+			}
 			w = string(runes[n:])
 		}
 		b.WriteString(w)
@@ -192,6 +206,27 @@ func splitLongWords(s string, limit int) string {
 	}
 	flush(len(s))
 	return b.String()
+}
+
+// ansiReset closes every SGR attribute.
+const ansiReset = "\x1b[0m"
+
+// trackSGR folds the SGR escape sequences of chunk into the active list: a
+// reset clears it, anything else is appended. Non-SGR sequences (OSC 8
+// hyperlinks and the like) are ignored.
+func trackSGR(active []string, chunk string) []string {
+	for _, loc := range ansiSequenceFilter.FindAllStringIndex(chunk, -1) {
+		seq := chunk[loc[0]:loc[1]]
+		if !strings.HasPrefix(seq, "\x1b[") || !strings.HasSuffix(seq, "m") {
+			continue
+		}
+		if seq == ansiReset || seq == "\x1b[m" {
+			active = nil
+		} else {
+			active = append(active, seq)
+		}
+	}
+	return active
 }
 
 // prepareContent processes cell content with formatting and wrapping.

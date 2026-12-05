@@ -240,3 +240,49 @@ func TestWrapNormalSplitsWordsWiderThanColumn(t *testing.T) {
 		})
 	}
 }
+
+// Regression Test
+// splitLongWords (used by WrapNormal when a word is wider than the column)
+// broke a coloured word into pieces that each lacked either the SGR open or
+// its reset: the colour bled over the padding and the border until the reset
+// arrived on a later line, and the middle pieces lost the colour. Every line
+// of a split coloured word must carry balanced SGR sequences.
+func TestWrapNormalSplitColoredWordStaysBalanced(t *testing.T) {
+	const (
+		open  = "\x1b[31m"
+		reset = "\x1b[0m"
+	)
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf,
+		tablewriter.WithConfig(tablewriter.Config{
+			MaxWidth: 12,
+			Row: tw.CellConfig{
+				Formatting: tw.CellFormatting{AutoWrap: tw.WrapNormal},
+			},
+		}),
+	)
+	table.Append([]string{open + "ABCDEFGHIJKLMNOPQRST" + reset})
+	if err := table.Render(); err != nil {
+		t.Fatalf("render failed: %v", err)
+	}
+	out := buf.String()
+	for i, line := range strings.Split(out, "\n") {
+		if strings.Count(line, open) != strings.Count(line, reset) {
+			t.Errorf("line %d has unbalanced SGR sequences: %q", i, line)
+		}
+	}
+	// every piece must keep the colour: its own line carries the red open
+	// sequence directly before the piece
+	for _, want := range []string{"ABCDEFGH", "IJKLMNOP", "QRST"} {
+		if !strings.Contains(out, open+want) {
+			t.Errorf("piece %q lost the red SGR sequence: %q", want, out)
+		}
+	}
+	// every letter of the word must survive the split
+	stripped := ansiColorRegex.ReplaceAllString(out, "")
+	for _, want := range []string{"ABCDEFGH", "IJKLMNOP", "QRST"} {
+		if !strings.Contains(stripped, want) {
+			t.Errorf("output is missing %q: %q", want, stripped)
+		}
+	}
+}
