@@ -229,6 +229,42 @@ func trackSGR(active []string, chunk string) []string {
 	return active
 }
 
+// balanceWrappedLinks ends an OSC 8 link before the padding and border,
+// then reopens it on the next line with its original parameters and URI.
+func balanceWrappedLinks(lines []string) {
+	var open, end string
+	for i, line := range lines {
+		if open != "" {
+			lines[i] = open + line
+		}
+		if i == len(lines)-1 {
+			break
+		}
+		for _, seq := range ansiSequenceFilter.FindAllString(line, -1) {
+			payload, ok := strings.CutPrefix(seq, "\x1b]8;")
+			if !ok {
+				continue
+			}
+			_, uri, ok := strings.Cut(payload, ";")
+			if !ok {
+				continue
+			}
+			term := "\x1b\\"
+			if strings.HasSuffix(uri, "\x07") {
+				term = "\x07"
+			}
+			if uri == term { // An empty URI ends the link.
+				open = ""
+			} else {
+				open, end = seq, "\x1b]8;;"+term
+			}
+		}
+		if open != "" {
+			lines[i] += end
+		}
+	}
+}
+
 // prepareContent processes cell content with formatting and wrapping.
 // Parameters include cells to process and config for formatting rules.
 // Returns a slice of string slices representing processed lines.
@@ -311,6 +347,9 @@ func (t *Table) prepareContent(cells []string, config tw.CellConfig, resolvedWid
 						// limit and the extra width would be cut off when rendering.
 						// Split the long words and wrap again.
 						wrapped, _ = wrap(splitLongWords(line, effectiveContentMaxWidth), effectiveContentMaxWidth)
+					}
+					if len(wrapped) > 1 && strings.Contains(line, "\x1b]8;") {
+						balanceWrappedLinks(wrapped)
 					}
 					finalLinesForCell = append(finalLinesForCell, wrapped...)
 				case tw.WrapTruncate:
