@@ -530,6 +530,33 @@ func TestStructEmbeddedScalar(t *testing.T) {
 	}
 }
 
+func TestStructUnexportedEmbedded(t *testing.T) {
+	type base struct {
+		ID     int
+		secret string
+	}
+	row := struct {
+		base
+		Name string
+	}{base: base{ID: 7, secret: "x"}, Name: "a"}
+
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf)
+	table.Configure(func(cfg *tablewriter.Config) {
+		cfg.Behavior.Structs.AutoHeader = tw.On
+	})
+	if err := table.Append(row); err != nil {
+		t.Fatal(err)
+	}
+	if err := table.Render(); err != nil {
+		t.Fatal(err)
+	}
+	want := "┌────┬──────┐\n│ ID │ NAME │\n├────┼──────┤\n│ 7  │ a    │\n└────┴──────┘\n"
+	if got := buf.String(); got != want {
+		t.Fatalf("exported fields promoted from an unexported embedded struct must render:\ngot:\n%swant:\n%s", got, want)
+	}
+}
+
 func TestStructSkipsTaggedEmbeddedFields(t *testing.T) {
 	type Hidden struct {
 		Secret string
