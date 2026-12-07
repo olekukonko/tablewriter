@@ -286,3 +286,50 @@ func TestWrapNormalSplitColoredWordStaysBalanced(t *testing.T) {
 		}
 	}
 }
+
+func TestWrapNormalKeepsHyperlinksInsideCells(t *testing.T) {
+	for _, tt := range []struct {
+		name, term, text string
+		pieces, tail     []string
+	}{
+		{"long word", "\x1b\\", "ABCDEFGHIJKLMNOPQRST", []string{"ABCDEFGH", "IJKLMNOP", "QRST"}, nil},
+		{"between words", "\x07", "abcde fghij klmno", []string{"abcde", "fghij", "klmno"}, nil},
+		{"closed at break", "\x1b\\", "ABCDEFGH", []string{"ABCDEFGH"}, []string{"IJKLMNOP", "QRST"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			open := "\x1b]8;id=42;https://example.com/a;b" + tt.term
+			end := "\x1b]8;;" + tt.term
+			var buf bytes.Buffer
+			table := tablewriter.NewTable(&buf, tablewriter.WithConfig(tablewriter.Config{
+				MaxWidth: 12,
+				Row:      tw.CellConfig{Formatting: tw.CellFormatting{AutoWrap: tw.WrapNormal}},
+			}))
+			if err := table.Append([]string{open + tt.text + end + strings.Join(tt.tail, "")}); err != nil {
+				t.Fatal(err)
+			}
+			if err := table.Render(); err != nil {
+				t.Fatal(err)
+			}
+			out := buf.String()
+			if strings.Count(out, open) != len(tt.pieces) || strings.Count(out, end) != len(tt.pieces) {
+				t.Errorf("unexpected hyperlink count: %q", out)
+			}
+			for _, piece := range tt.pieces {
+				if !strings.Contains(out, open+piece+end) {
+					t.Errorf("expected a link around %q only: %q", piece, out)
+				}
+			}
+			if len(tt.tail) > 0 {
+				_, tail, _ := strings.Cut(out, end)
+				if strings.Contains(tail, "\x1b]8;") {
+					t.Errorf("hyperlink reopened after the original close: %q", tail)
+				}
+				for _, piece := range tt.tail {
+					if !strings.Contains(tail, piece) {
+						t.Errorf("missing plain text %q after the link: %q", piece, tail)
+					}
+				}
+			}
+		})
+	}
+}
