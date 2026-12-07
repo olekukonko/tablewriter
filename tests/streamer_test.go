@@ -439,6 +439,7 @@ func TestStreamCustomPadding(t *testing.T) {
 		│>>H…<<<│>>H…<<<│
 		├───────┼───────┤
 		│>>R1C<<│>>R1C<<│
+		│>>1<<<<│>>2<<<<│
 		└───────┴───────┘
 `
 	if !visualCheck(t, "StreamCustomPadding", buf.String(), expected) {
@@ -481,7 +482,9 @@ func TestStreamEmptyCells(t *testing.T) {
         │ H 1  │     │ H 3 │
         ├──────┼─────┼─────┤
         │      │ R1C │     │
+        │      │ 2   │     │
         │ R2C1 │     │ R2C │
+        │      │     │ 3   │
         │      │     │     │
         └──────┴─────┴─────┘
 `
@@ -587,9 +590,10 @@ func TestStreamSlowOutput(t *testing.T) {
 			t.Fatalf("Row %d failed: %v", i, err)
 		}
 
-		lastLine = getLastContentLine(&buf)
-		if !strings.Contains(lastLine, fmt.Sprintf("Row %d", i)) {
-			t.Errorf("Row %d content missing:\nGot: %q", i, lastLine)
+		// The timestamp is wider than the TIMESTAMP column, so the row wraps
+		// onto a second line; look for the row in everything it printed.
+		if !strings.Contains(buf.String(), fmt.Sprintf("Row %d", i)) {
+			t.Errorf("Row %d content missing:\nGot: %q", i, buf.String())
 		}
 		buf.Reset()
 	}

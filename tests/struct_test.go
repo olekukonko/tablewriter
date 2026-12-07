@@ -494,6 +494,69 @@ func TestTwTagSkipDoesNotLeakConfigToNextColumn(t *testing.T) {
 	}
 }
 
+func TestStructEmbeddedScalar(t *testing.T) {
+	type AccountID string
+	accountID := AccountID("acct123")
+	for _, tc := range []struct {
+		name string
+		row  interface{}
+	}{
+		{"value", struct {
+			AccountID
+			Balance int
+		}{AccountID: accountID, Balance: 420}},
+		{"pointer", struct {
+			*AccountID
+			Balance int
+		}{AccountID: &accountID, Balance: 420}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			table := tablewriter.NewTable(&buf)
+			table.Configure(func(cfg *tablewriter.Config) {
+				cfg.Behavior.Structs.AutoHeader = tw.On
+			})
+			if err := table.Append(tc.row); err != nil {
+				t.Fatal(err)
+			}
+			if err := table.Render(); err != nil {
+				t.Fatal(err)
+			}
+			want := "┌───────────┬─────────┐\n│ ACCOUNTID │ BALANCE │\n├───────────┼─────────┤\n│ acct123   │ 420     │\n└───────────┴─────────┘\n"
+			if got := buf.String(); got != want {
+				t.Fatalf("embedded scalar must render as a column:\ngot:\n%swant:\n%s", got, want)
+			}
+		})
+	}
+}
+
+func TestStructUnexportedEmbedded(t *testing.T) {
+	type base struct {
+		ID     int
+		secret string
+	}
+	row := struct {
+		base
+		Name string
+	}{base: base{ID: 7, secret: "x"}, Name: "a"}
+
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf)
+	table.Configure(func(cfg *tablewriter.Config) {
+		cfg.Behavior.Structs.AutoHeader = tw.On
+	})
+	if err := table.Append(row); err != nil {
+		t.Fatal(err)
+	}
+	if err := table.Render(); err != nil {
+		t.Fatal(err)
+	}
+	want := "┌────┬──────┐\n│ ID │ NAME │\n├────┼──────┤\n│ 7  │ a    │\n└────┴──────┘\n"
+	if got := buf.String(); got != want {
+		t.Fatalf("exported fields promoted from an unexported embedded struct must render:\ngot:\n%swant:\n%s", got, want)
+	}
+}
+
 func TestStructSkipsTaggedEmbeddedFields(t *testing.T) {
 	type Hidden struct {
 		Secret string

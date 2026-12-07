@@ -2,6 +2,7 @@ package tests
 
 import (
 	"bytes"
+	"fmt"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -10,6 +11,26 @@ import (
 	"github.com/olekukonko/tablewriter/pkg/twwidth"
 	"github.com/olekukonko/tablewriter/tw"
 )
+
+func TestWrapBreakKeepsGraphemes(t *testing.T) {
+	for _, cluster := range []string{"👨‍👩‍👧‍👦", "👍🏽", "🇮🇳", "e\u0301"} {
+		for _, width := range []int{3, 4} {
+			t.Run(fmt.Sprintf("%s/width%d", cluster, width), func(t *testing.T) {
+				var buf bytes.Buffer
+				table := tablewriter.NewTable(&buf, tablewriter.WithRowAutoWrap(tw.WrapBreak), tablewriter.WithRowMaxWidth(width))
+				if err := table.Append([]string{cluster + "abc"}); err != nil {
+					t.Fatal(err)
+				}
+				if err := table.Render(); err != nil {
+					t.Fatal(err)
+				}
+				if !strings.Contains(buf.String(), cluster) {
+					t.Fatalf("grapheme %q was split; table:\n%s", cluster, buf.String())
+				}
+			})
+		}
+	}
+}
 
 // / Regression Test
 // https://github.com/olekukonko/tablewriter/pull/335
@@ -170,5 +191,98 @@ func TestWrapNormalKeepsMultiByteLastRuneBeforeTrailingSpaces(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Regression Test
+// twwarp.WrapString widens its limit to the longest word, so a word wider than
+// a fixed column made WrapNormal build lines wider than the column, and the
+// renderer cut the end of those lines off. Words that do not fit must be split
+// instead, so every character of the cell reaches the output.
+func TestWrapNormalSplitsWordsWiderThanColumn(t *testing.T) {
+	const content = "a very long description text that wraps"
+	columnWidths := tw.NewMapper[int, int]()
+	columnWidths.Set(1, 10)
+
+	configs := map[string]tablewriter.Option{
+		"MaxWidth":      tablewriter.WithMaxWidth(20),
+		"Widths.Global": tablewriter.WithConfig(tablewriter.Config{Widths: tw.CellWidth{Global: 20}}),
+		"Widths.Column": tablewriter.WithConfig(tablewriter.Config{Widths: tw.CellWidth{PerColumn: columnWidths}}),
+		"TrimSpaceOff": tablewriter.WithConfig(tablewriter.Config{
+			Behavior: tw.Behavior{TrimSpace: tw.Off, TrimTab: tw.On},
+			Widths:   tw.CellWidth{PerColumn: columnWidths},
+		}),
+	}
+	for name, opt := range configs {
+		t.Run(name, func(t *testing.T) {
+			var buf bytes.Buffer
+			table := tablewriter.NewTable(&buf, opt)
+			table.Append([]string{"alpha", content})
+			if err := table.Render(); err != nil {
+				t.Fatalf("Render failed: %v", err)
+			}
+
+			var second strings.Builder
+			for _, line := range strings.Split(buf.String(), "\n") {
+				if width := twwidth.Width(line); width > 20 {
+					t.Errorf("rendered line is %d columns wide, exceeding 20: %q", width, line)
+				}
+				cells := strings.Split(strings.Trim(line, "│"), "│")
+				if len(cells) < 2 {
+					continue
+				}
+				second.WriteString(strings.TrimSpace(cells[1]))
+			}
+			want := strings.ReplaceAll(content, " ", "")
+			if got := strings.ReplaceAll(second.String(), " ", ""); got != want {
+				t.Fatalf("cell content was lost: got %q, want %q; table:\n%s", got, want, buf.String())
+			}
+		})
+	}
+}
+
+// Regression Test
+// splitLongWords (used by WrapNormal when a word is wider than the column)
+// broke a coloured word into pieces that each lacked either the SGR open or
+// its reset: the colour bled over the padding and the border until the reset
+// arrived on a later line, and the middle pieces lost the colour. Every line
+// of a split coloured word must carry balanced SGR sequences.
+func TestWrapNormalSplitColoredWordStaysBalanced(t *testing.T) {
+	const (
+		open  = "\x1b[31m"
+		reset = "\x1b[0m"
+	)
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf,
+		tablewriter.WithConfig(tablewriter.Config{
+			MaxWidth: 12,
+			Row: tw.CellConfig{
+				Formatting: tw.CellFormatting{AutoWrap: tw.WrapNormal},
+			},
+		}),
+	)
+	table.Append([]string{open + "ABCDEFGHIJKLMNOPQRST" + reset})
+	if err := table.Render(); err != nil {
+		t.Fatalf("render failed: %v", err)
+	}
+	out := buf.String()
+	for i, line := range strings.Split(out, "\n") {
+		if strings.Count(line, open) != strings.Count(line, reset) {
+			t.Errorf("line %d has unbalanced SGR sequences: %q", i, line)
+		}
+	}
+	// every piece must keep the colour: its own line carries the red open
+	// sequence directly before the piece
+	for _, want := range []string{"ABCDEFGH", "IJKLMNOP", "QRST"} {
+		if !strings.Contains(out, open+want) {
+			t.Errorf("piece %q lost the red SGR sequence: %q", want, out)
+		}
+	}
+	// every letter of the word must survive the split
+	stripped := ansiColorRegex.ReplaceAllString(out, "")
+	for _, want := range []string{"ABCDEFGH", "IJKLMNOP", "QRST"} {
+		if !strings.Contains(stripped, want) {
+			t.Errorf("output is missing %q: %q", want, stripped)
+		}
 	}
 }

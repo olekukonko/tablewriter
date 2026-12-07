@@ -51,13 +51,16 @@ func (t *Table) extractFieldsAndValuesFromStruct(sample interface{}) ([]string, 
 // first field, used to keep embedded structs' per-column config (alignment,
 // width, padding) addressed correctly within the parent's column layout.
 func (t *Table) extractFieldsAndValuesFromStructWithOffset(sample interface{}, colOffset int) ([]string, []string) {
-	return t.extractStructFields(sample, colOffset, make(map[reflect.Type]bool))
+	return t.extractStructFields(reflect.ValueOf(sample), colOffset, make(map[reflect.Type]bool))
 }
 
 // nilTypes prevents recursive embedded pointer types from expanding forever
 // when their missing values are replaced with zero structs for the schema.
-func (t *Table) extractStructFields(sample interface{}, colOffset int, nilTypes map[reflect.Type]bool) ([]string, []string) {
-	v := reflect.ValueOf(sample)
+// It works on reflect.Value rather than interface{} so that an unexported
+// embedded struct can be walked: its exported fields are promoted and can be
+// read, even though the embedded value itself cannot be turned into an
+// interface.
+func (t *Table) extractStructFields(v reflect.Value, colOffset int, nilTypes map[reflect.Type]bool) ([]string, []string) {
 	if v.Kind() == reflect.Ptr {
 		if v.IsNil() {
 			return nil, nil
@@ -84,8 +87,10 @@ func (t *Table) extractStructFields(sample interface{}, colOffset int, nilTypes 
 		field := typ.Field(i)
 		fieldValue := v.Field(i)
 
-		// Skip unexported fields
-		if field.PkgPath != "" {
+		// Skip unexported fields, except embedded structs whose exported
+		// fields are promoted (as encoding/json does). Embedded pointers to
+		// unexported structs stay skipped: their fields cannot be read.
+		if field.PkgPath != "" && !(field.Anonymous && field.Type.Kind() == reflect.Struct) {
 			continue
 		}
 
@@ -119,15 +124,19 @@ func (t *Table) extractStructFields(sample interface{}, colOffset int, nilTypes 
 		}
 
 		// Handle embedded structs recursively, tracking absolute column offset.
-		if field.Anonymous {
-			embedded := fieldValue.Interface()
-			nilEmbedded := fieldValue.Kind() == reflect.Ptr && fieldValue.IsNil() && fieldValue.Type().Elem().Kind() == reflect.Struct
+		fieldType := field.Type
+		if fieldType.Kind() == reflect.Ptr {
+			fieldType = fieldType.Elem()
+		}
+		if field.Anonymous && fieldType.Kind() == reflect.Struct {
+			embedded := fieldValue
+			nilEmbedded := fieldValue.Kind() == reflect.Ptr && fieldValue.IsNil()
 			if nilEmbedded {
 				if nilTypes[fieldValue.Type()] {
 					continue
 				}
 				nilTypes[fieldValue.Type()] = true
-				embedded = reflect.Zero(fieldValue.Type().Elem()).Interface()
+				embedded = reflect.Zero(fieldType)
 			}
 			h, val := t.extractStructFields(embedded, colOffset+len(headers), nilTypes)
 			if nilEmbedded {

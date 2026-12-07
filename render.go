@@ -2,6 +2,7 @@ package tablewriter
 
 import (
 	"io"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -93,6 +94,141 @@ func isWordRune(r rune) bool {
 	return unicode.IsLetter(r) || unicode.IsDigit(r)
 }
 
+// ansiSequenceFilter matches the ANSI escape sequences that take no width.
+// It is compiled once, because twwidth.Filter compiles a new one on every call.
+var ansiSequenceFilter = twwidth.Filter()
+
+// ansiPlaceholderStart and ansiPlaceholderEnd bracket the placeholders that
+// stand in for ANSI escape sequences while header auto-formatting runs.
+// Private-use runes have no case mapping, are neither letters nor digits,
+// and are never '_' or '.', so they pass through SplitCamelCase,
+// joinCaseWords and Title unchanged and are never split apart.
+const (
+	ansiPlaceholderStart = '\uE000'
+	ansiPlaceholderEnd   = '\uE001'
+)
+
+// formatHeaderCell applies the header auto-formatting pipeline (camel-case
+// splitting and title casing) to the visible text of cellContent, leaving
+// any ANSI escape sequences byte-for-byte unchanged. Running the pipeline
+// over the raw bytes would split inside sequences (digit-to-letter
+// transitions) and uppercase their terminating byte, corrupting e.g.
+// "\x1b[31m" into "\x1b[31 M".
+func formatHeaderCell(cellContent string) string {
+	if !strings.Contains(cellContent, "\x1b") {
+		return tw.Title(joinCaseWords(tw.SplitCamelCase(cellContent)))
+	}
+	sequences := ansiSequenceFilter.FindAllString(cellContent, -1)
+	if len(sequences) == 0 {
+		return tw.Title(joinCaseWords(tw.SplitCamelCase(cellContent)))
+	}
+	// The placeholder scheme collides with user text that already contains
+	// the private-use bracket runes; fall back to formatting each visible
+	// run separately in that (vanishingly rare) case.
+	if strings.ContainsAny(cellContent, string([]rune{ansiPlaceholderStart, ansiPlaceholderEnd})) {
+		return formatHeaderCellPerRun(cellContent, sequences)
+	}
+	placeholder := func(i int) string {
+		return string(ansiPlaceholderStart) + strconv.Itoa(i) + string(ansiPlaceholderEnd)
+	}
+	index := 0
+	masked := ansiSequenceFilter.ReplaceAllStringFunc(cellContent, func(string) string {
+		ph := placeholder(index)
+		index++
+		return ph
+	})
+	formatted := tw.Title(joinCaseWords(tw.SplitCamelCase(masked)))
+	for i, seq := range sequences {
+		formatted = strings.Replace(formatted, placeholder(i), seq, 1)
+	}
+	return formatted
+}
+
+// formatHeaderCellPerRun formats each visible run between ANSI escape
+// sequences separately, leaving the sequences untouched. It is only the
+// fallback for input that already contains the placeholder runes.
+func formatHeaderCellPerRun(cellContent string, sequences []string) string {
+	var sb strings.Builder
+	prev := 0
+	locs := ansiSequenceFilter.FindAllStringIndex(cellContent, -1)
+	for _, loc := range locs {
+		if loc[0] > prev {
+			sb.WriteString(tw.Title(joinCaseWords(tw.SplitCamelCase(cellContent[prev:loc[0]]))))
+		}
+		sb.WriteString(cellContent[loc[0]:loc[1]])
+		prev = loc[1]
+	}
+	if prev < len(cellContent) {
+		sb.WriteString(tw.Title(joinCaseWords(tw.SplitCamelCase(cellContent[prev:]))))
+	}
+	return sb.String()
+}
+
+// splitLongWords breaks every word of s that is wider than limit into pieces
+// that fit, separated by a space. The whitespace between words is kept as is.
+// A word carrying SGR (colour/style) sequences is split so that every piece
+// is balanced: each piece after the first re-opens the sequences that are
+// still in effect at the break, and each piece before the last resets them.
+// Otherwise the colour bleeds over the padding and the border until the
+// reset arrives on a later line.
+func splitLongWords(s string, limit int) string {
+	var b strings.Builder
+	word := 0
+	flush := func(end int) {
+		w := s[word:end]
+		var active []string // SGR sequences in effect at the current break
+		for twwidth.Width(w) > limit {
+			runes := []rune(w)
+			n := max(tw.BreakPoint(w, limit), 1)
+			if n >= len(runes) {
+				break
+			}
+			chunk := string(runes[:n])
+			active = trackSGR(active, chunk)
+			b.WriteString(chunk)
+			if len(active) > 0 {
+				b.WriteString(ansiReset)
+			}
+			b.WriteString(tw.Space)
+			for _, seq := range active {
+				b.WriteString(seq)
+			}
+			w = string(runes[n:])
+		}
+		b.WriteString(w)
+	}
+	for i, r := range s {
+		if unicode.IsSpace(r) {
+			flush(i)
+			b.WriteRune(r)
+			word = i + utf8.RuneLen(r)
+		}
+	}
+	flush(len(s))
+	return b.String()
+}
+
+// ansiReset closes every SGR attribute.
+const ansiReset = "\x1b[0m"
+
+// trackSGR folds the SGR escape sequences of chunk into the active list: a
+// reset clears it, anything else is appended. Non-SGR sequences (OSC 8
+// hyperlinks and the like) are ignored.
+func trackSGR(active []string, chunk string) []string {
+	for _, loc := range ansiSequenceFilter.FindAllStringIndex(chunk, -1) {
+		seq := chunk[loc[0]:loc[1]]
+		if !strings.HasPrefix(seq, "\x1b[") || !strings.HasSuffix(seq, "m") {
+			continue
+		}
+		if seq == ansiReset || seq == "\x1b[m" {
+			active = nil
+		} else {
+			active = append(active, seq)
+		}
+	}
+	return active
+}
+
 // prepareContent processes cell content with formatting and wrapping.
 // Parameters include cells to process and config for formatting rules.
 // Returns a slice of string slices representing processed lines.
@@ -156,9 +292,7 @@ func (t *Table) prepareContent(cells []string, config tw.CellConfig, resolvedWid
 		effectiveContentMaxWidth := t.calculateContentMaxWidth(i, config, padLeftWidth, padRightWidth, effectiveNumCols, resolvedWidths)
 
 		if config.Formatting.AutoFormat.Enabled() {
-			cellContent = tw.TransformExcludingANSI(cellContent, func(segment string) string {
-				return tw.Title(joinCaseWords(tw.SplitCamelCase(segment)))
-			})
+			cellContent = formatHeaderCell(cellContent)
 		}
 
 		lines := strings.Split(cellContent, "\n")
@@ -167,11 +301,16 @@ func (t *Table) prepareContent(cells []string, config tw.CellConfig, resolvedWid
 			if effectiveContentMaxWidth > 0 {
 				switch config.Formatting.AutoWrap {
 				case tw.WrapNormal:
-					var wrapped []string
+					wrap := twwarp.WrapStringWithSpaces
 					if t.config.Behavior.TrimSpace.Enabled() && t.config.Behavior.TrimTab.Enabled() {
-						wrapped, _ = twwarp.WrapString(line, effectiveContentMaxWidth)
-					} else {
-						wrapped, _ = twwarp.WrapStringWithSpaces(line, effectiveContentMaxWidth)
+						wrap = twwarp.WrapString
+					}
+					wrapped, limit := wrap(line, effectiveContentMaxWidth)
+					if limit > effectiveContentMaxWidth {
+						// A word is wider than the column, so the wrapper widened its
+						// limit and the extra width would be cut off when rendering.
+						// Split the long words and wrap again.
+						wrapped, _ = wrap(splitLongWords(line, effectiveContentMaxWidth), effectiveContentMaxWidth)
 					}
 					finalLinesForCell = append(finalLinesForCell, wrapped...)
 				case tw.WrapTruncate:
@@ -191,40 +330,10 @@ func (t *Table) prepareContent(cells []string, config tw.CellConfig, resolvedWid
 					breakCharWidth := twwidth.Width(tw.CharBreak)
 					for twwidth.Width(currentLine) > effectiveContentMaxWidth {
 						targetWidth := max(effectiveContentMaxWidth-breakCharWidth, 0)
-						breakPoint := tw.BreakPoint(currentLine, targetWidth)
+						breakPoint := tw.BreakPoint(currentLine, max(targetWidth, 1))
 						runes := []rune(currentLine)
-						if breakPoint <= 0 || breakPoint > len(runes) {
-							t.logger.Warnf("prepareContent: WrapBreak - Invalid BreakPoint %d for line '%s' at width %d. Attempting manual break.", breakPoint, currentLine, targetWidth)
-							actualBreakRuneCount := 0
-							tempWidth := 0
-							for charIdx, r := range runes {
-								runeStr := string(r)
-								rw := twwidth.Width(runeStr)
-								if tempWidth+rw > targetWidth && charIdx > 0 {
-									break
-								}
-								tempWidth += rw
-								actualBreakRuneCount = charIdx + 1
-								if tempWidth >= targetWidth && charIdx == 0 {
-									break
-								}
-							}
-							if actualBreakRuneCount == 0 && len(runes) > 0 {
-								actualBreakRuneCount = 1
-							}
-							if actualBreakRuneCount > 0 && actualBreakRuneCount <= len(runes) {
-								wrapped = append(wrapped, string(runes[:actualBreakRuneCount])+tw.CharBreak)
-								currentLine = string(runes[actualBreakRuneCount:])
-							} else {
-								t.logger.Warnf("prepareContent: WrapBreak - Cannot break line '%s'. Adding as is.", currentLine)
-								wrapped = append(wrapped, currentLine)
-								currentLine = ""
-								break
-							}
-						} else {
-							wrapped = append(wrapped, string(runes[:breakPoint])+tw.CharBreak)
-							currentLine = string(runes[breakPoint:])
-						}
+						wrapped = append(wrapped, string(runes[:breakPoint])+tw.CharBreak)
+						currentLine = string(runes[breakPoint:])
 					}
 					if twwidth.Width(currentLine) > 0 {
 						wrapped = append(wrapped, currentLine)
