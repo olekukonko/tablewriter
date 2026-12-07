@@ -289,12 +289,12 @@ func TestWrapNormalSplitColoredWordStaysBalanced(t *testing.T) {
 
 func TestWrapNormalKeepsHyperlinksInsideCells(t *testing.T) {
 	for _, tt := range []struct {
-		name, term, text, tail string
-		pieces                 []string
+		name, term, text string
+		pieces, tail     []string
 	}{
-		{"long word", "\x1b\\", "ABCDEFGHIJKLMNOPQRST", "", []string{"ABCDEFGH", "IJKLMNOP", "QRST"}},
-		{"between words", "\x07", "abcde fghij klmno", "", []string{"abcde", "fghij", "klmno"}},
-		{"closed at break", "\x1b\\", "ABCDEFGH", "IJKLMNOPQRST", []string{"ABCDEFGH"}},
+		{"long word", "\x1b\\", "ABCDEFGHIJKLMNOPQRST", []string{"ABCDEFGH", "IJKLMNOP", "QRST"}, nil},
+		{"between words", "\x07", "abcde fghij klmno", []string{"abcde", "fghij", "klmno"}, nil},
+		{"closed at break", "\x1b\\", "ABCDEFGH", []string{"ABCDEFGH"}, []string{"IJKLMNOP", "QRST"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			open := "\x1b]8;id=42;https://example.com/a;b" + tt.term
@@ -304,7 +304,7 @@ func TestWrapNormalKeepsHyperlinksInsideCells(t *testing.T) {
 				MaxWidth: 12,
 				Row:      tw.CellConfig{Formatting: tw.CellFormatting{AutoWrap: tw.WrapNormal}},
 			}))
-			if err := table.Append([]string{open + tt.text + end + tt.tail}); err != nil {
+			if err := table.Append([]string{open + tt.text + end + strings.Join(tt.tail, "")}); err != nil {
 				t.Fatal(err)
 			}
 			if err := table.Render(); err != nil {
@@ -317,6 +317,17 @@ func TestWrapNormalKeepsHyperlinksInsideCells(t *testing.T) {
 			for _, piece := range tt.pieces {
 				if !strings.Contains(out, open+piece+end) {
 					t.Errorf("expected a link around %q only: %q", piece, out)
+				}
+			}
+			if len(tt.tail) > 0 {
+				_, tail, _ := strings.Cut(out, end)
+				if strings.Contains(tail, "\x1b]8;") {
+					t.Errorf("hyperlink reopened after the original close: %q", tail)
+				}
+				for _, piece := range tt.tail {
+					if !strings.Contains(tail, piece) {
+						t.Errorf("missing plain text %q after the link: %q", piece, tail)
+					}
 				}
 			}
 		})
