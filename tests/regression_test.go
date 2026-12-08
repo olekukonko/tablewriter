@@ -195,6 +195,56 @@ func TestWrapNormalKeepsMultiByteLastRuneBeforeTrailingSpaces(t *testing.T) {
 }
 
 // Regression Test
+// #380 balanced the SGR sequences only when WrapNormal splits a single word
+// that is wider than the column. The ordinary word-boundary wrap and the
+// WrapBreak path had no such balancing: a colour opened on one line was
+// never closed on that line, so it bled over the padding and the border
+// until the reset arrived on a later line, and the continuation lines lost
+// the colour altogether. Every wrapped line must carry balanced SGR
+// sequences, whatever wrapped it.
+func TestWrapNormalAndBreakKeepSGRBalanced(t *testing.T) {
+	const (
+		open  = "\x1b[31m"
+		reset = "\x1b[0m"
+	)
+	for _, tt := range []struct {
+		name    string
+		wrap    int
+		content string
+		pieces  []string
+	}{
+		{"WrapNormal word boundary", tw.WrapNormal, open + "first second third" + reset + " tail", []string{"first", "second", "third"}},
+		{"WrapBreak long word", tw.WrapBreak, open + "ABCDEFGHIJKLMNOPQRST" + reset, []string{"ABCDEFG", "HIJKLMN", "OPQRST"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			table := tablewriter.NewTable(&buf,
+				tablewriter.WithConfig(tablewriter.Config{
+					MaxWidth: 12,
+					Row:      tw.CellConfig{Formatting: tw.CellFormatting{AutoWrap: tt.wrap}},
+				}),
+			)
+			table.Append([]string{tt.content})
+			if err := table.Render(); err != nil {
+				t.Fatalf("render failed: %v", err)
+			}
+			out := buf.String()
+			for i, line := range strings.Split(out, "\n") {
+				if strings.Count(line, open) != strings.Count(line, reset) {
+					t.Errorf("line %d has unbalanced SGR sequences: %q", i, line)
+				}
+			}
+			// every wrapped piece must keep the colour
+			for _, want := range tt.pieces {
+				if !strings.Contains(out, open+want) {
+					t.Errorf("piece %q lost the red SGR sequence: %q", want, out)
+				}
+			}
+		})
+	}
+}
+
+// Regression Test
 // twwarp.WrapString widens its limit to the longest word, so a word wider than
 // a fixed column made WrapNormal build lines wider than the column, and the
 // renderer cut the end of those lines off. Words that do not fit must be split

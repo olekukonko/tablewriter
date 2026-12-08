@@ -229,6 +229,28 @@ func trackSGR(active []string, chunk string) []string {
 	return active
 }
 
+// balanceWrappedSGR ends the SGR sequences still in effect at the end of a
+// wrapped line before the padding and border, then reopens them on the next
+// line, so a colour opened on one line neither bleeds into the border nor is
+// lost on the continuation lines. It mirrors balanceWrappedLinks for SGR
+// sequences and reuses trackSGR, so a line splitLongWords already balanced
+// is left untouched. The last line is left as written: an SGR sequence the
+// cell itself never closes is the caller's, not the wrapper's.
+func balanceWrappedSGR(lines []string) {
+	var active []string
+	for i, line := range lines {
+		if len(active) > 0 {
+			lines[i] = strings.Join(active, "") + line
+		}
+		// Fold only the line as written, not the sequences just prepended,
+		// or they would be counted twice.
+		active = trackSGR(active, line)
+		if len(active) > 0 && i < len(lines)-1 {
+			lines[i] += ansiReset
+		}
+	}
+}
+
 // balanceWrappedLinks ends an OSC 8 link before the padding and border,
 // then reopens it on the next line with its original parameters and URI.
 func balanceWrappedLinks(lines []string) {
@@ -351,6 +373,9 @@ func (t *Table) prepareContent(cells []string, config tw.CellConfig, resolvedWid
 					if len(wrapped) > 1 && strings.Contains(line, "\x1b]8;") {
 						balanceWrappedLinks(wrapped)
 					}
+					if len(wrapped) > 1 {
+						balanceWrappedSGR(wrapped)
+					}
 					finalLinesForCell = append(finalLinesForCell, wrapped...)
 				case tw.WrapTruncate:
 					if twwidth.Width(line) > effectiveContentMaxWidth {
@@ -376,6 +401,9 @@ func (t *Table) prepareContent(cells []string, config tw.CellConfig, resolvedWid
 					}
 					if twwidth.Width(currentLine) > 0 {
 						wrapped = append(wrapped, currentLine)
+					}
+					if len(wrapped) > 1 {
+						balanceWrappedSGR(wrapped)
 					}
 					if len(wrapped) == 0 && twwidth.Width(line) > 0 && len(finalLinesForCell) == 0 {
 						finalLinesForCell = append(finalLinesForCell, line)
