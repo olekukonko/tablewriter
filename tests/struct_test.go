@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -737,5 +738,25 @@ func TestStructSQLNullNumericTypes(t *testing.T) {
 `
 	if !visualCheck(t, "StructSQLNullNumericTypes", buf.String(), expected) {
 		t.Log(table.Debug())
+	}
+}
+
+func TestStructTagPaddingOneSideKeepsOtherSide(t *testing.T) {
+	type Row struct {
+		Left  string `tw:"pad_left=>"`
+		Right string `tw:"pad_right=<"`
+	}
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf)
+	if err := table.Append(Row{Left: "aaaa", Right: "bbbb"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := table.Render(); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"│>aaaa │", "│ bbbb<│"} {
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("missing %q in output:\n%s", want, buf.String())
+		}
 	}
 }
