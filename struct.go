@@ -347,6 +347,12 @@ func (t *Table) setTwColumnPadding(colIdx int, padStr string, isLeft bool) {
 			p.PerColumn = append(p.PerColumn, tw.Padding{})
 		}
 
+		// Overwrite below makes empty sides literal, so a column without
+		// its own padding must start from the section default.
+		if !p.PerColumn[colIdx].Paddable() {
+			p.PerColumn[colIdx] = p.Global
+		}
+
 		if isLeft {
 			p.PerColumn[colIdx].Left = padStr
 		} else {
