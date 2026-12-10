@@ -199,7 +199,9 @@ func (t *Table) Append(rows ...interface{}) error {
 	}
 
 	// Batch Mode Logic
-	t.logger.Debugf("Append (Batch) received %d arguments: %v", len(rows), rows)
+	if t.logger.Enabled() {
+		t.logger.Debugf("Append (Batch) received %d arguments: %v", len(rows), rows)
+	}
 
 	var cellsSource interface{}
 	if len(rows) == 1 {
@@ -955,7 +957,9 @@ func (t *Table) prepareFooter(ctx *renderContext, mctx *mergeContext) {
 // Parameters include content, config, and position (Header, Row, Footer).
 // Returns processed lines, merge states, and horizontal merge map.
 func (t *Table) prepareWithMerges(content [][]string, config tw.CellConfig, position tw.Position) ([][]string, map[int]tw.MergeState, map[int]bool) {
-	t.logger.Debugf("PrepareWithMerges START: position=%s, mergeMode=%d", position, config.Formatting.MergeMode)
+	if t.logger.Enabled() {
+		t.logger.Debugf("PrepareWithMerges START: position=%s, mergeMode=%d", position, config.Formatting.MergeMode)
+	}
 	if len(content) == 0 {
 		t.logger.Debugf("PrepareWithMerges END: No content.")
 		return content, nil, nil
@@ -1148,12 +1152,14 @@ func (t *Table) prepareWithMerges(content [][]string, config tw.CellConfig, posi
 		}
 	}
 
-	t.logger.Debugf("PrepareWithMerges END: position=%s, lines=%d, mergeMapH: %v", position, len(result), func() map[int]tw.MergeStateOption {
-		m := make(map[int]tw.MergeStateOption)
-		for k, v := range mergeMap {
-			m[k] = v.Horizontal
-		}
-		return m
-	}())
+	if t.logger.Enabled() {
+		t.logger.Debugf("PrepareWithMerges END: position=%s, lines=%d, mergeMapH: %v", position, len(result), func() map[int]tw.MergeStateOption {
+			m := make(map[int]tw.MergeStateOption)
+			for k, v := range mergeMap {
+				m[k] = v.Horizontal
+			}
+			return m
+		}())
+	}
 	return result, mergeMap, horzMergeMap
 }

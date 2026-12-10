@@ -270,6 +270,7 @@ func (f *Blueprint) Start(w io.Writer) error {
 
 // formatCell formats a cell's content with specified width, padding, and alignment, returning an empty string if width is non-positive.
 func (f *Blueprint) formatCell(content string, width int, padding tw.Padding, align tw.Align) string {
+	debug := f.logger.Enabled()
 	if width <= 0 {
 		return tw.Empty
 	}
@@ -327,7 +328,9 @@ func (f *Blueprint) formatCell(content string, width int, padding tw.Padding, al
 				padChar = tw.Space
 			}
 			result.WriteString(tw.PadRight(tw.Empty, padChar, rightPaddingWidth))
-			f.logger.Debugf("Applied right padding: '%s' for %d width", padChar, rightPaddingWidth)
+			if debug {
+				f.logger.Debugf("Applied right padding: '%s' for %d width", padChar, rightPaddingWidth)
+			}
 		}
 	case tw.AlignRight:
 		leftPaddingWidth = totalPaddingWidth - padRightWidth
@@ -390,17 +393,20 @@ func (f *Blueprint) formatCell(content string, width int, padding tw.Padding, al
 	}
 
 	// Log warning if final width doesn't match target
-	if f.logger.Enabled() && twwidth.Width(output) != width {
+	if debug && twwidth.Width(output) != width {
 		f.logger.Debugf("formatCell Warning: Final width %d does not match target %d for result '%s'",
 			twwidth.Width(output), width, output)
 	}
 
-	f.logger.Debugf("Formatted cell final result: '%s' (target width %d)", output, width)
+	if debug {
+		f.logger.Debugf("Formatted cell final result: '%s' (target width %d)", output, width)
+	}
 	return output
 }
 
 // renderLine renders a single line (header, row, or footer) with borders, separators, and merge handling.
 func (f *Blueprint) renderLine(ctx tw.Formatting) {
+	debug := f.logger.Enabled()
 	// Get sorted column indices
 	sortedKeys := ctx.Row.Widths.SortedKeys()
 	numCols := 0
@@ -424,7 +430,9 @@ func (f *Blueprint) renderLine(ctx tw.Formatting) {
 	if prefix != tw.Empty {
 		output.WriteString(prefix)
 		totalLineWidth += twwidth.Width(prefix)
-		f.logger.Debugf("renderLine: Prefix='%s' (f.width %d)", prefix, twwidth.Width(prefix))
+		if debug {
+			f.logger.Debugf("renderLine: Prefix='%s' (f.width %d)", prefix, twwidth.Width(prefix))
+		}
 	}
 
 	colIndex := 0
@@ -457,7 +465,9 @@ func (f *Blueprint) renderLine(ctx tw.Formatting) {
 		if shouldAddSeparator {
 			output.WriteString(columnSeparator)
 			totalLineWidth += separatorDisplayWidth
-			f.logger.Debugf("renderLine: Added separator '%s' before col %d (f.width %d)", columnSeparator, colIndex, separatorDisplayWidth)
+			if debug {
+				f.logger.Debugf("renderLine: Added separator '%s' before col %d (f.width %d)", columnSeparator, colIndex, separatorDisplayWidth)
+			}
 		} else if colIndex > 0 {
 			f.logger.Debugf("renderLine: Skipped separator before col %d due to no visible col before it or HMerge continuation", colIndex)
 		}
@@ -574,16 +584,20 @@ func (f *Blueprint) renderLine(ctx tw.Formatting) {
 			output.WriteString(formattedCell)
 			cellWidth := twwidth.Width(formattedCell)
 			totalLineWidth += cellWidth
-			f.logger.Debugf("renderLine: Rendered col %d, formattedCell='%s' (f.width %d), totalLineWidth=%d", colIndex, formattedCell, cellWidth, totalLineWidth)
+			if debug {
+				f.logger.Debugf("renderLine: Rendered col %d, formattedCell='%s' (f.width %d), totalLineWidth=%d", colIndex, formattedCell, cellWidth, totalLineWidth)
+			}
 		}
 
 		// Log rendering details
-		if isHMergeStart {
-			f.logger.Debugf("renderLine: Rendered HMerge START col %d (span %d, visualWidth %d, align %v): '%s'",
-				colIndex, span, visualWidth, align, formattedCell)
-		} else {
-			f.logger.Debugf("renderLine: Rendered regular col %d (visualWidth %d, align %v): '%s'",
-				colIndex, visualWidth, align, formattedCell)
+		if debug {
+			if isHMergeStart {
+				f.logger.Debugf("renderLine: Rendered HMerge START col %d (span %d, visualWidth %d, align %v): '%s'",
+					colIndex, span, visualWidth, align, formattedCell)
+			} else {
+				f.logger.Debugf("renderLine: Rendered regular col %d (visualWidth %d, align %v): '%s'",
+					colIndex, visualWidth, align, formattedCell)
+			}
 		}
 		colIndex += span
 	}
@@ -592,11 +606,15 @@ func (f *Blueprint) renderLine(ctx tw.Formatting) {
 	if output.Len() > len(prefix) || f.config.Borders.Right.Enabled() {
 		output.WriteString(suffix)
 		totalLineWidth += twwidth.Width(suffix)
-		f.logger.Debugf("renderLine: Suffix='%s' (f.width %d)", suffix, twwidth.Width(suffix))
+		if debug {
+			f.logger.Debugf("renderLine: Suffix='%s' (f.width %d)", suffix, twwidth.Width(suffix))
+		}
 	}
 	output.WriteString(tw.NewLine)
 	f.w.Write([]byte(output.String()))
-	f.logger.Debugf("renderLine: Final rendered line: '%s' (total width %d)", strings.TrimSuffix(output.String(), tw.NewLine), totalLineWidth)
+	if debug {
+		f.logger.Debugf("renderLine: Final rendered line: '%s' (total width %d)", strings.TrimSuffix(output.String(), tw.NewLine), totalLineWidth)
+	}
 }
 
 // Rendition updates the Blueprint's configuration.

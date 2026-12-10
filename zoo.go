@@ -548,7 +548,9 @@ func (t *Table) buildAdjacentCells(ctx *renderContext, mctx *mergeContext, hctx 
 // Parameters include ctx, mctx, hctx, aligns, and padding for rendering.
 // Returns a renderMergeResponse with current, previous, and next cell contexts.
 func (t *Table) buildCellContexts(ctx *renderContext, mctx *mergeContext, hctx *helperContext, aligns map[int]tw.Align, padding map[int]tw.Padding) renderMergeResponse {
-	t.logger.Debugf("buildCellContexts: Building contexts for position=%s, rowIdx=%d, lineIdx=%d", hctx.position, hctx.rowIdx, hctx.lineIdx)
+	if t.logger.Enabled() {
+		t.logger.Debugf("buildCellContexts: Building contexts for position=%s, rowIdx=%d, lineIdx=%d", hctx.position, hctx.rowIdx, hctx.lineIdx)
+	}
 	var merges map[int]tw.MergeState
 	switch hctx.position {
 	case tw.Header:
@@ -1426,7 +1428,9 @@ func (t *Table) convertCellsToStrings(rowInput any, cellCfg tw.CellConfig) ([]st
 		t.logger.Debugf("convertCellsToStrings: Returning with error: %v", err)
 		return nil, err
 	}
-	t.logger.Debugf("convertCellsToStrings: Conversion and filtering completed, raw cells: %v", cells)
+	if t.logger.Enabled() {
+		t.logger.Debugf("convertCellsToStrings: Conversion and filtering completed, raw cells: %v", cells)
+	}
 	return cells, nil
 }
 
@@ -1558,14 +1562,17 @@ func (t *Table) getNumColsToUse() int {
 // Parameters include row content, widths map, and padding configuration.
 // No return value.
 func (t *Table) updateWidths(row []string, widths tw.Mapper[int, int], padding tw.CellPadding) {
-	t.logger.Debugf("Updating widths for row: %v", row)
+	debug := t.logger.Enabled()
+	if debug {
+		t.logger.Debugf("Updating widths for row: %v", row)
+	}
 	for i, cell := range row {
 		colPad := padding.Global
 
 		if i < len(padding.PerColumn) && padding.PerColumn[i].Paddable() {
 			colPad = padding.PerColumn[i]
 			t.logger.Debugf("  Col %d: Using per-column padding: L:'%s' R:'%s'", i, colPad.Left, colPad.Right)
-		} else {
+		} else if debug {
 			t.logger.Debugf("  Col %d: Using global padding: L:'%s' R:'%s'", i, padding.Global.Left, padding.Global.Right)
 		}
 
@@ -1600,7 +1607,9 @@ func (t *Table) updateWidths(row []string, widths tw.Mapper[int, int], padding t
 		currentMax, _ := widths.OK(i)
 		if totalWidth > currentMax {
 			widths.Set(i, totalWidth)
-			t.logger.Debugf("  Col %d: Updated width from %d to %d (content:%d + padL:%d + padR:%d) for cell '%s'", i, currentMax, totalWidth, contentWidth, padLeftWidth, padRightWidth, cell)
+			if debug {
+				t.logger.Debugf("  Col %d: Updated width from %d to %d (content:%d + padL:%d + padR:%d) for cell '%s'", i, currentMax, totalWidth, contentWidth, padLeftWidth, padRightWidth, cell)
+			}
 		} else {
 			t.logger.Debugf("  Col %d: Width %d not greater than current max %d for cell '%s'", i, totalWidth, currentMax, cell)
 		}
