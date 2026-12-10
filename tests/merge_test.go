@@ -968,3 +968,75 @@ func TestMergeHierarchicalByColumnIndex(t *testing.T) {
 		t.Error(table.Debug())
 	}
 }
+
+// Cells whose lines differ only in where they break must not be merged.
+func TestMergeMultiLineCellsWithDifferentBreaks(t *testing.T) {
+	tests := []struct {
+		name     string
+		mode     int
+		rows     [][]string
+		expected string
+	}{
+		{
+			name: "Horizontal",
+			mode: tw.MergeHorizontal,
+			rows: [][]string{{"ab\nc", "a\nbc"}},
+			expected: `
+	┌────┬────┐
+	│ A  │ B  │
+	├────┼────┤
+	│ ab │ a  │
+	│ c  │ bc │
+	└────┴────┘
+`,
+		},
+		{
+			name: "Vertical",
+			mode: tw.MergeVertical,
+			rows: [][]string{{"ab\nc", "1"}, {"a\nbc", "2"}},
+			expected: `
+	┌────┬───┐
+	│ A  │ B │
+	├────┼───┤
+	│ ab │ 1 │
+	│ c  │   │
+	│ a  │ 2 │
+	│ bc │   │
+	└────┴───┘
+`,
+		},
+		{
+			name: "Hierarchical",
+			mode: tw.MergeHierarchical,
+			rows: [][]string{{"ab\nc", "1"}, {"a\nbc", "2"}},
+			expected: `
+	┌────┬───┐
+	│ A  │ B │
+	├────┼───┤
+	│ ab │ 1 │
+	│ c  │   │
+	│ a  │ 2 │
+	│ bc │   │
+	└────┴───┘
+`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			table := tablewriter.NewTable(&buf, tablewriter.WithConfig(tablewriter.Config{
+				Row: tw.CellConfig{
+					Merging: tw.CellMerging{Mode: tt.mode},
+				},
+			}))
+			table.Header([]string{"A", "B"})
+			table.Bulk(tt.rows)
+			table.Render()
+
+			if !visualCheck(t, "MergeMultiLineCellsWithDifferentBreaks"+tt.name, buf.String(), tt.expected) {
+				t.Error(table.Debug())
+			}
+		})
+	}
+}

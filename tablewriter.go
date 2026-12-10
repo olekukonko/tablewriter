@@ -1085,14 +1085,7 @@ func (t *Table) prepareWithMerges(content [][]string, config tw.CellConfig, posi
 			}
 
 			// Get full content of logical cell 'col'
-			var currentLogicalCellContentBuilder strings.Builder
-			for lineIdx := 0; lineIdx < len(content); lineIdx++ {
-				if col < len(content[lineIdx]) {
-					currentLogicalCellContentBuilder.WriteString(content[lineIdx][col])
-				}
-			}
-
-			currentLogicalCellTrimmed := t.Trimmer(currentLogicalCellContentBuilder.String())
+			currentLogicalCellTrimmed := t.Trimmer(cellText(content, col))
 			if currentLogicalCellTrimmed == "" || currentLogicalCellTrimmed == "-" {
 				col++
 				continue
@@ -1103,14 +1096,7 @@ func (t *Table) prepareWithMerges(content [][]string, config tw.CellConfig, posi
 				if horzMergeMap[nextCol] { // Don't merge into an already merged (e.g. footer lead) column
 					break
 				}
-				var nextLogicalCellContentBuilder strings.Builder
-				for lineIdx := 0; lineIdx < len(content); lineIdx++ {
-					if nextCol < len(content[lineIdx]) {
-						nextLogicalCellContentBuilder.WriteString(content[lineIdx][nextCol])
-					}
-				}
-
-				nextLogicalCellTrimmed := t.Trimmer(nextLogicalCellContentBuilder.String())
+				nextLogicalCellTrimmed := t.Trimmer(cellText(content, nextCol))
 				if currentLogicalCellTrimmed == nextLogicalCellTrimmed && nextLogicalCellTrimmed != "-" {
 					span++
 				} else {

@@ -85,20 +85,8 @@ func (t *Table) applyHierarchicalMerges(ctx *renderContext, mctx *mergeContext) 
 			}
 
 			// Join all lines of the cell for comparison
-			var currentVal, aboveVal string
-			for _, line := range originalRowLines[r] {
-				if c < len(line) {
-					currentVal += line[c]
-				}
-			}
-			for _, line := range originalRowLines[r-1] {
-				if c < len(line) {
-					aboveVal += line[c]
-				}
-			}
-
-			currentVal = t.Trimmer(currentVal)
-			aboveVal = t.Trimmer(aboveVal)
+			currentVal := t.Trimmer(cellText(originalRowLines[r], c))
+			aboveVal := t.Trimmer(cellText(originalRowLines[r-1], c))
 
 			currentState := mctx.rowMerges[r][c]
 			prevStateAbove := mctx.rowMerges[r-1][c]
@@ -288,14 +276,7 @@ func (t *Table) applyVerticalMerges(ctx *renderContext, mctx *mergeContext) {
 			}
 
 			// Join all lines of the cell to compare full content
-			var currentVal strings.Builder
-			for _, line := range currentLineContent {
-				if col < len(line) {
-					currentVal.WriteString(line[col])
-				}
-			}
-
-			currentValStr := t.Trimmer(currentVal.String())
+			currentValStr := t.Trimmer(cellText(currentLineContent, col))
 
 			startRow, ongoingMerge := mergeStartRow[col]
 			startContent := mergeStartContent[col]
@@ -682,22 +663,10 @@ func (t *Table) calculateAndNormalizeWidths(ctx *renderContext) error {
 					i++
 					continue
 				}
-				var currentLogicalCellContentBuilder strings.Builder
-				for _, hLine := range ctx.headerLines {
-					if i < len(hLine) {
-						currentLogicalCellContentBuilder.WriteString(hLine[i])
-					}
-				}
-				currentHeaderCellContent := t.Trimmer(currentLogicalCellContentBuilder.String())
+				currentHeaderCellContent := t.Trimmer(cellText(ctx.headerLines, i))
 				span := 1
 				for j := i + 1; j < len(firstHeaderLine); j++ {
-					var nextLogicalCellContentBuilder strings.Builder
-					for _, hLine := range ctx.headerLines {
-						if j < len(hLine) {
-							nextLogicalCellContentBuilder.WriteString(hLine[j])
-						}
-					}
-					nextHeaderCellContent := t.Trimmer(nextLogicalCellContentBuilder.String())
+					nextHeaderCellContent := t.Trimmer(cellText(ctx.headerLines, j))
 					if currentHeaderCellContent == nextHeaderCellContent && currentHeaderCellContent != "" && currentHeaderCellContent != "-" {
 						span++
 					} else {
@@ -1613,4 +1582,23 @@ func horizontalWidth(state tw.MergeState) int {
 		return state.Horizontal.Span
 	}
 	return 1
+}
+
+// cellText returns the text of column col across the visual lines of a cell.
+// The lines are joined with newlines, so cells such as "ab\nc" and "a\nbc"
+// do not compare as equal when merges are detected. Empty lines at the end,
+// which only pad the cell to the height of the row, are left out.
+func cellText(lines [][]string, col int) string {
+	parts := make([]string, 0, len(lines))
+	for _, line := range lines {
+		if col < len(line) {
+			parts = append(parts, line[col])
+		} else {
+			parts = append(parts, tw.Empty)
+		}
+	}
+	for len(parts) > 0 && parts[len(parts)-1] == tw.Empty {
+		parts = parts[:len(parts)-1]
+	}
+	return strings.Join(parts, tw.NewLine)
 }
