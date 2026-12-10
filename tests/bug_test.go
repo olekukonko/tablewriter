@@ -814,6 +814,11 @@ func TestBug368(t *testing.T) {
 			header:     []string{"myHeader", "second"},
 			wantHeader: "MY HEADER",
 		},
+		{
+			name:       "ANSI sequence embedded between words",
+			header:     []string{"first \x1b[31msecond\x1b[0m", "x"},
+			wantHeader: "FIRST \x1b[31mSECOND\x1b[0m",
+		},
 	}
 
 	for _, tt := range tests {
