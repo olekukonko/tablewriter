@@ -55,6 +55,11 @@ type SVG struct {
 	numVisualRowsDrawn  int
 	logger              *ll.Logger
 	w                   io.Writer
+
+	// Border segments covered by a merged cell, which Close must not draw.
+	// hGaps keys are {row boundary, column}; vGaps keys are {column boundary, row}.
+	hGaps map[[2]int]bool
+	vGaps map[[2]int]bool
 }
 
 const (
@@ -356,14 +361,28 @@ func (s *SVG) Close() error {
 		if borderRowsToDraw == 0 && s.maxCols > 0 {
 			borderRowsToDraw = 1
 		}
-		lineStartX := s.config.StrokeWidth / 2.0
-		lineEndX := s.config.StrokeWidth / 2.0
-		for _, width := range s.calculatedColWidths {
-			lineEndX += width + s.config.StrokeWidth
+		colX := make([]float64, len(s.calculatedColWidths)+1)
+		colX[0] = s.config.StrokeWidth / 2.0
+		for i, width := range s.calculatedColWidths {
+			colX[i+1] = colX[i] + width + s.config.StrokeWidth
 		}
 		for i := 0; i <= borderRowsToDraw; i++ {
-			fmt.Fprintf(s.w, `    <line x1="%.2f" y1="%.2f" x2="%.2f" y2="%.2f" />%s`,
-				lineStartX, yPos, lineEndX, yPos, "\n")
+			// Leave out the segments that would cross a vertically merged cell.
+			// The outer border is always drawn in full.
+			outer := i == 0 || i == borderRowsToDraw
+			for start := 0; start < len(s.calculatedColWidths); {
+				if !outer && s.hGaps[[2]int{i, start}] {
+					start++
+					continue
+				}
+				end := start
+				for end < len(s.calculatedColWidths) && (outer || !s.hGaps[[2]int{i, end}]) {
+					end++
+				}
+				fmt.Fprintf(s.w, `    <line x1="%.2f" y1="%.2f" x2="%.2f" y2="%.2f" />%s`,
+					colX[start], yPos, colX[end], yPos, "\n")
+				start = end
+			}
 			if i < borderRowsToDraw {
 				yPos += singleVisualRowHeight + s.config.StrokeWidth
 			}
@@ -371,9 +390,28 @@ func (s *SVG) Close() error {
 		xPos := s.config.StrokeWidth / 2.0
 		borderLineStartY := s.config.StrokeWidth / 2.0
 		borderLineEndY := totalHeight - (s.config.StrokeWidth / 2.0)
+		rowStep := singleVisualRowHeight + s.config.StrokeWidth
 		for visualColIdx := 0; visualColIdx <= s.maxCols; visualColIdx++ {
-			fmt.Fprintf(s.w, `    <line x1="%.2f" y1="%.2f" x2="%.2f" y2="%.2f" />%s`,
-				xPos, borderLineStartY, xPos, borderLineEndY, "\n")
+			// Leave out the segments that would cross a horizontally merged cell.
+			outer := visualColIdx == 0 || visualColIdx == s.maxCols
+			for start := 0; start < borderRowsToDraw; {
+				if !outer && s.vGaps[[2]int{visualColIdx, start}] {
+					start++
+					continue
+				}
+				end := start
+				for end < borderRowsToDraw && (outer || !s.vGaps[[2]int{visualColIdx, end}]) {
+					end++
+				}
+				y1 := borderLineStartY + float64(start)*rowStep
+				y2 := borderLineStartY + float64(end)*rowStep
+				if end == borderRowsToDraw {
+					y2 = borderLineEndY
+				}
+				fmt.Fprintf(s.w, `    <line x1="%.2f" y1="%.2f" x2="%.2f" y2="%.2f" />%s`,
+					xPos, y1, xPos, y2, "\n")
+				start = end
+			}
 			if visualColIdx < s.maxCols {
 				colWidth := s.config.MinColWidth
 				if visualColIdx < len(s.calculatedColWidths) && s.calculatedColWidths[visualColIdx] > 0 {
@@ -493,6 +531,8 @@ func (s *SVG) renderBufferedData() {
 	s.dataRowCounter = 0
 	s.vMergeTrack = make(map[int]int)
 	s.numVisualRowsDrawn = 0
+	s.hGaps = make(map[[2]int]bool)
+	s.vGaps = make(map[[2]int]bool)
 	renderSection := func(sectionIdx int, position tw.Position) {
 		for visualLineIdx, visualLineData := range s.allVisualLineData[sectionIdx] {
 			if visualLineIdx >= len(s.allVisualLineCtx[sectionIdx]) {
@@ -627,6 +667,21 @@ func (s *SVG) renderVisualLine(visualLineData []string, ctx tw.Formatting, posit
 				currentVisualCellIdx++
 			}
 			continue
+		}
+		row := s.numVisualRowsDrawn - 1
+		rowSpan := 1
+		if isVSpanStart {
+			rowSpan = vSpan
+		}
+		for r := 0; r < rowSpan; r++ {
+			for hs := 0; hs < hSpan; hs++ {
+				if r > 0 {
+					s.hGaps[[2]int{row + r, tableColIdx + hs}] = true
+				}
+				if hs > 0 {
+					s.vGaps[[2]int{tableColIdx + hs, row + r}] = true
+				}
+			}
 		}
 		rectHeight := singleVisualRowHeight
 		if isVSpanStart && vSpan > 1 {
