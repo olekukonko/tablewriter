@@ -256,7 +256,7 @@ func TestSVGHierarchicalMerge(t *testing.T) {
 	table.Append([]string{"A", "b", "2"})
 	table.Append([]string{"A", "b", "3"})
 	table.Render()
-	expected := `<svg xmlns="http://www.w3.org/2000/svg"width="76"height="77"font-family="Arial"font-size="10"><style>text { stroke: none; }</style><rect x="1"y="1"width="24"height="18"fill="#DDD"/><text x="13"y="10"fill="#000"text-anchor="middle"dominant-baseline="middle">L 1</text><rect x="26"y="1"width="24"height="18"fill="#DDD"/><text x="38"y="10"fill="#000"text-anchor="middle"dominant-baseline="middle">L 2</text><rect x="51"y="1"width="24"height="18"fill="#DDD"/><text x="63"y="10"fill="#000"text-anchor="middle"dominant-baseline="middle">L 3</text><rect x="1"y="20"width="24"height="56"fill="#FFF"/><text x="4"y="48"fill="#000"text-anchor="start"dominant-baseline="middle">A</text><rect x="26"y="20"width="24"height="18"fill="#FFF"/><text x="29"y="29"fill="#000"text-anchor="start"dominant-baseline="middle">a</text><rect x="51"y="20"width="24"height="18"fill="#FFF"/><text x="54"y="29"fill="#000"text-anchor="start"dominant-baseline="middle">1</text><rect x="26"y="39"width="24"height="37"fill="#EEE"/><text x="29"y="57.5"fill="#000"text-anchor="start"dominant-baseline="middle">b</text><rect x="51"y="39"width="24"height="18"fill="#EEE"/><text x="54"y="48"fill="#000"text-anchor="start"dominant-baseline="middle">2</text><rect x="51"y="58"width="24"height="18"fill="#FFF"/><text x="54"y="67"fill="#000"text-anchor="start"dominant-baseline="middle">3</text><g class="table-borders"stroke="black"stroke-width="1"stroke-linecap="square"><line x1="0.5"y1="0.5"x2="75.5"y2="0.5"/><line x1="0.5"y1="19.5"x2="75.5"y2="19.5"/><line x1="0.5"y1="38.5"x2="75.5"y2="38.5"/><line x1="0.5"y1="57.5"x2="75.5"y2="57.5"/><line x1="0.5"y1="76.5"x2="75.5"y2="76.5"/><line x1="0.5"y1="0.5"x2="0.5"y2="76.5"/><line x1="25.5"y1="0.5"x2="25.5"y2="76.5"/><line x1="50.5"y1="0.5"x2="50.5"y2="76.5"/><line x1="75.5"y1="0.5"x2="75.5"y2="76.5"/></g></svg>`
+	expected := `<svg xmlns="http://www.w3.org/2000/svg"width="76"height="77"font-family="Arial"font-size="10"><style>text { stroke: none; }</style><rect x="1"y="1"width="24"height="18"fill="#DDD"/><text x="13"y="10"fill="#000"text-anchor="middle"dominant-baseline="middle">L 1</text><rect x="26"y="1"width="24"height="18"fill="#DDD"/><text x="38"y="10"fill="#000"text-anchor="middle"dominant-baseline="middle">L 2</text><rect x="51"y="1"width="24"height="18"fill="#DDD"/><text x="63"y="10"fill="#000"text-anchor="middle"dominant-baseline="middle">L 3</text><rect x="1"y="20"width="24"height="56"fill="#FFF"/><text x="4"y="48"fill="#000"text-anchor="start"dominant-baseline="middle">A</text><rect x="26"y="20"width="24"height="18"fill="#FFF"/><text x="29"y="29"fill="#000"text-anchor="start"dominant-baseline="middle">a</text><rect x="51"y="20"width="24"height="18"fill="#FFF"/><text x="54"y="29"fill="#000"text-anchor="start"dominant-baseline="middle">1</text><rect x="26"y="39"width="24"height="37"fill="#EEE"/><text x="29"y="57.5"fill="#000"text-anchor="start"dominant-baseline="middle">b</text><rect x="51"y="39"width="24"height="18"fill="#EEE"/><text x="54"y="48"fill="#000"text-anchor="start"dominant-baseline="middle">2</text><rect x="51"y="58"width="24"height="18"fill="#FFF"/><text x="54"y="67"fill="#000"text-anchor="start"dominant-baseline="middle">3</text><g class="table-borders"stroke="black"stroke-width="1"stroke-linecap="square"><line x1="0.5"y1="0.5"x2="75.5"y2="0.5"/><line x1="0.5"y1="19.5"x2="75.5"y2="19.5"/><line x1="25.5"y1="38.5"x2="75.5"y2="38.5"/><line x1="50.5"y1="57.5"x2="75.5"y2="57.5"/><line x1="0.5"y1="76.5"x2="75.5"y2="76.5"/><line x1="0.5"y1="0.5"x2="0.5"y2="76.5"/><line x1="25.5"y1="0.5"x2="25.5"y2="76.5"/><line x1="50.5"y1="0.5"x2="50.5"y2="76.5"/><line x1="75.5"y1="0.5"x2="75.5"y2="76.5"/></g></svg>`
 	if !visualCheckSVG(t, "SVGHierarchicalMerge", buf.String(), expected) {
 		t.Log(table.Debug())
 	}
@@ -312,7 +312,7 @@ func TestSVGVerticalMerge(t *testing.T) {
 	table.Append([]string{"Fruit", "Apple"})
 	table.Append([]string{"Fruit", "Banana"})
 	table.Render()
-	expected := `<svg xmlns="http://www.w3.org/2000/svg"width="81"height="58"font-family="Arial"font-size="10"><style>text { stroke: none; }</style><rect x="1"y="1"width="36"height="18"fill="#DDD"/><text x="19"y="10"fill="#000"text-anchor="middle"dominant-baseline="middle">CAT</text><rect x="38"y="1"width="42"height="18"fill="#DDD"/><text x="59"y="10"fill="#000"text-anchor="middle"dominant-baseline="middle">ITEM</text><rect x="1"y="20"width="36"height="37"fill="#FFF"/><text x="4"y="38.5"fill="#000"text-anchor="start"dominant-baseline="middle">Fruit</text><rect x="38"y="20"width="42"height="18"fill="#FFF"/><text x="41"y="29"fill="#000"text-anchor="start"dominant-baseline="middle">Apple</text><rect x="38"y="39"width="42"height="18"fill="#EEE"/><text x="41"y="48"fill="#000"text-anchor="start"dominant-baseline="middle">Banana</text><g class="table-borders"stroke="black"stroke-width="1"stroke-linecap="square"><line x1="0.5"y1="0.5"x2="80.5"y2="0.5"/><line x1="0.5"y1="19.5"x2="80.5"y2="19.5"/><line x1="0.5"y1="38.5"x2="80.5"y2="38.5"/><line x1="0.5"y1="57.5"x2="80.5"y2="57.5"/><line x1="0.5"y1="0.5"x2="0.5"y2="57.5"/><line x1="37.5"y1="0.5"x2="37.5"y2="57.5"/><line x1="80.5"y1="0.5"x2="80.5"y2="57.5"/></g></svg>`
+	expected := `<svg xmlns="http://www.w3.org/2000/svg"width="81"height="58"font-family="Arial"font-size="10"><style>text { stroke: none; }</style><rect x="1"y="1"width="36"height="18"fill="#DDD"/><text x="19"y="10"fill="#000"text-anchor="middle"dominant-baseline="middle">CAT</text><rect x="38"y="1"width="42"height="18"fill="#DDD"/><text x="59"y="10"fill="#000"text-anchor="middle"dominant-baseline="middle">ITEM</text><rect x="1"y="20"width="36"height="37"fill="#FFF"/><text x="4"y="38.5"fill="#000"text-anchor="start"dominant-baseline="middle">Fruit</text><rect x="38"y="20"width="42"height="18"fill="#FFF"/><text x="41"y="29"fill="#000"text-anchor="start"dominant-baseline="middle">Apple</text><rect x="38"y="39"width="42"height="18"fill="#EEE"/><text x="41"y="48"fill="#000"text-anchor="start"dominant-baseline="middle">Banana</text><g class="table-borders"stroke="black"stroke-width="1"stroke-linecap="square"><line x1="0.5"y1="0.5"x2="80.5"y2="0.5"/><line x1="0.5"y1="19.5"x2="80.5"y2="19.5"/><line x1="37.5"y1="38.5"x2="80.5"y2="38.5"/><line x1="0.5"y1="57.5"x2="80.5"y2="57.5"/><line x1="0.5"y1="0.5"x2="0.5"y2="57.5"/><line x1="37.5"y1="0.5"x2="37.5"y2="57.5"/><line x1="80.5"y1="0.5"x2="80.5"y2="57.5"/></g></svg>`
 	if !visualCheckSVG(t, "SVGVerticalMerge", buf.String(), expected) {
 		t.Log(table.Debug())
 	}
@@ -413,7 +413,7 @@ func TestSVGHorizontalMergeKeepsSpannedColumns(t *testing.T) {
 	table.Append([]string{"North", "Q1 & Q2", "Q1 & Q2", "$2200"})
 	table.Append([]string{"South", "Q1", "Q2", "$1000"})
 	table.Render()
-	expected := `<svg xmlns="http://www.w3.org/2000/svg" width="179" height="58" font-family="Arial" font-size="10"><style>text { stroke: none; }</style><rect x="1" y="1" width="42" height="18" fill="#DDD"/><text x="22" y="10" fill="#000" text-anchor="middle" dominant-baseline="middle">REGION</text><rect x="44" y="1" width="48" height="18" fill="#DDD"/><text x="68" y="10" fill="#000" text-anchor="middle" dominant-baseline="middle">QUARTER</text><rect x="93" y="1" width="48" height="18" fill="#DDD"/><text x="117" y="10" fill="#000" text-anchor="middle" dominant-baseline="middle">QUARTER</text><rect x="142" y="1" width="36" height="18" fill="#DDD"/><text x="160" y="10" fill="#000" text-anchor="middle" dominant-baseline="middle">SALES</text><rect x="1" y="20" width="42" height="18" fill="#FFF"/><text x="4" y="29" fill="#000" text-anchor="start" dominant-baseline="middle">North</text><rect x="44" y="20" width="97" height="18" fill="#FFF"/><text x="47" y="29" fill="#000" text-anchor="start" dominant-baseline="middle">Q1 &amp; Q2</text><rect x="142" y="20" width="36" height="18" fill="#FFF"/><text x="145" y="29" fill="#000" text-anchor="start" dominant-baseline="middle">$2200</text><rect x="1" y="39" width="42" height="18" fill="#EEE"/><text x="4" y="48" fill="#000" text-anchor="start" dominant-baseline="middle">South</text><rect x="44" y="39" width="48" height="18" fill="#EEE"/><text x="47" y="48" fill="#000" text-anchor="start" dominant-baseline="middle">Q1</text><rect x="93" y="39" width="48" height="18" fill="#EEE"/><text x="96" y="48" fill="#000" text-anchor="start" dominant-baseline="middle">Q2</text><rect x="142" y="39" width="36" height="18" fill="#EEE"/><text x="145" y="48" fill="#000" text-anchor="start" dominant-baseline="middle">$1000</text><g class="table-borders" stroke="black" stroke-width="1" stroke-linecap="square"><line x1="0.50" y1="0.50" x2="178.50" y2="0.50"/><line x1="0.50" y1="19.50" x2="178.50" y2="19.50"/><line x1="0.50" y1="38.50" x2="178.50" y2="38.50"/><line x1="0.50" y1="57.50" x2="178.50" y2="57.50"/><line x1="0.50" y1="0.50" x2="0.50" y2="57.50"/><line x1="43.50" y1="0.50" x2="43.50" y2="57.50"/><line x1="92.50" y1="0.50" x2="92.50" y2="57.50"/><line x1="141.50" y1="0.50" x2="141.50" y2="57.50"/><line x1="178.50" y1="0.50" x2="178.50" y2="57.50"/></g></svg>`
+	expected := `<svg xmlns="http://www.w3.org/2000/svg" width="179" height="58" font-family="Arial" font-size="10"><style>text { stroke: none; }</style><rect x="1" y="1" width="42" height="18" fill="#DDD"/><text x="22" y="10" fill="#000" text-anchor="middle" dominant-baseline="middle">REGION</text><rect x="44" y="1" width="48" height="18" fill="#DDD"/><text x="68" y="10" fill="#000" text-anchor="middle" dominant-baseline="middle">QUARTER</text><rect x="93" y="1" width="48" height="18" fill="#DDD"/><text x="117" y="10" fill="#000" text-anchor="middle" dominant-baseline="middle">QUARTER</text><rect x="142" y="1" width="36" height="18" fill="#DDD"/><text x="160" y="10" fill="#000" text-anchor="middle" dominant-baseline="middle">SALES</text><rect x="1" y="20" width="42" height="18" fill="#FFF"/><text x="4" y="29" fill="#000" text-anchor="start" dominant-baseline="middle">North</text><rect x="44" y="20" width="97" height="18" fill="#FFF"/><text x="47" y="29" fill="#000" text-anchor="start" dominant-baseline="middle">Q1 &amp; Q2</text><rect x="142" y="20" width="36" height="18" fill="#FFF"/><text x="145" y="29" fill="#000" text-anchor="start" dominant-baseline="middle">$2200</text><rect x="1" y="39" width="42" height="18" fill="#EEE"/><text x="4" y="48" fill="#000" text-anchor="start" dominant-baseline="middle">South</text><rect x="44" y="39" width="48" height="18" fill="#EEE"/><text x="47" y="48" fill="#000" text-anchor="start" dominant-baseline="middle">Q1</text><rect x="93" y="39" width="48" height="18" fill="#EEE"/><text x="96" y="48" fill="#000" text-anchor="start" dominant-baseline="middle">Q2</text><rect x="142" y="39" width="36" height="18" fill="#EEE"/><text x="145" y="48" fill="#000" text-anchor="start" dominant-baseline="middle">$1000</text><g class="table-borders" stroke="black" stroke-width="1" stroke-linecap="square"><line x1="0.50" y1="0.50" x2="178.50" y2="0.50"/><line x1="0.50" y1="19.50" x2="178.50" y2="19.50"/><line x1="0.50" y1="38.50" x2="178.50" y2="38.50"/><line x1="0.50" y1="57.50" x2="178.50" y2="57.50"/><line x1="0.50" y1="0.50" x2="0.50" y2="57.50"/><line x1="43.50" y1="0.50" x2="43.50" y2="57.50"/><line x1="92.50" y1="0.50" x2="92.50" y2="19.50"/><line x1="92.50" y1="38.50" x2="92.50" y2="57.50"/><line x1="141.50" y1="0.50" x2="141.50" y2="57.50"/><line x1="178.50" y1="0.50" x2="178.50" y2="57.50"/></g></svg>`
 	if !visualCheckSVG(t, "SVGHorizontalMergeKeepsSpannedColumns", buf.String(), expected) {
 		t.Log(table.Debug())
 	}
@@ -435,7 +435,7 @@ func TestSVGHorizontalMergeWiderThanColumns(t *testing.T) {
 	table.Append([]string{"Total", "Combined sales", "Combined sales"})
 	table.Append([]string{"North", "10", "20"})
 	table.Render()
-	expected := `<svg xmlns="http://www.w3.org/2000/svg" width="136" height="58" font-family="Arial" font-size="10"><style>text { stroke: none; }</style><rect x="1" y="1" width="36" height="18" fill="#DDD"/><text x="19" y="10" fill="#000" text-anchor="middle" dominant-baseline="middle">ITEM</text><rect x="38" y="1" width="48" height="18" fill="#DDD"/><text x="62" y="10" fill="#000" text-anchor="middle" dominant-baseline="middle">EAST</text><rect x="87" y="1" width="48" height="18" fill="#DDD"/><text x="111" y="10" fill="#000" text-anchor="middle" dominant-baseline="middle">WEST</text><rect x="1" y="20" width="36" height="18" fill="#FFF"/><text x="4" y="29" fill="#000" text-anchor="start" dominant-baseline="middle">Total</text><rect x="38" y="20" width="97" height="18" fill="#FFF"/><text x="41" y="29" fill="#000" text-anchor="start" dominant-baseline="middle">Combined sales</text><rect x="1" y="39" width="36" height="18" fill="#EEE"/><text x="4" y="48" fill="#000" text-anchor="start" dominant-baseline="middle">North</text><rect x="38" y="39" width="48" height="18" fill="#EEE"/><text x="41" y="48" fill="#000" text-anchor="start" dominant-baseline="middle">10</text><rect x="87" y="39" width="48" height="18" fill="#EEE"/><text x="90" y="48" fill="#000" text-anchor="start" dominant-baseline="middle">20</text><g class="table-borders" stroke="black" stroke-width="1" stroke-linecap="square"><line x1="0.50" y1="0.50" x2="135.50" y2="0.50"/><line x1="0.50" y1="19.50" x2="135.50" y2="19.50"/><line x1="0.50" y1="38.50" x2="135.50" y2="38.50"/><line x1="0.50" y1="57.50" x2="135.50" y2="57.50"/><line x1="0.50" y1="0.50" x2="0.50" y2="57.50"/><line x1="37.50" y1="0.50" x2="37.50" y2="57.50"/><line x1="86.50" y1="0.50" x2="86.50" y2="57.50"/><line x1="135.50" y1="0.50" x2="135.50" y2="57.50"/></g></svg>`
+	expected := `<svg xmlns="http://www.w3.org/2000/svg" width="136" height="58" font-family="Arial" font-size="10"><style>text { stroke: none; }</style><rect x="1" y="1" width="36" height="18" fill="#DDD"/><text x="19" y="10" fill="#000" text-anchor="middle" dominant-baseline="middle">ITEM</text><rect x="38" y="1" width="48" height="18" fill="#DDD"/><text x="62" y="10" fill="#000" text-anchor="middle" dominant-baseline="middle">EAST</text><rect x="87" y="1" width="48" height="18" fill="#DDD"/><text x="111" y="10" fill="#000" text-anchor="middle" dominant-baseline="middle">WEST</text><rect x="1" y="20" width="36" height="18" fill="#FFF"/><text x="4" y="29" fill="#000" text-anchor="start" dominant-baseline="middle">Total</text><rect x="38" y="20" width="97" height="18" fill="#FFF"/><text x="41" y="29" fill="#000" text-anchor="start" dominant-baseline="middle">Combined sales</text><rect x="1" y="39" width="36" height="18" fill="#EEE"/><text x="4" y="48" fill="#000" text-anchor="start" dominant-baseline="middle">North</text><rect x="38" y="39" width="48" height="18" fill="#EEE"/><text x="41" y="48" fill="#000" text-anchor="start" dominant-baseline="middle">10</text><rect x="87" y="39" width="48" height="18" fill="#EEE"/><text x="90" y="48" fill="#000" text-anchor="start" dominant-baseline="middle">20</text><g class="table-borders" stroke="black" stroke-width="1" stroke-linecap="square"><line x1="0.50" y1="0.50" x2="135.50" y2="0.50"/><line x1="0.50" y1="19.50" x2="135.50" y2="19.50"/><line x1="0.50" y1="38.50" x2="135.50" y2="38.50"/><line x1="0.50" y1="57.50" x2="135.50" y2="57.50"/><line x1="0.50" y1="0.50" x2="0.50" y2="57.50"/><line x1="37.50" y1="0.50" x2="37.50" y2="57.50"/><line x1="86.50" y1="0.50" x2="86.50" y2="19.50"/><line x1="86.50" y1="38.50" x2="86.50" y2="57.50"/><line x1="135.50" y1="0.50" x2="135.50" y2="57.50"/></g></svg>`
 	if !visualCheckSVG(t, "SVGHorizontalMergeWiderThanColumns", buf.String(), expected) {
 		t.Log(table.Debug())
 	}
@@ -476,5 +476,90 @@ func TestSVGHorizontalMergeOverlappingAndNestedSpans(t *testing.T) {
 		if count := strings.Count(svg, ">"+text+"</text>"); count != 1 {
 			t.Errorf("SVG output contains %q %d times, want 1", text, count)
 		}
+	}
+}
+
+// svgBox is a cell rect or a border line segment.
+type svgBox struct {
+	x1, y1, x2, y2 float64
+}
+
+// parseSVGBoxes returns the cell rects and border lines in svg.
+func parseSVGBoxes(t *testing.T, svg string) (rects, lines []svgBox) {
+	t.Helper()
+	dec := xml.NewDecoder(strings.NewReader(svg))
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			break
+		}
+		el, ok := tok.(xml.StartElement)
+		if !ok {
+			continue
+		}
+		attr := make(map[string]float64)
+		for _, a := range el.Attr {
+			attr[a.Name.Local], _ = strconv.ParseFloat(a.Value, 64)
+		}
+		switch el.Name.Local {
+		case "rect":
+			x, y := attr["x"], attr["y"]
+			rects = append(rects, svgBox{x, y, x + attr["width"], y + attr["height"]})
+		case "line":
+			lines = append(lines, svgBox{attr["x1"], attr["y1"], attr["x2"], attr["y2"]})
+		}
+	}
+	return rects, lines
+}
+
+// TestSVGMergedCellsHaveNoGridLines checks that no border line crosses the
+// interior of a cell. A merged cell is one rect spanning several rows or
+// columns, and a grid line drawn through it also crosses its centered text.
+func TestSVGMergedCellsHaveNoGridLines(t *testing.T) {
+	const eps = 0.01
+	tests := []struct {
+		name string
+		mode int
+		rows [][]string
+	}{
+		{"vertical", tw.MergeVertical, [][]string{{"Fruit", "Apple"}, {"Fruit", "Banana"}}},
+		{"horizontal", tw.MergeHorizontal, [][]string{{"North", "Q1 & Q2", "Q1 & Q2"}, {"South", "Q1", "Q2"}}},
+		{"hierarchical", tw.MergeHierarchical, [][]string{{"A", "a", "1"}, {"A", "b", "2"}, {"A", "b", "3"}}},
+		{"both", tw.MergeBoth, [][]string{{"x", "x", "1"}, {"x", "x", "2"}, {"y", "z", "3"}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			table := tablewriter.NewTable(&buf,
+				tablewriter.WithRenderer(renderer.NewSVG(defaultSVGConfigForTests(false))),
+				tablewriter.WithConfig(tablewriter.Config{
+					Row: tw.CellConfig{Merging: tw.CellMerging{Mode: tt.mode}},
+				}),
+			)
+			for _, row := range tt.rows {
+				table.Append(row)
+			}
+			table.Render()
+
+			rects, lines := parseSVGBoxes(t, buf.String())
+			if len(rects) == 0 || len(lines) == 0 {
+				t.Fatalf("parsed %d rects and %d lines from:\n%s", len(rects), len(lines), buf.String())
+			}
+			for _, l := range lines {
+				for _, r := range rects {
+					lx1, lx2 := math.Min(l.x1, l.x2), math.Max(l.x1, l.x2)
+					ly1, ly2 := math.Min(l.y1, l.y2), math.Max(l.y1, l.y2)
+					crossesX := lx2 > r.x1+eps && lx1 < r.x2-eps
+					crossesY := ly2 > r.y1+eps && ly1 < r.y2-eps
+					horizontal := math.Abs(l.y1-l.y2) < eps
+					vertical := math.Abs(l.x1-l.x2) < eps
+					if (horizontal && l.y1 > r.y1+eps && l.y1 < r.y2-eps && crossesX) ||
+						(vertical && l.x1 > r.x1+eps && l.x1 < r.x2-eps && crossesY) {
+						t.Errorf("line (%g,%g)-(%g,%g) crosses cell rect (%g,%g)-(%g,%g)",
+							l.x1, l.y1, l.x2, l.y2, r.x1, r.y1, r.x2, r.y2)
+					}
+				}
+			}
+		})
 	}
 }
