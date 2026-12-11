@@ -851,3 +851,40 @@ func TestBug368(t *testing.T) {
 		})
 	}
 }
+
+// TestDebugTraceKeepsCellLogs verifies that the per-cell and per-line debug
+// messages are still written when debug is on. They are skipped when it is off.
+func TestDebugTraceKeepsCellLogs(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf, tablewriter.WithDebug(true))
+	table.Header([]string{"Name", "Age"})
+	table.Append("Alice", "25")
+	table.Append("Bob", "7")
+	table.Render()
+
+	trace := table.Debug().String()
+	for _, want := range []string{
+		"Append (Batch) received",
+		"prepareContent: Processing cells",
+		"PrepareWithMerges START",
+		"PrepareWithMerges END: position",
+		"convertCellsToStrings: Conversion and filtering completed",
+		"Updating widths for row",
+		"Using global padding",
+		"Updated width from",
+		"buildCellContexts: Building contexts",
+		"Rendering row 0 line 0",
+		"Applied right padding",
+		"Formatted cell final result",
+		"renderLine: Prefix=",
+		"renderLine: Added separator",
+		"renderLine: Rendered col",
+		"renderLine: Rendered regular col",
+		"renderLine: Suffix=",
+		"renderLine: Final rendered line",
+	} {
+		if !strings.Contains(trace, want) {
+			t.Errorf("debug trace is missing %q", want)
+		}
+	}
+}

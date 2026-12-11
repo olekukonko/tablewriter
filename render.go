@@ -270,7 +270,9 @@ func balanceWrappedLinks(lines []string) {
 // Returns a slice of string slices representing processed lines.
 func (t *Table) prepareContent(cells []string, config tw.CellConfig, resolvedWidths tw.Mapper[int, int]) [][]string {
 	isStreaming := t.config.Stream.Enable && t.hasPrinted
-	t.logger.Debugf("prepareContent: Processing cells=%v (streaming: %v)", cells, isStreaming)
+	if t.logger.Enabled() {
+		t.logger.Debugf("prepareContent: Processing cells=%v (streaming: %v)", cells, isStreaming)
+	}
 	initialInputCellCount := len(cells)
 	result := make([][]string, 0)
 
@@ -1388,7 +1390,9 @@ func (t *Table) renderRow(ctx *renderContext, mctx *mergeContext) error {
 				hctx.location = tw.LocationMiddle
 			}
 
-			ctx.logger.Debugf("Rendering row %d line %d with location %v. Content: %q", i, j, hctx.location, hctx.line)
+			if ctx.logger.Enabled() {
+				ctx.logger.Debugf("Rendering row %d line %d with location %v. Content: %q", i, j, hctx.location, hctx.line)
+			}
 			if err := t.renderLine(ctx, mctx, hctx, colAligns, colPadding); err != nil {
 				return err
 			}
