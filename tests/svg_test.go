@@ -478,3 +478,88 @@ func TestSVGHorizontalMergeOverlappingAndNestedSpans(t *testing.T) {
 		}
 	}
 }
+
+// svgBox is a cell rect or a border line segment.
+type svgBox struct {
+	x1, y1, x2, y2 float64
+}
+
+// parseSVGBoxes returns the cell rects and border lines in svg.
+func parseSVGBoxes(t *testing.T, svg string) (rects, lines []svgBox) {
+	t.Helper()
+	dec := xml.NewDecoder(strings.NewReader(svg))
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			break
+		}
+		el, ok := tok.(xml.StartElement)
+		if !ok {
+			continue
+		}
+		attr := make(map[string]float64)
+		for _, a := range el.Attr {
+			attr[a.Name.Local], _ = strconv.ParseFloat(a.Value, 64)
+		}
+		switch el.Name.Local {
+		case "rect":
+			x, y := attr["x"], attr["y"]
+			rects = append(rects, svgBox{x, y, x + attr["width"], y + attr["height"]})
+		case "line":
+			lines = append(lines, svgBox{attr["x1"], attr["y1"], attr["x2"], attr["y2"]})
+		}
+	}
+	return rects, lines
+}
+
+// TestSVGMergedCellsHaveNoGridLines checks that no border line crosses the
+// interior of a cell. A merged cell is one rect spanning several rows or
+// columns, and a grid line drawn through it also crosses its centered text.
+func TestSVGMergedCellsHaveNoGridLines(t *testing.T) {
+	const eps = 0.01
+	tests := []struct {
+		name string
+		mode int
+		rows [][]string
+	}{
+		{"vertical", tw.MergeVertical, [][]string{{"Fruit", "Apple"}, {"Fruit", "Banana"}}},
+		{"horizontal", tw.MergeHorizontal, [][]string{{"North", "Q1 & Q2", "Q1 & Q2"}, {"South", "Q1", "Q2"}}},
+		{"hierarchical", tw.MergeHierarchical, [][]string{{"A", "a", "1"}, {"A", "b", "2"}, {"A", "b", "3"}}},
+		{"both", tw.MergeBoth, [][]string{{"x", "x", "1"}, {"x", "x", "2"}, {"y", "z", "3"}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			table := tablewriter.NewTable(&buf,
+				tablewriter.WithRenderer(renderer.NewSVG(defaultSVGConfigForTests(false))),
+				tablewriter.WithConfig(tablewriter.Config{
+					Row: tw.CellConfig{Merging: tw.CellMerging{Mode: tt.mode}},
+				}),
+			)
+			for _, row := range tt.rows {
+				table.Append(row)
+			}
+			table.Render()
+
+			rects, lines := parseSVGBoxes(t, buf.String())
+			if len(rects) == 0 || len(lines) == 0 {
+				t.Fatalf("parsed %d rects and %d lines from:\n%s", len(rects), len(lines), buf.String())
+			}
+			for _, l := range lines {
+				for _, r := range rects {
+					lx1, lx2 := math.Min(l.x1, l.x2), math.Max(l.x1, l.x2)
+					ly1, ly2 := math.Min(l.y1, l.y2), math.Max(l.y1, l.y2)
+					crossesX := lx2 > r.x1+eps && lx1 < r.x2-eps
+					crossesY := ly2 > r.y1+eps && ly1 < r.y2-eps
+					horizontal := math.Abs(l.y1-l.y2) < eps
+					vertical := math.Abs(l.x1-l.x2) < eps
+					if (horizontal && l.y1 > r.y1+eps && l.y1 < r.y2-eps && crossesX) ||
+						(vertical && l.x1 > r.x1+eps && l.x1 < r.x2-eps && crossesY) {
+						t.Errorf("line (%g,%g)-(%g,%g) crosses cell rect (%g,%g)-(%g,%g)",
+							l.x1, l.y1, l.x2, l.y2, r.x1, r.y1, r.x2, r.y2)
+					}
+				}
+			}
+		})
+	}
+}
