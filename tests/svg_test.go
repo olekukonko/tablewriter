@@ -233,6 +233,7 @@ func TestSVGTerminalEscapes(t *testing.T) {
 	got := render([]string{
 		"\x1b[31mred & blue\x1b[0m",
 		"\x1b]8;;https://example.org\a<link>\x1b]8;;\a",
+		"\x1b]8;;https://example.org\x1b\\web\x1b]8;;\x1b\\",
 	})
 	var svg struct {
 		Text []string `xml:"text"`
@@ -240,7 +241,7 @@ func TestSVGTerminalEscapes(t *testing.T) {
 	if err := xml.Unmarshal([]byte(got), &svg); err != nil {
 		t.Fatal(err)
 	}
-	plain := []string{"red & blue", "<link>"}
+	plain := []string{"red & blue", "<link>", "web"}
 	if !slices.Equal(svg.Text, plain) {
 		t.Fatalf("got text %q, want %q", svg.Text, plain)
 	}
