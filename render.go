@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/olekukonko/errors"
+	"github.com/olekukonko/ll"
 	"github.com/olekukonko/tablewriter/pkg/twwarp"
 	"github.com/olekukonko/tablewriter/pkg/twwidth"
 	"github.com/olekukonko/tablewriter/tw"
@@ -270,7 +271,9 @@ func balanceWrappedLinks(lines []string) {
 // Returns a slice of string slices representing processed lines.
 func (t *Table) prepareContent(cells []string, config tw.CellConfig, resolvedWidths tw.Mapper[int, int]) [][]string {
 	isStreaming := t.config.Stream.Enable && t.hasPrinted
-	t.logger.Debugf("prepareContent: Processing cells=%v (streaming: %v)", cells, isStreaming)
+	t.logger.Call(func(l *ll.Logger) {
+		l.Debugf("prepareContent: Processing cells=%v (streaming: %v)", cells, isStreaming)
+	})
 	initialInputCellCount := len(cells)
 	result := make([][]string, 0)
 
@@ -1388,7 +1391,9 @@ func (t *Table) renderRow(ctx *renderContext, mctx *mergeContext) error {
 				hctx.location = tw.LocationMiddle
 			}
 
-			ctx.logger.Debugf("Rendering row %d line %d with location %v. Content: %q", i, j, hctx.location, hctx.line)
+			ctx.logger.Call(func(l *ll.Logger) {
+				l.Debugf("Rendering row %d line %d with location %v. Content: %q", i, j, hctx.location, hctx.line)
+			})
 			if err := t.renderLine(ctx, mctx, hctx, colAligns, colPadding); err != nil {
 				return err
 			}
