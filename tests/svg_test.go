@@ -5,6 +5,7 @@ import (
 	"encoding/xml"
 	"math"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -212,6 +213,40 @@ func TestSVGBasicTable(t *testing.T) {
 	if !visualCheckSVG(t, "SVGBasicTable", buf.String(), expected) {
 		t.Log("--- Debug Log for SVGBasicTable ---")
 		t.Log(table.Debug())
+	}
+}
+
+func TestSVGTerminalEscapes(t *testing.T) {
+	render := func(cells []string) string {
+		t.Helper()
+		var buf bytes.Buffer
+		table := tablewriter.NewTable(&buf, tablewriter.WithRenderer(renderer.NewSVG()))
+		if err := table.Append(cells); err != nil {
+			t.Fatal(err)
+		}
+		if err := table.Render(); err != nil {
+			t.Fatal(err)
+		}
+		return buf.String()
+	}
+
+	got := render([]string{
+		"\x1b[31mred & blue\x1b[0m",
+		"\x1b]8;;https://example.org\a<link>\x1b]8;;\a",
+		"\x1b]8;;https://example.org\x1b\\web\x1b]8;;\x1b\\",
+	})
+	var svg struct {
+		Text []string `xml:"text"`
+	}
+	if err := xml.Unmarshal([]byte(got), &svg); err != nil {
+		t.Fatal(err)
+	}
+	plain := []string{"red & blue", "<link>", "web"}
+	if !slices.Equal(svg.Text, plain) {
+		t.Fatalf("got text %q, want %q", svg.Text, plain)
+	}
+	if got != render(plain) {
+		t.Error("terminal escapes changed the rendered SVG")
 	}
 }
 
