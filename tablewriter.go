@@ -39,7 +39,8 @@ type Table struct {
 	trace        *bytes.Buffer       // Debug trace log
 
 	// Caption fields
-	caption tw.Caption
+	caption       tw.Caption
+	streamCaption *streamCaptionWriter // Tracks the streamed table width for captions
 
 	// streaming
 	streamWidths            tw.Mapper[int, int]           // Fixed column widths for streaming mode, calculated once

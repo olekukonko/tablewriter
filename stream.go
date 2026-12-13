@@ -1,6 +1,9 @@
 package tablewriter
 
 import (
+	"io"
+	"strings"
+
 	"github.com/olekukonko/errors"
 	"github.com/olekukonko/tablewriter/pkg/twwidth"
 	"github.com/olekukonko/tablewriter/tw"
@@ -46,6 +49,12 @@ func (t *Table) Close() error {
 	err := t.renderer.Close()
 	if err != nil {
 		t.logger.Errorf("Renderer.Close() failed: %v", err)
+	}
+
+	// Print a bottom caption, or a top one if nothing was written before now.
+	if t.streamCaption != nil {
+		t.streamCaption.close()
+		t.streamCaption = nil
 	}
 
 	// Reset streaming state
@@ -173,7 +182,10 @@ func (t *Table) Start() error {
 	}
 
 	// Call the renderer's start method for the stream.
-	err := t.renderer.Start(t.writer)
+	// The table width is only known once the renderer writes, so the writer is
+	// wrapped to place the caption around the streamed output.
+	t.streamCaption = &streamCaptionWriter{t: t, w: t.writer}
+	err := t.renderer.Start(t.streamCaption)
 	if err == nil {
 		t.hasPrinted = true // Mark as started successfully only if renderer.Start works
 		t.logger.Debug("Renderer.Start() succeeded. Table stream initiated.")
@@ -190,6 +202,38 @@ func (t *Table) Start() error {
 		t.logger.Errorf("Renderer.Start() failed: %v. Streaming initialization failed.", err)
 	}
 	return err
+}
+
+// streamCaptionWriter passes renderer output through to w, printing a top
+// caption ahead of the first write and tracking the table width for a bottom one.
+type streamCaptionWriter struct {
+	t       *Table
+	w       io.Writer
+	width   int
+	written bool
+}
+
+func (c *streamCaptionWriter) Write(p []byte) (int, error) {
+	for _, line := range strings.Split(string(p), tw.NewLine) {
+		c.width = max(c.width, twwidth.Width(line))
+	}
+	if !c.written {
+		c.written = true
+		if c.isTop() {
+			c.t.printTopBottomCaption(c.w, c.width)
+		}
+	}
+	return c.w.Write(p)
+}
+
+func (c *streamCaptionWriter) isTop() bool {
+	return c.t.caption.Spot >= tw.SpotTopLeft && c.t.caption.Spot <= tw.SpotTopRight
+}
+
+func (c *streamCaptionWriter) close() {
+	if !c.written || !c.isTop() {
+		c.t.printTopBottomCaption(c.w, c.width)
+	}
 }
 
 // streamAppendRow processes and renders a single row in streaming mode.
