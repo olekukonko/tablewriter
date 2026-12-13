@@ -327,7 +327,9 @@ func (f *Blueprint) formatCell(content string, width int, padding tw.Padding, al
 				padChar = tw.Space
 			}
 			result.WriteString(tw.PadRight(tw.Empty, padChar, rightPaddingWidth))
-			f.logger.Debugf("Applied right padding: '%s' for %d width", padChar, rightPaddingWidth)
+			f.logger.Call(func(l *ll.Logger) {
+				l.Debugf("Applied right padding: '%s' for %d width", padChar, rightPaddingWidth)
+			})
 		}
 	case tw.AlignRight:
 		leftPaddingWidth = totalPaddingWidth - padRightWidth
@@ -395,7 +397,9 @@ func (f *Blueprint) formatCell(content string, width int, padding tw.Padding, al
 			twwidth.Width(output), width, output)
 	}
 
-	f.logger.Debugf("Formatted cell final result: '%s' (target width %d)", output, width)
+	f.logger.Call(func(l *ll.Logger) {
+		l.Debugf("Formatted cell final result: '%s' (target width %d)", output, width)
+	})
 	return output
 }
 
@@ -424,7 +428,9 @@ func (f *Blueprint) renderLine(ctx tw.Formatting) {
 	if prefix != tw.Empty {
 		output.WriteString(prefix)
 		totalLineWidth += twwidth.Width(prefix)
-		f.logger.Debugf("renderLine: Prefix='%s' (f.width %d)", prefix, twwidth.Width(prefix))
+		f.logger.Call(func(l *ll.Logger) {
+			l.Debugf("renderLine: Prefix='%s' (f.width %d)", prefix, twwidth.Width(prefix))
+		})
 	}
 
 	colIndex := 0
@@ -457,7 +463,9 @@ func (f *Blueprint) renderLine(ctx tw.Formatting) {
 		if shouldAddSeparator {
 			output.WriteString(columnSeparator)
 			totalLineWidth += separatorDisplayWidth
-			f.logger.Debugf("renderLine: Added separator '%s' before col %d (f.width %d)", columnSeparator, colIndex, separatorDisplayWidth)
+			f.logger.Call(func(l *ll.Logger) {
+				l.Debugf("renderLine: Added separator '%s' before col %d (f.width %d)", columnSeparator, colIndex, separatorDisplayWidth)
+			})
 		} else if colIndex > 0 {
 			f.logger.Debugf("renderLine: Skipped separator before col %d due to no visible col before it or HMerge continuation", colIndex)
 		}
@@ -574,17 +582,21 @@ func (f *Blueprint) renderLine(ctx tw.Formatting) {
 			output.WriteString(formattedCell)
 			cellWidth := twwidth.Width(formattedCell)
 			totalLineWidth += cellWidth
-			f.logger.Debugf("renderLine: Rendered col %d, formattedCell='%s' (f.width %d), totalLineWidth=%d", colIndex, formattedCell, cellWidth, totalLineWidth)
+			f.logger.Call(func(l *ll.Logger) {
+				l.Debugf("renderLine: Rendered col %d, formattedCell='%s' (f.width %d), totalLineWidth=%d", colIndex, formattedCell, cellWidth, totalLineWidth)
+			})
 		}
 
 		// Log rendering details
-		if isHMergeStart {
-			f.logger.Debugf("renderLine: Rendered HMerge START col %d (span %d, visualWidth %d, align %v): '%s'",
-				colIndex, span, visualWidth, align, formattedCell)
-		} else {
-			f.logger.Debugf("renderLine: Rendered regular col %d (visualWidth %d, align %v): '%s'",
-				colIndex, visualWidth, align, formattedCell)
-		}
+		f.logger.Call(func(l *ll.Logger) {
+			if isHMergeStart {
+				l.Debugf("renderLine: Rendered HMerge START col %d (span %d, visualWidth %d, align %v): '%s'",
+					colIndex, span, visualWidth, align, formattedCell)
+			} else {
+				l.Debugf("renderLine: Rendered regular col %d (visualWidth %d, align %v): '%s'",
+					colIndex, visualWidth, align, formattedCell)
+			}
+		})
 		colIndex += span
 	}
 
@@ -592,11 +604,15 @@ func (f *Blueprint) renderLine(ctx tw.Formatting) {
 	if output.Len() > len(prefix) || f.config.Borders.Right.Enabled() {
 		output.WriteString(suffix)
 		totalLineWidth += twwidth.Width(suffix)
-		f.logger.Debugf("renderLine: Suffix='%s' (f.width %d)", suffix, twwidth.Width(suffix))
+		f.logger.Call(func(l *ll.Logger) {
+			l.Debugf("renderLine: Suffix='%s' (f.width %d)", suffix, twwidth.Width(suffix))
+		})
 	}
 	output.WriteString(tw.NewLine)
 	f.w.Write([]byte(output.String()))
-	f.logger.Debugf("renderLine: Final rendered line: '%s' (total width %d)", strings.TrimSuffix(output.String(), tw.NewLine), totalLineWidth)
+	f.logger.Call(func(l *ll.Logger) {
+		l.Debugf("renderLine: Final rendered line: '%s' (total width %d)", strings.TrimSuffix(output.String(), tw.NewLine), totalLineWidth)
+	})
 }
 
 // Rendition updates the Blueprint's configuration.
