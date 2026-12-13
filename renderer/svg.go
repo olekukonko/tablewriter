@@ -13,6 +13,8 @@ import (
 	"github.com/olekukonko/tablewriter/tw"
 )
 
+var svgANSI = twwidth.Filter()
+
 // SVGConfig holds configuration for the SVG renderer.
 // Fields include font, colors, padding, and merge rendering options.
 // Used to customize SVG output appearance and behavior.
@@ -710,6 +712,11 @@ func (s *SVG) renderVisualLine(visualLineData []string, ctx tw.Formatting, posit
 			textX = currentX + rectWidth - s.config.Padding
 		}
 		textY := s.currentY + rectHeight/2.0
+		// Terminal escapes take no display width and contain control bytes
+		// that are invalid in XML. Keep only the visible cell text.
+		if strings.ContainsRune(textToRender, '\x1b') {
+			textToRender = svgANSI.ReplaceAllLiteralString(textToRender, "")
+		}
 		escapedCell := html.EscapeString(textToRender)
 		fmt.Fprintf(&s.svgElements, `  <text x="%.2f" y="%.2f" fill="%s" text-anchor="%s" dominant-baseline="middle">%s</text>%s`,
 			textX, textY, html.EscapeString(textColor), cellTextAnchor, escapedCell, "\n")
