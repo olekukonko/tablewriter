@@ -30,7 +30,6 @@ type HTML struct {
 	config       HTMLConfig  // Renderer configuration
 	w            io.Writer   // Output w
 	trace        []string    // Debug trace messages
-	debug        bool        // Enables debug logging
 	tableStarted bool        // Tracks if <table> tag is open
 	theadStarted bool        // Tracks if <thead> tag is open
 	tbodyStarted bool        // Tracks if <tbody> tag is open
@@ -433,6 +432,22 @@ func (h *HTML) renderRowCell(originalContent string, cellCtx tw.CellContext, isH
 	}
 	attributes = attrBuilder.String()
 	return
+}
+
+func getHTMLStyle(align tw.Align) string {
+	styleContent := tw.Empty
+	switch align {
+	case tw.AlignRight:
+		styleContent = "text-align: right;"
+	case tw.AlignCenter:
+		styleContent = "text-align: center;"
+	case tw.AlignLeft:
+		styleContent = "text-align: left;"
+	}
+	if styleContent != tw.Empty {
+		return fmt.Sprintf(` style="%s"`, styleContent)
+	}
+	return tw.Empty
 }
 
 // Line is a no-op for HTML rendering, as structural lines are handled by tags.

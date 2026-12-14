@@ -1,8 +1,6 @@
 package renderer
 
 import (
-	"fmt"
-
 	"github.com/fatih/color"
 	"github.com/olekukonko/tablewriter/tw"
 )
@@ -106,57 +104,6 @@ func defaultOceanRendererConfig() tw.Rendition {
 		Symbols:   tw.NewSymbols(tw.StyleDefault),
 		Streaming: true,
 	}
-}
-
-// getHTMLStyle remains the same
-func getHTMLStyle(align tw.Align) string {
-	styleContent := tw.Empty
-	switch align {
-	case tw.AlignRight:
-		styleContent = "text-align: right;"
-	case tw.AlignCenter:
-		styleContent = "text-align: center;"
-	case tw.AlignLeft:
-		styleContent = "text-align: left;"
-	}
-	if styleContent != tw.Empty {
-		return fmt.Sprintf(` style="%s"`, styleContent)
-	}
-	return tw.Empty
-}
-
-// mergeLines combines default and override line settings, preserving defaults for unset (zero) overrides.
-func mergeLines(defaults, overrides tw.Lines) tw.Lines {
-	if overrides.ShowTop != 0 {
-		defaults.ShowTop = overrides.ShowTop
-	}
-	if overrides.ShowBottom != 0 {
-		defaults.ShowBottom = overrides.ShowBottom
-	}
-	if overrides.ShowHeaderLine != 0 {
-		defaults.ShowHeaderLine = overrides.ShowHeaderLine
-	}
-	if overrides.ShowFooterLine != 0 {
-		defaults.ShowFooterLine = overrides.ShowFooterLine
-	}
-	return defaults
-}
-
-// mergeSeparators combines default and override separator settings, preserving defaults for unset (zero) overrides.
-func mergeSeparators(defaults, overrides tw.Separators) tw.Separators {
-	if overrides.ShowHeader != 0 {
-		defaults.ShowHeader = overrides.ShowHeader
-	}
-	if overrides.ShowFooter != 0 {
-		defaults.ShowFooter = overrides.ShowFooter
-	}
-	if overrides.BetweenRows != 0 {
-		defaults.BetweenRows = overrides.BetweenRows
-	}
-	if overrides.BetweenColumns != 0 {
-		defaults.BetweenColumns = overrides.BetweenColumns
-	}
-	return defaults
 }
 
 // mergeSettings combines default and override settings, preserving defaults for unset (zero) overrides.

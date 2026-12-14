@@ -13,7 +13,6 @@ type Junction struct {
 	sym           tw.Symbols    // Symbols used for rendering junctions and lines
 	ctx           tw.Formatting // Current table formatting context
 	colIdx        int           // Index of the column being processed
-	debugging     bool          // Enables debug logging
 	borderTint    Tint          // Colors for border symbols
 	separatorTint Tint          // Colors for separator symbols
 	logger        *ll.Logger

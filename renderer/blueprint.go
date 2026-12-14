@@ -19,30 +19,9 @@ type Blueprint struct {
 
 // NewBlueprint creates a new Blueprint instance with optional custom configurations.
 func NewBlueprint(configs ...tw.Rendition) *Blueprint {
-	// Initialize with default configuration
 	cfg := defaultBlueprint()
 	if len(configs) > 0 {
-		userCfg := configs[0]
-		// Override default borders if provided
-		if userCfg.Borders.Left != 0 {
-			cfg.Borders.Left = userCfg.Borders.Left
-		}
-		if userCfg.Borders.Right != 0 {
-			cfg.Borders.Right = userCfg.Borders.Right
-		}
-		if userCfg.Borders.Top != 0 {
-			cfg.Borders.Top = userCfg.Borders.Top
-		}
-		if userCfg.Borders.Bottom != 0 {
-			cfg.Borders.Bottom = userCfg.Borders.Bottom
-		}
-		// Override symbols if provided
-		if userCfg.Symbols != nil {
-			cfg.Symbols = userCfg.Symbols
-		}
-
-		// Merge user settings with default settings
-		cfg.Settings = mergeSettings(cfg.Settings, userCfg.Settings)
+		cfg = mergeRendition(cfg, configs[0])
 	}
 	return &Blueprint{config: cfg, logger: ll.New("blueprint").Disable()}
 }

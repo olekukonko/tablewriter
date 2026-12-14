@@ -41,29 +41,13 @@ func NewColorized(configs ...ColorizedConfig) *Colorized {
 
 	if len(configs) > 0 {
 		userCfg := configs[0]
-
-		// Override border settings if provided
-		if userCfg.Borders.Left != 0 {
-			baseCfg.Borders.Left = userCfg.Borders.Left
-		}
-		if userCfg.Borders.Right != 0 {
-			baseCfg.Borders.Right = userCfg.Borders.Right
-		}
-		if userCfg.Borders.Top != 0 {
-			baseCfg.Borders.Top = userCfg.Borders.Top
-		}
-		if userCfg.Borders.Bottom != 0 {
-			baseCfg.Borders.Bottom = userCfg.Borders.Bottom
-		}
-
-		// Merge separator and line settings
-		baseCfg.Settings.Separators = mergeSeparators(baseCfg.Settings.Separators, userCfg.Settings.Separators)
-		baseCfg.Settings.Lines = mergeLines(baseCfg.Settings.Lines, userCfg.Settings.Lines)
-
-		// Override compact mode if specified
-		if userCfg.Settings.CompactMode != 0 {
-			baseCfg.Settings.CompactMode = userCfg.Settings.CompactMode
-		}
+		rendition := mergeRendition(
+			tw.Rendition{Borders: baseCfg.Borders, Settings: baseCfg.Settings, Symbols: baseCfg.Symbols},
+			tw.Rendition{Borders: userCfg.Borders, Settings: userCfg.Settings, Symbols: userCfg.Symbols},
+		)
+		baseCfg.Borders = rendition.Borders
+		baseCfg.Settings = rendition.Settings
+		baseCfg.Symbols = rendition.Symbols
 
 		// Override color settings for various table elements
 		if len(userCfg.Header.FG) > 0 || len(userCfg.Header.BG) > 0 || userCfg.Header.Columns != nil {
@@ -82,10 +66,6 @@ func NewColorized(configs ...ColorizedConfig) *Colorized {
 			baseCfg.Separator = userCfg.Separator
 		}
 
-		// Override symbols if provided
-		if userCfg.Symbols != nil {
-			baseCfg.Symbols = userCfg.Symbols
-		}
 	}
 
 	cfg := baseCfg

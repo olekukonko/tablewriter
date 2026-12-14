@@ -432,7 +432,7 @@ func (o *Ocean) formatCellContent(content string, cellVisualWidth int, padding t
 
 func (o *Ocean) Rendition(config tw.Rendition) {
 	o.config = mergeRendition(o.config, config)
-	o.logger.Debugf("Blueprint.Rendition updated. New internal config: %+v", o.config)
+	o.logger.Debugf("Ocean.Rendition updated. New internal config: %+v", o.config)
 }
 
 // Ensure Blueprint implements tw.Renditioning
