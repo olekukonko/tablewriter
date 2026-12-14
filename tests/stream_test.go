@@ -1339,3 +1339,60 @@ func TestStreamWriteErrorBeforeCloseError(t *testing.T) {
 		})
 	}
 }
+
+func TestStreamPartialPerColumnWidths(t *testing.T) {
+	t.Run("middle column fixed with header", func(t *testing.T) {
+		var buf bytes.Buffer
+		st := createStreamTable(t, &buf, tablewriter.WithConfig(tablewriter.Config{
+			Stream: tw.StreamConfig{Enable: true},
+			Widths: tw.CellWidth{
+				PerColumn: tw.NewMapper[int, int]().Set(1, 10),
+			},
+		}))
+
+		if err := st.Start(); err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		st.Header([]string{"ID", "Desc", "Status"})
+		if err := st.Append([]string{"1", "alpha", "OK"}); err != nil {
+			t.Fatalf("Append: %v", err)
+		}
+		if err := st.Close(); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+
+		out := buf.String()
+		for _, want := range []string{"ID", "DESC", "STATUS", "1", "alpha", "OK"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("streaming output missing %q:\n%s", want, out)
+			}
+		}
+	})
+
+	t.Run("first column fixed without header", func(t *testing.T) {
+		var buf bytes.Buffer
+		st := createStreamTable(t, &buf, tablewriter.WithConfig(tablewriter.Config{
+			Stream: tw.StreamConfig{Enable: true},
+			Widths: tw.CellWidth{
+				PerColumn: tw.NewMapper[int, int]().Set(0, 6),
+			},
+		}))
+
+		if err := st.Start(); err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		if err := st.Append([]string{"A1", "beta", "READY"}); err != nil {
+			t.Fatalf("Append: %v", err)
+		}
+		if err := st.Close(); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+
+		out := buf.String()
+		for _, want := range []string{"A1", "beta", "READY"} {
+			if !strings.Contains(out, want) {
+				t.Errorf("streaming output missing %q:\n%s", want, out)
+			}
+		}
+	})
+}
