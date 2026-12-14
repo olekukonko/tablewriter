@@ -39,6 +39,13 @@ var (
 )
 
 func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "csv2table:", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, "Usage: %s [options] [file]\n", os.Args[0])
 		fmt.Fprintf(os.Stderr, "Reads CSV data from a file or STDIN and renders it as a formatted table.\n\n")
@@ -66,7 +73,7 @@ func main() {
 		logger.Infof("Reading CSV from file: %s", *fileName)
 		file, errFile := os.Open(*fileName)
 		if errFile != nil {
-			logger.Fatal("failed to open file '%s': %w", *fileName, errFile)
+			return fmt.Errorf("failed to open file: %w", errFile)
 		}
 		defer file.Close()
 		inputReader = file
@@ -82,12 +89,13 @@ func main() {
 
 	err = process(inputReader)
 	if err != nil {
-		logger.Fatal(err) // process will return specific errors
+		return err
 	}
 
 	if !isGraphicalRenderer(*rendererType) {
 		fmt.Println() // Trailing newline
 	}
+	return nil
 }
 
 func process(r io.Reader) error {
