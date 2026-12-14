@@ -23,6 +23,9 @@ func ParseJSONTable(input string, useHeader bool) ([]string, [][]string, bool, e
 	decoder.UseNumber()
 	value, err := decodeJSONValue(decoder)
 	if err != nil {
+		if errors.Is(err, io.EOF) && strings.TrimSpace(input) != "" {
+			err = io.ErrUnexpectedEOF
+		}
 		return nil, nil, useHeader, normalizeJSONError(err)
 	}
 	if _, err := decoder.Token(); err != io.EOF {
@@ -62,6 +65,9 @@ func decodeJSONValue(decoder *json.Decoder) (any, error) {
 			object = append(object, jsonField{key: key, value: value})
 		}
 		if _, err := decoder.Token(); err != nil {
+			if errors.Is(err, io.EOF) {
+				err = io.ErrUnexpectedEOF
+			}
 			return nil, err
 		}
 		return object, nil
@@ -75,6 +81,9 @@ func decodeJSONValue(decoder *json.Decoder) (any, error) {
 			array = append(array, value)
 		}
 		if _, err := decoder.Token(); err != nil {
+			if errors.Is(err, io.EOF) {
+				err = io.ErrUnexpectedEOF
+			}
 			return nil, err
 		}
 		return array, nil

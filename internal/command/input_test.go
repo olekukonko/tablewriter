@@ -38,7 +38,7 @@ func TestParseInputErrorsIncludeResolvedFormat(t *testing.T) {
 			in:         `{"bad"`,
 			cfg:        InputConfig{Format: "auto"},
 			wantFormat: "json",
-			wantErr:    "EOF",
+			wantErr:    "unexpected end of JSON input",
 		},
 		{
 			name:       "ragged csv without inference",

@@ -23,6 +23,10 @@ func TestParseJSONTableErrors(t *testing.T) {
 		wantErr string
 	}{
 		{name: "invalid json", in: `{`, wantErr: "unexpected end of JSON input"},
+		{name: "incomplete array", in: `[`, wantErr: "unexpected end of JSON input"},
+		{name: "incomplete object value", in: `{"a":`, wantErr: "unexpected end of JSON input"},
+		{name: "incomplete array value", in: `[1,`, wantErr: "unexpected end of JSON input"},
+		{name: "empty input", in: ``, wantErr: "EOF"},
 		{name: "trailing data", in: `[1] [2]`, wantErr: "unexpected trailing JSON data"},
 		{name: "rows not array", in: `{"rows":"nope"}`, wantErr: `"rows" must be a JSON array`},
 		{name: "headers not array", in: `{"headers":"nope","rows":[]}`, wantErr: "headers: expected a JSON array"},
