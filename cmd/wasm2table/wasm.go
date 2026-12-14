@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"encoding/csv"
+	"encoding/json"
 	"fmt"
 	"io"
 	"strconv"
@@ -43,6 +44,7 @@ func processCSV(this js.Value, args []js.Value) interface{} {
 	maxWidthStr := wasmArg(args, 10, "0")
 	autoHideStr := wasmArg(args, 11, "false")
 	inferColumnsStr := wasmArg(args, 12, "true")
+	inputFormatStr := wasmArg(args, 13, "auto")
 
 	useHeader := strings.EqualFold(headerStr, "true")
 	useBorder := strings.EqualFold(borderStr, "true")
@@ -50,6 +52,18 @@ func processCSV(this js.Value, args []js.Value) interface{} {
 	useAutoHide := strings.EqualFold(autoHideStr, "true")
 	inferColumns := !strings.EqualFold(inferColumnsStr, "false")
 	mergeMode := parseMergeMode(mergeModeStr)
+	inputFormat := strings.ToLower(strings.TrimSpace(inputFormatStr))
+	if inputFormat != "csv" && inputFormat != "json" {
+		inputFormat = "auto"
+	}
+	if inputFormat == "auto" {
+		trimmed := strings.TrimSpace(csvDataStr)
+		if strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
+			inputFormat = "json"
+		} else {
+			inputFormat = "csv"
+		}
+	}
 	maxWidth := 0
 	if raw := strings.TrimSpace(maxWidthStr); raw != "" {
 		if n, err := strconv.Atoi(raw); err == nil && n >= 0 {
@@ -204,67 +218,63 @@ func processCSV(this js.Value, args []js.Value) interface{} {
 
 	table := tablewriter.NewTable(&outputBuffer, tableOpts...)
 
-	//Two-Pass CSV Processing for Normalization (if not streaming, or even for streaming if desired) ---
-	// This normalization logic is particularly useful for batch mode.
-	// For streaming, `tablewriter` already normalizes to `streamNumCols` once set.
-	// However, the `csv.Reader` itself might error before `tablewriter` gets a chance
-	// if `FieldsPerRecord` (even if initially 0) gets latched by an early row with few fields.
-	// The two-pass approach ensures all data passed to tablewriter is pre-normalized.
-
+	// Parse input data, then normalize every record to the same column count.
 	var finalRecordsToProcess [][]string
 	var headerRecord []string
+	var allReadRecords [][]string
 
-	// Pass 1: Determine max columns and read all valid records
-	firstPassReader := csv.NewReader(strings.NewReader(csvDataStr))
-	if delimiterStr != "" {
-		runeVal, size := utf8.DecodeRuneInString(delimiterStr)
-		if size == 0 {
-			runeVal = ','
+	if inputFormat == "json" {
+		parsedHeader, parsedRows, effectiveUseHeader, err := parseJSONTable(csvDataStr, useHeader)
+		if err != nil {
+			return fmt.Sprintf("JSON parsing error: %v", err)
 		}
-		firstPassReader.Comma = runeVal
-	}
-	if inferColumns {
-		firstPassReader.FieldsPerRecord = -1 // Allow variable number of fields per record.
+		headerRecord = parsedHeader
+		allReadRecords = parsedRows
+		useHeader = effectiveUseHeader
 	} else {
-		firstPassReader.FieldsPerRecord = 0 // Standard CSV behavior: error on ragged rows.
+		firstPassReader := csv.NewReader(strings.NewReader(csvDataStr))
+		if delimiterStr != "" {
+			runeVal, size := utf8.DecodeRuneInString(delimiterStr)
+			if size == 0 {
+				runeVal = ','
+			}
+			firstPassReader.Comma = runeVal
+		}
+		if inferColumns {
+			firstPassReader.FieldsPerRecord = -1 // Allow variable number of fields per record.
+		} else {
+			firstPassReader.FieldsPerRecord = 0 // Standard CSV behavior: error on ragged rows.
+		}
+
+		firstLine := true
+		for {
+			record, err := firstPassReader.Read()
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				return fmt.Sprintf("CSV parsing error during column count scan: %v", err)
+			}
+			if useHeader && firstLine {
+				headerRecord = record
+				firstLine = false
+			} else {
+				allReadRecords = append(allReadRecords, record)
+			}
+		}
 	}
 
 	maxCols := 0
-	allReadRecords := [][]string{}
-	firstLine := true
-	for {
-		record, err := firstPassReader.Read()
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			// For WASM, instead of skipping, report this as a CSV format error
-			// because the user might not know which line is bad.
-			// Or, collect these errors and report them.
-			// For now, let's return the error to make it visible.
-			return fmt.Sprintf("CSV parsing error during column count scan: %v", err)
-		}
-		if useHeader && firstLine {
-			headerRecord = record // Store header separately
-			if len(record) > maxCols {
-				maxCols = len(record)
-			}
-			firstLine = false
-		} else {
-			allReadRecords = append(allReadRecords, record)
-			if len(record) > maxCols {
-				maxCols = len(record)
-			}
+	for _, record := range allReadRecords {
+		if len(record) > maxCols {
+			maxCols = len(record)
 		}
 	}
-	if !useHeader && len(allReadRecords) > 0 && len(allReadRecords[0]) > maxCols { // If no header, first data row sets initial max
-		maxCols = len(allReadRecords[0])
-	}
-	if maxCols == 0 && len(headerRecord) > 0 { // Case: header only, no data
+	if len(headerRecord) > maxCols {
 		maxCols = len(headerRecord)
 	}
 
-	js.Global().Get("console").Call("log", fmt.Sprintf("Max columns detected: %d", maxCols))
+	js.Global().Get("console").Call("log", fmt.Sprintf("Input format: %s. Max columns detected: %d", inputFormat, maxCols))
 
 	// Pass 2: Normalize records and populate finalRecordsToProcess
 	// Header record normalization (if exists)
@@ -318,6 +328,254 @@ func processCSV(this js.Value, args []js.Value) interface{} {
 	}
 
 	return outputBuffer.String()
+}
+
+type jsonField struct {
+	key   string
+	value any
+}
+
+type jsonObject []jsonField
+
+func parseJSONTable(input string, useHeader bool) ([]string, [][]string, bool, error) {
+	decoder := json.NewDecoder(strings.NewReader(input))
+	decoder.UseNumber()
+	value, err := decodeJSONValue(decoder)
+	if err != nil {
+		return nil, nil, useHeader, err
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		if err != nil {
+			return nil, nil, useHeader, err
+		}
+		return nil, nil, useHeader, fmt.Errorf("unexpected trailing JSON data")
+	}
+	return jsonValueToTable(value, useHeader)
+}
+
+func decodeJSONValue(decoder *json.Decoder) (any, error) {
+	token, err := decoder.Token()
+	if err != nil {
+		return nil, err
+	}
+	delim, ok := token.(json.Delim)
+	if !ok {
+		return token, nil
+	}
+	switch delim {
+	case '{':
+		object := make(jsonObject, 0)
+		for decoder.More() {
+			keyToken, err := decoder.Token()
+			if err != nil {
+				return nil, err
+			}
+			key, ok := keyToken.(string)
+			if !ok {
+				return nil, fmt.Errorf("invalid JSON object key")
+			}
+			value, err := decodeJSONValue(decoder)
+			if err != nil {
+				return nil, err
+			}
+			object = append(object, jsonField{key: key, value: value})
+		}
+		if _, err := decoder.Token(); err != nil {
+			return nil, err
+		}
+		return object, nil
+	case '[':
+		array := make([]any, 0)
+		for decoder.More() {
+			value, err := decodeJSONValue(decoder)
+			if err != nil {
+				return nil, err
+			}
+			array = append(array, value)
+		}
+		if _, err := decoder.Token(); err != nil {
+			return nil, err
+		}
+		return array, nil
+	default:
+		return nil, fmt.Errorf("unexpected JSON delimiter %q", delim)
+	}
+}
+
+func jsonObjectLookup(object jsonObject, key string) (any, bool) {
+	for _, field := range object {
+		if field.key == key {
+			return field.value, true
+		}
+	}
+	return nil, false
+}
+
+func jsonValueToTable(value any, useHeader bool) ([]string, [][]string, bool, error) {
+	switch value := value.(type) {
+	case []any:
+		return jsonArrayToTable(value, useHeader)
+	case jsonObject:
+		if rowsValue, ok := jsonObjectLookup(value, "rows"); ok {
+			rowsArray, ok := rowsValue.([]any)
+			if !ok {
+				return nil, nil, true, fmt.Errorf("\"rows\" must be a JSON array")
+			}
+			headersValue, hasHeaders := jsonObjectLookup(value, "headers")
+			if !hasHeaders {
+				headersValue, hasHeaders = jsonObjectLookup(value, "columns")
+			}
+			if !hasHeaders {
+				return jsonArrayToTable(rowsArray, useHeader)
+			}
+			headers, err := jsonArrayToCells(headersValue)
+			if err != nil {
+				return nil, nil, true, fmt.Errorf("headers: %w", err)
+			}
+			rows := make([][]string, 0, len(rowsArray))
+			for i, rowValue := range rowsArray {
+				switch row := rowValue.(type) {
+				case []any:
+					cells, err := jsonArrayToCells(row)
+					if err != nil {
+						return nil, nil, true, fmt.Errorf("row %d: %w", i+1, err)
+					}
+					rows = append(rows, cells)
+				case jsonObject:
+					lookup := make(map[string]any, len(row))
+					for _, field := range row {
+						lookup[field.key] = field.value
+					}
+					cells := make([]string, len(headers))
+					for j, header := range headers {
+						cells[j] = jsonValueToCell(lookup[header])
+					}
+					rows = append(rows, cells)
+				default:
+					return nil, nil, true, fmt.Errorf("row %d must be an array or object", i+1)
+				}
+			}
+			return headers, rows, true, nil
+		}
+		if dataValue, ok := jsonObjectLookup(value, "data"); ok {
+			if dataArray, ok := dataValue.([]any); ok {
+				return jsonArrayToTable(dataArray, useHeader)
+			}
+		}
+		headers := make([]string, 0, len(value))
+		for _, field := range value {
+			headers = append(headers, field.key)
+		}
+		row := make([]string, len(value))
+		for i, field := range value {
+			row[i] = jsonValueToCell(field.value)
+		}
+		return headers, [][]string{row}, true, nil
+	default:
+		return nil, nil, useHeader, fmt.Errorf("JSON input must be an object or array")
+	}
+}
+
+func jsonArrayToTable(values []any, useHeader bool) ([]string, [][]string, bool, error) {
+	if len(values) == 0 {
+		return nil, nil, useHeader, nil
+	}
+	if _, ok := values[0].(jsonObject); ok {
+		headers := make([]string, 0)
+		seen := make(map[string]bool)
+		for _, value := range values {
+			object, ok := value.(jsonObject)
+			if !ok {
+				return nil, nil, true, fmt.Errorf("JSON array must contain only objects or only arrays")
+			}
+			for _, field := range object {
+				if !seen[field.key] {
+					seen[field.key] = true
+					headers = append(headers, field.key)
+				}
+			}
+		}
+		rows := make([][]string, 0, len(values))
+		for _, value := range values {
+			object := value.(jsonObject)
+			lookup := make(map[string]any, len(object))
+			for _, field := range object {
+				lookup[field.key] = field.value
+			}
+			row := make([]string, len(headers))
+			for i, header := range headers {
+				row[i] = jsonValueToCell(lookup[header])
+			}
+			rows = append(rows, row)
+		}
+		return headers, rows, true, nil
+	}
+
+	rows := make([][]string, 0, len(values))
+	for i, value := range values {
+		cells, err := jsonArrayToCells(value)
+		if err != nil {
+			return nil, nil, useHeader, fmt.Errorf("row %d: %w", i+1, err)
+		}
+		rows = append(rows, cells)
+	}
+	if useHeader && len(rows) > 0 {
+		return rows[0], rows[1:], true, nil
+	}
+	return nil, rows, useHeader, nil
+}
+
+func jsonArrayToCells(value any) ([]string, error) {
+	array, ok := value.([]any)
+	if !ok {
+		return nil, fmt.Errorf("expected a JSON array")
+	}
+	cells := make([]string, len(array))
+	for i, item := range array {
+		cells[i] = jsonValueToCell(item)
+	}
+	return cells, nil
+}
+
+func jsonValueToCell(value any) string {
+	switch value := value.(type) {
+	case nil:
+		return ""
+	case string:
+		return value
+	case json.Number:
+		return value.String()
+	case bool:
+		if value {
+			return "true"
+		}
+		return "false"
+	default:
+		encoded, err := json.Marshal(jsonValueToPlain(value))
+		if err != nil {
+			return fmt.Sprint(value)
+		}
+		return string(encoded)
+	}
+}
+
+func jsonValueToPlain(value any) any {
+	switch value := value.(type) {
+	case jsonObject:
+		object := make(map[string]any, len(value))
+		for _, field := range value {
+			object[field.key] = jsonValueToPlain(field.value)
+		}
+		return object
+	case []any:
+		array := make([]any, len(value))
+		for i, item := range value {
+			array[i] = jsonValueToPlain(item)
+		}
+		return array
+	default:
+		return value
+	}
 }
 
 func parseMergeMode(mode string) int {
@@ -396,7 +654,7 @@ func getRowConfigWASM(alignStr string, autoWrapStr string) tw.CellConfig {
 }
 
 func main() {
-	js.Global().Get("console").Call("log", "Go WASM Initialized: CSV to Table (Normalized Two-Pass)")
+	js.Global().Get("console").Call("log", "Go WASM Initialized: CSV/JSON to Table")
 	js.Global().Set("goProcessCSV", js.FuncOf(processCSV))
 	select {}
 }
