@@ -106,8 +106,8 @@ import (
 ```
 
 The main package is `tablewriter`. Renderers live in
-`github.com/olekukonko/tablewriter/renderer`, and the shared types —
-alignment, state, symbols, mappers, and the `Renderer` interface — live in
+`github.com/olekukonko/tablewriter/renderer`, and the shared types -
+alignment, state, symbols, mappers, and the `Renderer` interface - live in
 `github.com/olekukonko/tablewriter/tw`. Width helpers live in
 `github.com/olekukonko/tablewriter/pkg/twwidth`.
 
@@ -182,7 +182,7 @@ Four things happened:
    default settings. It also accepts any number of `With*` options.
 2. `Header` set the header row. Headers are auto-formatted to title case by
    default, which is why `Name` prints as `NAME`.
-3. `Bulk` added all data rows at once. It accepts a slice of rows — slices
+3. `Bulk` added all data rows at once. It accepts a slice of rows - slices
    of strings, slices of `any`, or a slice of structs.
 4. `Render` wrote the finished table. It returns an `error`, so check it in
    real code: `if err := table.Render(); err != nil { ... }`.
@@ -238,7 +238,7 @@ Two details worth noticing:
 - Values are not limited to strings. `Age(25)` is rendered through its
   `String()` method, so the table shows `25 yrs`. Any value with a
   `String()` method works this way; values with a `Format()` method use
-  that instead — `Format()` wins when both exist.
+  that instead - `Format()` wins when both exist.
 
 ### Adding rows one at a time
 
@@ -254,7 +254,7 @@ table.Render()
 
 `Append` accepts a single row as a slice, a struct, or a set of variadic
 values, and it returns an `error`. `Bulk` is the batch version of the same
-idea. Both can be mixed freely — append some rows, bulk-add the rest.
+idea. Both can be mixed freely - append some rows, bulk-add the rest.
 
 ### Adding a footer
 
@@ -283,7 +283,7 @@ table.Render()
 ### Writing somewhere else
 
 The writer is any `io.Writer`. Render into a buffer to capture the output
-as a string — useful for tests, for embedding a table inside another
+as a string - useful for tests, for embedding a table inside another
 document, or for nested tables:
 
 ```go
@@ -303,17 +303,17 @@ left-aligned rows, and a single space of padding on each side of every cell.
 Column widths come from the widest cell in each column. That default covers
 most cases; when it does not, the next pages show how to change it:
 
-- [Configuration](#configuration) — alignment, wrapping, padding, merging,
+- [Configuration](#configuration) - alignment, wrapping, padding, merging,
   and widths.
-- [Rendering](#rendering) — the render lifecycle, streaming, and captions.
-- [Renderers](#renderers) — Markdown, HTML, SVG, colorized, and streaming
+- [Rendering](#rendering) - the render lifecycle, streaming, and captions.
+- [Renderers](#renderers) - Markdown, HTML, SVG, colorized, and streaming
   output.
 
 ## Configuration
 
 TableWriter v1 is configuration-driven: you describe the table you want up
 front, and the renderer follows it. There are four ways to configure a
-table, from the most explicit to the most convenient. They can be combined —
+table, from the most explicit to the most convenient. They can be combined -
 options passed to `NewTable` apply first, and `Configure` can adjust the
 result afterwards.
 
@@ -336,7 +336,7 @@ type Config struct {
 ```
 
 - `MaxWidth` caps the total table width in characters.
-- `Header`, `Row`, and `Footer` each hold a `tw.CellConfig` — the same
+- `Header`, `Row`, and `Footer` each hold a `tw.CellConfig` - the same
   template applied to one section of the table.
 - `Debug` turns on debug logging; the buffered log is available from
   `Table.Debug()`.
@@ -385,10 +385,10 @@ type CellConfig struct {
 
 `tw.CellFormatting` controls how cell text is shaped before rendering:
 
-- `AutoWrap` — an `int` using the `tw.Wrap*` constants: `tw.WrapNormal`
+- `AutoWrap` - an `int` using the `tw.Wrap*` constants: `tw.WrapNormal`
   (word wrap), `tw.WrapTruncate` (cut with an ellipsis),
   `tw.WrapBreak` (break words to fit), or `tw.WrapNone`.
-- `AutoFormat` — a `tw.State`: `tw.On` title-cases header text,
+- `AutoFormat` - a `tw.State`: `tw.On` title-cases header text,
   `tw.Off` leaves it alone.
 
 ```go
@@ -486,7 +486,7 @@ Row: tw.CellConfig{
 }
 ```
 
-`tw.CellCallbacks` exists in the struct but is a placeholder today — its
+`tw.CellCallbacks` exists in the struct but is a placeholder today - its
 `Global` and `PerColumn` callbacks are not fully implemented yet, so do not
 rely on them.
 
@@ -507,11 +507,11 @@ type Behavior struct {
 }
 ```
 
-`tw.Control` has a single field, `Hide` — a `tw.State` that hides the
+`tw.Control` has a single field, `Hide` - a `tw.State` that hides the
 header or footer section. `tw.Compact` has a `Merge` state that enables
 compact width calculation for merged cells. `tw.Struct` has `AutoHeader`
 (whether headers are extracted from struct fields when `Bulk` receives a
-slice of structs — on by default) and `Tags`, the priority-ordered list of
+slice of structs - on by default) and `Tags`, the priority-ordered list of
 struct tag keys checked for header names, defaulting to `["json", "db"]`.
 
 States use the `tw.State` type: `tw.On` enables a feature, `tw.Off`
@@ -524,7 +524,7 @@ helpers.
 Functional options are the quickest way to configure a table at creation.
 They fall into groups:
 
-**Sections** — one option per setting, per section. The header, row, and
+**Sections** - one option per setting, per section. The header, row, and
 footer variants share the same suffixes:
 
 | Option | What it sets |
@@ -595,7 +595,7 @@ table.Render()
 
 ### ConfigBuilder: the fluent way
 
-`NewConfigBuilder` builds a `Config` through chained builders — one per
+`NewConfigBuilder` builds a `Config` through chained builders - one per
 section, plus behavior and per-column builders. Each section builder ends
 with `Build()`, which returns the parent builder, so you can keep chaining
 until the final `Build()` returns the `Config`:
@@ -641,36 +641,36 @@ direct `With*` methods for common settings: `WithMaxWidth`,
 `WithFooterMergeMode`, `WithAutoHide`, `WithDebug`, `WithTrimSpace`, and
 `WithTrimTab`.
 
-Use `ConfigBuilder` when a table has several interacting settings — the
+Use `ConfigBuilder` when a table has several interacting settings - the
 chain reads like the table it produces. Use a `Config` literal when the
 configuration is fixed and shared, and `With*` options for one-off tweaks.
 
 ## Rendering
 
 Rendering is the moment a table turns its data and configuration into
-output. This page covers the lifecycle — creating, filling, and rendering a
-table — plus streaming mode, captions, and what you can do after a render.
+output. This page covers the lifecycle - creating, filling, and rendering a
+table - plus streaming mode, captions, and what you can do after a render.
 
 ### The lifecycle
 
 A table goes through four stages:
 
 ```go
-// 1. Create — pick a writer and any options.
+// 1. Create - pick a writer and any options.
 table := tablewriter.NewTable(os.Stdout)
 
-// 2. Configure — optional; see Configuration.
+// 2. Configure - optional; see Configuration.
 table.Configure(func(config *tablewriter.Config) {
 	config.Row.Alignment.Global = tw.AlignLeft
 })
 
-// 3. Add data — header, rows, footer, in any order.
+// 3. Add data - header, rows, footer, in any order.
 table.Header("Name", "Age", "City")
 table.Append([]string{"Alice", "25", "New York"})
 table.Bulk(data)
 table.Footer([]string{"", "Total", "2"})
 
-// 4. Render — writes everything to the writer.
+// 4. Render - writes everything to the writer.
 if err := table.Render(); err != nil {
 	log.Fatal(err)
 }
@@ -678,12 +678,12 @@ if err := table.Render(); err != nil {
 
 `Render()` returns an `error`. Check it: rendering can fail if the writer
 fails, if the configuration is inconsistent, or if a custom renderer
-reports a problem. In v1, `Append` and `Bulk` also return errors — handle
+reports a problem. In v1, `Append` and `Bulk` also return errors - handle
 them the same way instead of ignoring them.
 
 ### Constructors
 
-- `NewTable(w io.Writer, opts ...Option) *Table` — the main constructor.
+- `NewTable(w io.Writer, opts ...Option) *Table` - the main constructor.
   Pass `With*` options to configure the table as you create it. The
   default renderer is Blueprint (Unicode borders).
 
@@ -711,7 +711,7 @@ network connection.
 
 Rows accept more than strings. Any value with a `String()` method renders
 through it, and a value with a `Format()` method uses `Format()` instead.
-Structs are expanded field by field — see [Data Input](#data-input) for
+Structs are expanded field by field - see [Data Input](#data-input) for
 the full rules, including `tw` struct tags.
 
 ### Captions
@@ -760,18 +760,18 @@ progress displays, log tails, and long-running jobs.
 
 `tw.StreamConfig` has three fields:
 
-- `Enable` — turns streaming on.
-- `StrictColumns` — when true, `Append` returns an error if a row's cell
+- `Enable` - turns streaming on.
+- `StrictColumns` - when true, `Append` returns an error if a row's cell
   count does not match the established column count. When false (the
   default), mismatched rows are padded or truncated with a warning log.
-- `Widths` — a `tw.CellWidth` for streaming width control. Deprecated in
+- `Widths` - a `tw.CellWidth` for streaming width control. Deprecated in
   favor of top-level `Config.Widths`, but still respected when
   `Config.Widths` is not set.
 
 Two behaviors differ in streaming mode: auto-hiding empty columns is
 ignored (the renderer cannot know a column is empty until the stream
 ends), and trimming rules that need the whole cell are limited. The
-Ocean renderer is built for this mode — see [Renderers](#renderers).
+Ocean renderer is built for this mode - see [Renderers](#renderers).
 
 ### Nested tables
 
@@ -837,7 +837,7 @@ reports that share one layout.
 Turn on `Debug` (via `WithDebug(true)` or `Config.Debug`) to record what
 the renderer does. `Table.Debug()` returns the log as a `*bytes.Buffer`.
 The log is most useful when a table renders empty, columns come out the
-wrong width, or a renderer reports an error — it shows the configuration
+wrong width, or a renderer reports an error - it shows the configuration
 the renderer actually saw, which is often not the configuration you thought
 you set.
 
@@ -865,12 +865,12 @@ table.Render()
 ```
 
 `Append` adds one row at a time and `Bulk` adds many. Both return an
-`error`. Mixing them is fine — bulk-add a batch, then append rows as they
+`error`. Mixing them is fine - bulk-add a batch, then append rows as they
 arrive.
 
 Values are not limited to strings. `Append` and `Bulk` accept
 `[][]any`, and each value renders through its `String()` method when it
-has one. A value with a `Format()` method uses `Format()` instead —
+has one. A value with a `Format()` method uses `Format()` instead -
 `Format()` wins when both exist. This is how the `Age` type in the
 Quickstart prints `25 yrs` instead of `25`.
 
@@ -936,7 +936,7 @@ type: each exported field becomes a column, in declaration order. Embedded
 structs are expanded inline, and nil embedded pointers are replaced with
 zero structs so the schema stays stable. Headers come from the field names
 unless `Behavior.Structs.AutoHeader` is off, and the header names are taken
-from struct tags first — the `Tags` list (default `["json", "db"]`) is
+from struct tags first - the `Tags` list (default `["json", "db"]`) is
 checked in order, and the first tag found on a field wins. Unexported
 fields and `json:"-"` fields are skipped.
 
@@ -970,7 +970,7 @@ type Product struct {
 
 `WithStringer` takes a function that converts one value into a row of
 strings. It is the escape hatch for types whose default rendering is not
-what you want — database rows, types from another package, or values that
+what you want - database rows, types from another package, or values that
 need formatting logic:
 
 ```go
@@ -980,7 +980,7 @@ table := tablewriter.NewTable(os.Stdout,
 ```
 
 `WithStringerCache()` caches stringer results so repeated values are only
-converted once. `WithStringerCacheCustom` takes a custom cache — a
+converted once. `WithStringerCacheCustom` takes a custom cache - a
 `twcache.Cache[reflect.Type, reflect.Value]` built with `twcache.NewLRU`
 or `twcache.NewLRUEvict`. Caching pays off when the same values appear in
 many rows; skip it when rows are unique.
@@ -1002,12 +1002,12 @@ table.Configure(func(config *tablewriter.Config) {
 table.Render()
 ```
 
-The arguments are the writer, the file name (or reader), and `hasHeader` —
+The arguments are the writer, the file name (or reader), and `hasHeader` -
 pass `true` when the first CSV row is a header. Both constructors accept
 the same `With*` options as `NewTable`, so the CSV table is configured
 exactly like any other table.
 
-A CSV reader gives you control over the input before TableWriter sees it —
+A CSV reader gives you control over the input before TableWriter sees it -
 custom delimiters, comment characters, lazy quotes, and ragged rows are all
 `encoding/csv.Reader` settings. Build the reader, then hand it over:
 
@@ -1028,7 +1028,7 @@ table.Render()
 
 ### Streaming input
 
-When rows arrive over time, enable streaming and append as they come — the
+When rows arrive over time, enable streaming and append as they come - the
 table prints each row as it arrives instead of buffering everything:
 
 ```go
@@ -1085,8 +1085,8 @@ For repeated queries, define a struct for the row shape and use
 ## Renderers
 
 A renderer turns a configured table into output. You pick one with
-`WithRenderer` when you create the table; everything else — data,
-configuration, sections — stays the same. The default renderer is
+`WithRenderer` when you create the table; everything else - data,
+configuration, sections - stays the same. The default renderer is
 Blueprint, which draws Unicode tables.
 
 ```go
@@ -1142,7 +1142,7 @@ type Rendition struct {
 `tw.On`, `tw.Off`, or `tw.Unknown` for the default.
 
 `tw.Symbols` is the set of characters used to draw the table. Build one
-with `tw.NewSymbols(style)` — the styles are `tw.StyleASCII`,
+with `tw.NewSymbols(style)` - the styles are `tw.StyleASCII`,
 `tw.StyleLight`, `tw.StyleHeavy`, `tw.StyleDouble`,
 `tw.StyleDoubleLong`, `tw.StyleLightHeavy`, `tw.StyleHeavyLight`,
 `tw.StyleLightDouble`, `tw.StyleDoubleLight`, `tw.StyleRounded`,
@@ -1186,7 +1186,7 @@ directly.
 ### Blueprint (default)
 
 `renderer.NewBlueprint(configs ...tw.Rendition) *Blueprint` draws the
-classic Unicode table — the output you saw on the Quickstart page. It is
+classic Unicode table - the output you saw on the Quickstart page. It is
 the default when you do not pass a renderer, and the right choice for
 terminal output. Pass a `Rendition` to change its borders, symbols, and
 separator lines:
@@ -1205,7 +1205,7 @@ table := tablewriter.NewTable(os.Stdout,
 ```
 
 With `StyleASCII` the same table renders with `+`, `-`, and `|` instead of
-Unicode box-drawing characters — useful when the output may pass through
+Unicode box-drawing characters - useful when the output may pass through
 an ASCII-only channel.
 
 ### Markdown
@@ -1271,7 +1271,7 @@ table := tablewriter.NewTable(os.Stdout,
 
 Merged cells become `colspan` attributes, and alignment becomes an inline
 `text-align` style. Keep `EscapeContent` on when cell data comes from users
-or external input — it is the default-safe choice.
+or external input - it is the default-safe choice.
 
 ### SVG
 
@@ -1309,7 +1309,7 @@ table.Render()
 | `FooterBG` | Footer background color |
 | `Debug` | Enable debug output |
 
-Use SVG when a table needs to be an image — embedded in a report, a slide,
+Use SVG when a table needs to be an image - embedded in a report, a slide,
 or a page that cannot run the library.
 
 ### Colorized
@@ -1349,7 +1349,7 @@ table := tablewriter.NewTable(os.Stdout,
 (all `renderer.Tint`), and `Symbols` (`tw.Symbols`).
 
 A `Tint` has `FG` and `BG` (`renderer.Colors`) plus a `Columns` slice of
-per-column `Tint` overrides — an empty entry inherits the section default.
+per-column `Tint` overrides - an empty entry inherits the section default.
 `Tint.Apply(text)` returns the text wrapped in its color codes, unchanged
 when no colors are set.
 
@@ -1394,7 +1394,7 @@ table.Append([]string{"1", "Short desc", "DONE"})
 table.Close()
 ```
 
-`OceanConfig` is currently an empty struct — the renderer takes no
+`OceanConfig` is currently an empty struct - the renderer takes no
 configuration beyond the table's own `Config`. Use Ocean whenever output
 is produced incrementally: progress displays, live feeds, and long-running
 jobs. See [Rendering](#rendering) for the streaming lifecycle.
@@ -1402,7 +1402,7 @@ jobs. See [Rendering](#rendering) for the streaming lifecycle.
 ### Junction (color helper)
 
 `renderer.NewJunction(ctx JunctionContext) *Junction` renders the junction
-points of a table — corners and intersections — with color support. It is
+points of a table - corners and intersections - with color support. It is
 a helper used by the colorized rendering path, not a standalone table
 renderer: you do not pass it to `WithRenderer`. `JunctionContext` carries
 the `Symbols`, the current `tw.Formatting`, the column index, a logger,
@@ -1436,7 +1436,7 @@ merging that interacts with widths.
 ### How widths are computed
 
 By default, each column is as wide as its widest cell, plus padding.
-Nothing else to do — the table sizes itself. When content is long, the
+Nothing else to do - the table sizes itself. When content is long, the
 table grows; when you need it to stop growing, the knobs below take over.
 
 `tw.CellWidth` is the shared width type:
@@ -1487,7 +1487,7 @@ table := tablewriter.NewTable(os.Stdout,
 )
 ```
 
-Per-section caps live on `CellConfig` as `ColMaxWidths` — the header, row,
+Per-section caps live on `CellConfig` as `ColMaxWidths` - the header, row,
 and footer sections can each have different limits:
 
 ```go
@@ -1532,22 +1532,22 @@ cells with `…` because it cannot reflow rows it has already printed. See
 
 ### Measuring width: the twwidth package
 
-The `pkg/twwidth` package measures display width — the number of terminal
-columns a string occupies — which is not the same as its byte or rune
+The `pkg/twwidth` package measures display width - the number of terminal
+columns a string occupies - which is not the same as its byte or rune
 length once wide characters, tabs, and ANSI escapes are involved:
 
-- `twwidth.Width(str string) int` — cached display width.
-- `twwidth.WidthNoCache(str string) int` — the same measurement without
+- `twwidth.Width(str string) int` - cached display width.
+- `twwidth.WidthNoCache(str string) int` - the same measurement without
   the cache.
-- `twwidth.WidthWithOptions(str string, opts Options) int` — measured with
+- `twwidth.WidthWithOptions(str string, opts Options) int` - measured with
   explicit options.
-- `twwidth.Display(cond *runewidth.Condition, str string) int` — width
+- `twwidth.Display(cond *runewidth.Condition, str string) int` - width
   under a given `runewidth` condition.
-- `twwidth.Truncate(s string, maxWidth int, suffix ...string) string` —
+- `twwidth.Truncate(s string, maxWidth int, suffix ...string) string` -
   cut a string to a display width, appending the suffix (typically `…`)
   inside the budget. Returns `""` for a negative width and the original
   string when it already fits.
-- `twwidth.Filter() *regexp.Regexp` — the expression used to strip ANSI
+- `twwidth.Filter() *regexp.Regexp` - the expression used to strip ANSI
   sequences before measuring.
 
 Width results are cached; `twwidth.GetCacheStats()` reports the cache size,
@@ -1589,11 +1589,11 @@ Merging joins identical adjacent cells so repeated values print once,
 spanning the rows or columns they cover. The mode lives on
 `tw.CellMerging.Mode`:
 
-- `tw.MergeNone` — no merging.
-- `tw.MergeVertical` — merge identical values down a column.
-- `tw.MergeHorizontal` — merge identical values across a row.
-- `tw.MergeBoth` — both directions.
-- `tw.MergeHierarchical` — tree-style merging for nested data: a value
+- `tw.MergeNone` - no merging.
+- `tw.MergeVertical` - merge identical values down a column.
+- `tw.MergeHorizontal` - merge identical values across a row.
+- `tw.MergeBoth` - both directions.
+- `tw.MergeHierarchical` - tree-style merging for nested data: a value
   spans the rows of every distinct value beneath it.
 
 `CellMerging.ByColumnIndex` (a `Mapper[int, bool]`) restricts merging to
@@ -1646,7 +1646,7 @@ table.Render()
 ```
 
 "Engineering" spans all of its teams; "Backend" spans its two teams.
-Horizontal merging works the same way across a row — the HTML example in
+Horizontal merging works the same way across a row - the HTML example in
 [Renderers](#renderers) uses `tw.MergeHorizontal` to collapse repeated
 "Quarter" header cells with a `colspan`.
 
@@ -1659,7 +1659,7 @@ the first setting to check.
 ### Padding and merging together
 
 Padding is per cell, so merged cells keep their padding on the visible
-edges. A footer total often wants different padding from the body — set it
+edges. A footer total often wants different padding from the body - set it
 per section:
 
 ```go
@@ -1673,7 +1673,7 @@ Footer: tw.CellConfig{
 ```
 
 Combined with `tw.MergeBoth` on the rows, this produces merged date and
-description cells with a padded, right-aligned total row — the shape used
+description cells with a padded, right-aligned total row - the shape used
 for invoice-style tables.
 
 ## The tw Package
@@ -1711,7 +1711,7 @@ falls back to another state when disabled. `String()` renders `"on"`,
 alignment, used in per-column lists to leave a column on the section
 default. `Align.Validate()` reports an error for an unknown value.
 
-`tw.Alignment` is the computed alignment for a cell — the result of
+`tw.Alignment` is the computed alignment for a cell - the result of
 combining global and per-column settings. It has `Add`, `Set`, `Copy`, and
 `String` methods, and `tw.MakeAlign(l int, align Align) Alignment` builds
 one for a column of a given width.
@@ -1765,7 +1765,7 @@ tw.SeparatorsNone // Separators{ShowHeader: Off, ShowFooter: Off, BetweenRows: O
 
 ### Mapper and Slicer
 
-`tw.Mapper[K, V]` is a generic ordered map used for per-column settings —
+`tw.Mapper[K, V]` is a generic ordered map used for per-column settings -
 widths, merge scopes, and alignments all travel through it. Build one with
 `tw.NewMapper[K, V]()`, `tw.NewMapperWithKeys[K, V](keys ...K)`, or
 `tw.NewMapperFromPairs[K, V](pairs ...any)`. Convenience constructors
@@ -1800,29 +1800,29 @@ a `Slicer[KeyValuePair[K, V]]` back into a `Mapper[K, V]`.
 The rendering surface lives in `tw` so custom renderers do not need to
 import the `renderer` package:
 
-- `tw.Renderer` — the interface every renderer implements (`Start`,
+- `tw.Renderer` - the interface every renderer implements (`Start`,
   `Header`, `Row`, `Footer`, `Line`, `Config`, `Close`, `Logger`).
-- `tw.Rendition` — visual styling: `Borders`, `Symbols`, `Settings`, and
+- `tw.Rendition` - visual styling: `Borders`, `Symbols`, `Settings`, and
   `Streaming`.
-- `tw.Renditioning` — the optional `Rendition(r Rendition)` interface for
+- `tw.Renditioning` - the optional `Rendition(r Rendition)` interface for
   renderers that accept a new rendition after creation.
-- `tw.Formatting` — the full formatting context handed to a renderer for a
+- `tw.Formatting` - the full formatting context handed to a renderer for a
   row: the `RowContext`, the `Level` (header, body, footer), whether the
   table has a footer, whether the row is a sub-row, and the normalized
   widths.
-- `tw.RowContext` — layout state for a row: `Position`, `Location`,
+- `tw.RowContext` - layout state for a row: `Position`, `Location`,
   `Current`/`Previous`/`Next` cell maps, `Widths`, and `ColMaxWidths`.
   `GetCell(col)` reads one cell.
-- `tw.CellContext` — one cell: `Data`, `Align`, `Padding`, `Width`, and
+- `tw.CellContext` - one cell: `Data`, `Align`, `Padding`, `Width`, and
   `Merge`.
-- `tw.MergeState` — how a cell spans: `Vertical`, `Horizontal`, and
+- `tw.MergeState` - how a cell spans: `Vertical`, `Horizontal`, and
   `Hierarchical`, each a `MergeStateOption` with `Present`, `Span`,
   `Start`, and `End`.
-- `tw.Settings`, `tw.Separators`, `tw.Lines`, `tw.Border` — the visibility
+- `tw.Settings`, `tw.Separators`, `tw.Lines`, `tw.Border` - the visibility
   knobs described in [Renderers](#renderers).
-- `tw.Position`, `tw.Location`, `tw.Level` — where a row sits in the table,
+- `tw.Position`, `tw.Location`, `tw.Level` - where a row sits in the table,
   each with a `Validate()` method.
-- `tw.Caption` — table captions, built with `WithText`, `WithAlign`,
+- `tw.Caption` - table captions, built with `WithText`, `WithAlign`,
   `WithSpot`, and `WithWidth`.
 
 ### Configuration types
@@ -1831,16 +1831,16 @@ The configuration surface also lives in `tw`:
 
 - `tw.CellConfig`, `tw.CellFormatting`, `tw.CellPadding`,
   `tw.CellAlignment`, `tw.CellWidth`, `tw.CellMerging`, `tw.CellFilter`,
-  `tw.CellCallbacks` — the per-section template. See
+  `tw.CellCallbacks` - the per-section template. See
   [Configuration](#configuration).
-- `tw.Behavior` — table-wide behavior, including `Structs` (`tw.Struct`
+- `tw.Behavior` - table-wide behavior, including `Structs` (`tw.Struct`
   with `AutoHeader` and `Tags`).
-- `tw.StreamConfig` — streaming mode: `Enable`, `StrictColumns`, and the
+- `tw.StreamConfig` - streaming mode: `Enable`, `StrictColumns`, and the
   deprecated `Widths`.
-- `tw.Counter` and `tw.LineCounter` — line counting. `LineCounter` has
+- `tw.Counter` and `tw.LineCounter` - line counting. `LineCounter` has
   `Total()` and `Write()`; attach one with `WithLineCounter()` and read it
   back with `Table.Counters()`.
-- `tw.Control` — a single `Hide` state for a section. `tw.Compact` — a
+- `tw.Control` - a single `Hide` state for a section. `tw.Compact` - a
   `Merge` state for compact width calculation on merged cells.
 
 ### Text helpers
@@ -1849,21 +1849,21 @@ Small functions used across the library, available for your own code too:
 
 - `tw.Pad(s, padChar string, totalWidth int, alignment Align) string`,
   plus `tw.PadLeft`, `tw.PadRight`, and `tw.PadCenter`.
-- `tw.Title(name string) string` — title-case a name.
-- `tw.SplitCamelCase(src string) (entries []string)` — split a camel-case
+- `tw.Title(name string) string` - title-case a name.
+- `tw.SplitCamelCase(src string) (entries []string)` - split a camel-case
   identifier into words.
-- `tw.NormalizeNewLines(s string) string` — normalize line endings.
+- `tw.NormalizeNewLines(s string) string` - normalize line endings.
 - `tw.IsNumeric(s string) bool` and `tw.IsIsNumericOrSpace(r rune) bool`.
 - `tw.Max(a, b int) int` and `tw.Min(a, b int) int`.
-- `tw.Or(cond bool, valid, inValid string) string` — pick one of two
+- `tw.Or(cond bool, valid, inValid string) string` - pick one of two
   strings.
-- `tw.BreakPoint(s string, limit int) int` — find a wrap point.
-- `tw.Glyphs` — glyph tables used by the symbol styles.
+- `tw.BreakPoint(s string, limit int) int` - find a wrap point.
+- `tw.Glyphs` - glyph tables used by the symbol styles.
 
 ## csv2table Command-Line Tool
 
 `csv2table` is the command-line front end for TableWriter. It reads CSV
-data from a file or standard input and prints a formatted table — no Go
+data from a file or standard input and prints a formatted table - no Go
 code required. It is the fastest way to try the library, and a handy tool
 in its own right for inspecting CSV files.
 
@@ -1936,7 +1936,7 @@ csv2table -f test.csv -h true -a left
 | `-maxwidth` | `0` | Maximum table width in characters. `0` means automatic: 90% of the terminal width, or content-based when the terminal size cannot be read. |
 | `-debug` | `false` | Enable debug logging for TableWriter operations. |
 
-The usage text is printed with `-h` — note that `-h` is already the
+The usage text is printed with `-h` - note that `-h` is already the
 header flag, so there is no separate help flag; run `csv2table` with an
 unknown flag to see the usage summary.
 
@@ -1946,7 +1946,7 @@ The `-renderer` flag picks the output format. `blueprint` is the default
 Unicode table. `markdown` prints a Markdown table for pasting into docs,
 `html` prints a `<table>` element, `svg` prints an SVG document, and
 `colorized` prints an ANSI-colored table. `ocean` is the streaming
-renderer — combine it with `-s` for row-by-row output.
+renderer - combine it with `-s` for row-by-row output.
 
 Graphical renderers (`html`, `svg`, and friends) print without the leading
 and trailing blank lines that the text renderers add for readability.
@@ -1956,9 +1956,9 @@ and trailing blank lines that the text renderers add for readability.
 The `-symbols` flag selects the border characters. `light` is the default
 Unicode set; `ascii` uses `+`, `-`, and `|`; `heavy` and `double` use
 heavier line weights; `rounded` uses curved corners; `markdown` uses the
-pipe style of Markdown tables. The named pictorial styles — `dotted`,
+pipe style of Markdown tables. The named pictorial styles - `dotted`,
 `arrow`, `starry`, `hearts`, `nature`, `artistic`, `8-bit`, `chaos`,
-`dots`, `blocks`, `zen`, `tech` — are built from custom symbol sets. Use
+`dots`, `blocks`, `zen`, `tech` - are built from custom symbol sets. Use
 `none` for a borderless table.
 
 ### Ragged CSV files
@@ -1981,8 +1981,8 @@ With `-s`, rows are rendered as they arrive instead of all at once:
 tail -f access.log | csv2table -p=true -s=true -renderer ocean
 ```
 
-Streaming mode has limits: features that need the whole table up front —
-auto-hiding empty columns, for example — are not available while
+Streaming mode has limits: features that need the whole table up front -
+auto-hiding empty columns, for example - are not available while
 streaming. Widths are fixed from the rows seen so far, and long cells are
 truncated rather than reflowed.
 
@@ -2019,6 +2019,6 @@ from the file or standard input, picks symbols and a renderer from the
 flags, computes the table width (from `-maxwidth`, or 90% of the terminal
 width when the flag is `0`), and renders through `tablewriter` with
 `WithRenderer` and `WithTableMax`. Everything the tool can do, the library
-can do — if you outgrow the flags, the same calls in Go give you full
+can do - if you outgrow the flags, the same calls in Go give you full
 control. See [Configuration](#configuration) and
 [Renderers](#renderers).

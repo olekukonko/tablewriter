@@ -13,7 +13,7 @@ import (
 // all refer back to one definition instead of duplicating string literals.
 //
 // Note: Go struct tags are raw string literals, so a tag written on a field
-// (e.g. `tw:"align=left"`) can never reference these constants directly —
+// (e.g. `tw:"align=left"`) can never reference these constants directly -
 // that part of the duplication is a language limitation, not a design
 // choice. What these constants buy us is refactor-safety on the parsing
 // side: renaming a key is a one-line change instead of a grep-and-pray.
@@ -225,7 +225,7 @@ func (t *Table) extractStructFields(v reflect.Value, colOffset int, nilTypes map
 				// Whichever field sets a given key last "wins" for the
 				// whole table. If genuinely independent per-column
 				// control is needed, these settings don't belong in a
-				// per-field tag — that would require making
+				// per-field tag - that would require making
 				// CellFormatting per-column-aware first.
 				case twKeyTrimSpace:
 					if isFirstPass {
@@ -319,7 +319,7 @@ func (t *Table) setTwColumnAlignment(pos tw.Position, colIdx int, align tw.Align
 // has never had a per-column width set before, that map is nil. Ranging
 // over a []tw.CellWidth of *values* would initialize the map only on a
 // local copy of the struct, which is discarded at the end of the loop body
-// — the real t.config.*.ColMaxWidths.PerColumn would stay nil and the tag
+// - the real t.config.*.ColMaxWidths.PerColumn would stay nil and the tag
 // would silently do nothing. See setTwColumnPadding below for the same
 // pattern done correctly, which this mirrors.
 func (t *Table) setTwColumnMaxWidth(colIdx, mw int) {
