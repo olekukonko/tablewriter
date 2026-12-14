@@ -854,3 +854,45 @@ textarea {
     background-color: var(--border);
     color: var(--text);
 }
+
+/* Keep checkbox rows aligned on the same left edge. */
+.options-group {
+    align-items: stretch;
+}
+
+.option {
+    width: 100%;
+    line-height: 1.4;
+}
+
+.option input[type="checkbox"] {
+    flex: 0 0 auto;
+    margin: 0;
+}
+
+.status-text {
+    margin-right: 12px;
+    color: var(--text-light);
+    font-size: 12px;
+    white-space: nowrap;
+}
+
+.status-text.is-busy {
+    color: var(--primary);
+}
+
+.status-text.is-error {
+    color: #dc2626;
+}
+
+.status-text.is-ready {
+    color: var(--text-light);
+}
+
+.actions-bar .btn:disabled,
+.btn:disabled {
+    opacity: 0.65;
+    cursor: wait;
+    transform: none;
+    box-shadow: none;
+}

@@ -185,7 +185,8 @@ Charlie,35,London
 
             <div class="actions-bar" style="flex-basis:100%; margin-left:0; justify-content:space-between; border-top:1px solid var(--border); padding-top:12px;">
                 <span class="line-count" style="margin-left:0;">Tip: press Ctrl/Cmd + Enter to convert</span>
-                <button id="processButton" class="btn btn-convert" type="button" style="min-width:150px;" disabled>Convert to Table</button>
+                <span id="statusText" class="status-text" role="status" aria-live="polite">Downloading WebAssembly...</span>
+                <button id="processButton" class="btn btn-convert" type="button" style="min-width:150px;" disabled>Loading WASM...</button>
             </div>
         </div>
         <div class="footer-message">
@@ -207,9 +208,13 @@ Charlie,35,London
     const clearBtn = document.getElementById("clearBtn");
     const copyBtn = document.getElementById("copyBtn");
     const themeToggle = document.getElementById("themeToggle");
+    const statusText = document.getElementById("statusText");
 
     const go = new Go();
     let wasmInstance = null;
+    let wasmReady = false;
+    let converting = false;
+    let pendingConvert = false;
     let convertTimer = null;
 
     function syncScroll(textarea, highlight, lineNumbers) {
@@ -236,6 +241,19 @@ Charlie,35,London
         updateEditorView(outputTable, outputHighlight, outputLineNumbers, outputMeta);
     }
 
+    function setStatus(message, tone) {
+        statusText.textContent = message;
+        statusText.classList.toggle("is-busy", tone === "busy");
+        statusText.classList.toggle("is-error", tone === "error");
+        statusText.classList.toggle("is-ready", tone === "ready");
+    }
+
+    function setButtonState(disabled, label) {
+        processButton.disabled = disabled;
+        processButton.textContent = label;
+        processButton.setAttribute("aria-busy", disabled ? "true" : "false");
+    }
+
     function currentOptions() {
         return [
             csvInput.value,
@@ -256,17 +274,36 @@ Charlie,35,London
     }
 
     function convert() {
-        if (!wasmInstance || typeof window.goProcessCSV !== "function") {
+        if (!wasmReady || !wasmInstance || typeof window.goProcessCSV !== "function") {
+            setStatus("WebAssembly is still loading...", "busy");
             return;
         }
-        try {
-            const result = window.goProcessCSV(...currentOptions());
-            const isError = typeof result === "string" && result.startsWith("Error:");
-            setOutput(result, isError);
-        } catch (err) {
-            console.error("Error calling Go function:", err);
-            setOutput("Error: " + err, true);
+        if (converting) {
+            pendingConvert = true;
+            return;
         }
+        converting = true;
+        setButtonState(true, "Converting...");
+        setStatus("Converting...", "busy");
+        requestAnimationFrame(() => {
+            try {
+                const result = window.goProcessCSV(...currentOptions());
+                const isError = typeof result === "string" && result.startsWith("Error:");
+                setOutput(result, isError);
+                setStatus(isError ? "Conversion returned an error" : "Table updated", isError ? "error" : "ready");
+            } catch (err) {
+                console.error("Error calling Go function:", err);
+                setOutput("Error: " + err, true);
+                setStatus("Conversion failed", "error");
+            } finally {
+                converting = false;
+                setButtonState(false, "Convert to Table");
+                if (pendingConvert) {
+                    pendingConvert = false;
+                    convert();
+                }
+            }
+        });
     }
 
     function scheduleConvert() {
@@ -316,15 +353,24 @@ Charlie,35,London
     }
 
     async function loadWasm() {
+        const started = performance.now();
+        setStatus("Downloading WebAssembly...", "busy");
+        setButtonState(true, "Loading WASM...");
         try {
             const result = await instantiateWasm();
+            console.log(`[wasm] instantiated in ${Math.round(performance.now() - started)}ms`);
+            setStatus("Starting WebAssembly runtime...", "busy");
             wasmInstance = result.instance;
             go.run(wasmInstance);
             await waitForBridge();
-            processButton.disabled = false;
+            console.log(`[wasm] bridge ready in ${Math.round(performance.now() - started)}ms`);
+            wasmReady = true;
+            setButtonState(false, "Convert to Table");
             convert();
         } catch (err) {
             console.error("Error loading WASM:", err);
+            setStatus("WebAssembly failed to load", "error");
+            setButtonState(true, "WASM unavailable");
             setOutput("Error loading WASM: " + err, true);
         }
     }
@@ -386,13 +432,14 @@ Charlie,35,London
 
     for (const control of document.querySelectorAll("select, input[type=checkbox], input[type=text]")) {
         control.addEventListener("change", () => {
-            if (!processButton.disabled) {
+            if (wasmReady) {
                 convert();
             }
         });
     }
 
     loadTheme();
+    setStatus("Downloading WebAssembly...", "busy");
     updateEditorView(csvInput, inputHighlight, inputLineNumbers, inputMeta);
     updateEditorView(outputTable, outputHighlight, outputLineNumbers, outputMeta);
     loadWasm();

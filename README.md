@@ -1099,9 +1099,11 @@ func (t Time) Format() string {
 ```
 
 
-## Changes 
+####  WASM Support
 
-- `AutoFormat` changes See [#261](https://github.com/olekukonko/tablewriter/issues/261)
+![Colorized Table with Long Values](_readme/wasm.jpg "WASM")
+
+
 
 ## What is new
 - `Counting` changes See [#294](https://github.com/olekukonko/tablewriter/issues/294)
