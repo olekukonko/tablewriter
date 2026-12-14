@@ -14,9 +14,6 @@ import (
 
 const (
 	cacheCapacity = 8192
-
-	cachePrefix          = "0:"
-	cacheEastAsianPrefix = "1:"
 )
 
 // Options allows for configuring width calculation on a per-call basis.
@@ -464,23 +461,6 @@ func isPrintableASCII(s string) bool {
 		}
 	}
 	return true
-}
-
-// calculateRunewidth calculates the width of a single rune based on the provided options.
-// It applies narrow overrides for box drawing characters if configured and handles Tabs.
-func calculateRunewidth(r rune, opts Options) int {
-	if opts.ForceNarrowBorders && isBoxDrawingChar(r) {
-		return 1
-	}
-
-	// Explicitly handle Tabinal to ensure tables have enough space
-	// when TrimTab is Off.
-	if IsTab(r) {
-		return TabWidth()
-	}
-
-	dwOpts := displaywidth.Options{EastAsianWidth: opts.EastAsianWidth}
-	return dwOpts.Rune(r)
 }
 
 // isBoxDrawingChar checks if a rune is within the Unicode Box Drawing range.

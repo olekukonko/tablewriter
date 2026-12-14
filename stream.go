@@ -97,7 +97,6 @@ func (t *Table) Close() error {
 	t.streamWidths = tw.NewMapper[int, int]()
 	t.streamNumCols = 0
 	t.streamOutput = nil
-	// t.streamRowCounter = 0 // Removed this field
 
 	t.logger.Debug("Stream ended. hasPrinted = false.")
 	return firstErr
@@ -110,6 +109,15 @@ func (t *Table) streamWriteError() error {
 		return nil
 	}
 	return errors.Newf("failed to write table output").Wrap(t.streamOutput.err)
+}
+
+func (t *Table) recordStreamLine(resp renderMergeResponse, position tw.Position) {
+	t.lastRenderedLineContent = resp.cellsContent
+	t.lastRenderedMergeState = make(map[int]tw.MergeState, len(resp.cells))
+	for colIdx, cellCtx := range resp.cells {
+		t.lastRenderedMergeState[colIdx] = cellCtx.Merge
+	}
+	t.lastRenderedPosition = position
 }
 
 // Start initializes the table stream.
@@ -184,11 +192,7 @@ func (t *Table) Start() error {
 			t.logger.Debugf("PerColumn widths map is effectively empty or contains only negative values, streamNumCols = 0.")
 		}
 
-	} else if t.config.Widths.Global > 0 || t.config.MaxWidth > 0 {
-		globalLimit := t.config.Widths.Global
-		if globalLimit <= 0 {
-			globalLimit = t.config.MaxWidth
-		}
+	} else if globalLimit := t.effectiveMaxWidth(); globalLimit > 0 {
 		// Global width is set, but we don't know the number of columns yet.
 		// Defer applying global width until the first data (Header or first Row) arrives.
 		// Store a placeholder or flag indicating global width should be used.
@@ -325,16 +329,7 @@ func (t *Table) streamAppendRow(row interface{}) error {
 			}
 			// If not strict, retain the old lenient behavior (warn and pad/truncate)
 			t.logger.Warnf("streamAppendRow: Input row column count (%d) != stream column count (%d). Padding/Truncating (StrictColumns is false).", len(rawCellsSlice), t.streamNumCols)
-			if len(rawCellsSlice) < t.streamNumCols {
-				paddedCells := make([]string, t.streamNumCols)
-				copy(paddedCells, rawCellsSlice)
-				for i := len(rawCellsSlice); i < t.streamNumCols; i++ {
-					paddedCells[i] = tw.Empty
-				}
-				rawCellsSlice = paddedCells
-			} else {
-				rawCellsSlice = rawCellsSlice[:t.streamNumCols]
-			}
+			rawCellsSlice = fitCells(rawCellsSlice, t.streamNumCols)
 		}
 	} else if len(rawCellsSlice) > 0 && t.config.Stream.StrictColumns {
 		err := errors.Newf("failed to establish stream column count from first data row (%d cells) and StrictColumns is enabled", len(rawCellsSlice))
@@ -347,8 +342,8 @@ func (t *Table) streamAppendRow(row interface{}) error {
 		return errors.New("cannot render row, column count is zero and could not be determined")
 	}
 
-	_, rowMerges, _ := t.prepareWithMerges([][]string{rawCellsSlice}, t.config.Row, tw.Row)
 	processedRowLines := t.prepareContent(rawCellsSlice, t.config.Row, t.streamWidths)
+	processedRowLines, rowMerges := t.prepareWithMerges(processedRowLines, t.config.Row, tw.Row)
 	t.logger.Debugf("streamAppendRow: Processed row lines: %d lines", len(processedRowLines))
 
 	f := t.renderer
@@ -462,12 +457,7 @@ func (t *Table) streamAppendRow(row interface{}) error {
 			NormalizedWidths: t.streamWidths,
 			HasFooter:        len(t.streamFooterLines) > 0,
 		})
-		t.lastRenderedLineContent = resp.cellsContent
-		t.lastRenderedMergeState = make(map[int]tw.MergeState)
-		for colIdx, cellCtx := range resp.cells {
-			t.lastRenderedMergeState[colIdx] = cellCtx.Merge
-		}
-		t.lastRenderedPosition = tw.Row
+		t.recordStreamLine(resp, tw.Row)
 	}
 
 	if !t.firstRowRendered {
@@ -608,16 +598,12 @@ func (t *Table) streamCalculateWidths(sampling []string, config tw.CellConfig) i
 	} else {
 		// No PerColumn config, derive from sampling intelligently
 		t.logger.Debug("streamCalculateWidths: Intelligently deriving widths from sample data content and padding.")
-		tempRequiredWidths := tw.NewMapper[int, int]() // Widths from updateWidths (content + padding)
 		var sampleContentDisplayWidths []int
 
 		if len(sampling) > 0 {
 			// Run sampling through prepareContent to apply AutoFormat (Title case),
 			// trims, and tabs BEFORE calculating the required space.
 			processedLines := t.prepareContent(sampling, config, nil)
-			for _, line := range processedLines {
-				t.updateWidths(line, tempRequiredWidths, paddingForWidthCalc)
-			}
 
 			// Extract the true formatted display width of the content (without padding)
 			sampleContentDisplayWidths = make([]int, t.streamNumCols)
@@ -643,10 +629,7 @@ func (t *Table) streamCalculateWidths(sampling []string, config tw.CellConfig) i
 		minTotalColWidth := tw.MinimumColumnWidth
 
 		for i := 0; i < t.streamNumCols; i++ {
-			colPad := paddingForWidthCalc.Global
-			if i < len(paddingForWidthCalc.PerColumn) && paddingForWidthCalc.PerColumn[i].Paddable() {
-				colPad = paddingForWidthCalc.PerColumn[i]
-			}
+			colPad := resolveCellPadding(paddingForWidthCalc, i)
 			currentPadLWidth := twwidth.Width(colPad.Left)
 			currentPadRWidth := twwidth.Width(colPad.Right)
 			currentTotalPaddingWidth := currentPadLWidth + currentPadRWidth
@@ -706,10 +689,7 @@ func (t *Table) streamCalculateWidths(sampling []string, config tw.CellConfig) i
 	}
 
 	// Apply Global Constraint (Widths.Global takes precedence over MaxWidth, matching batch mode)
-	globalLimit := t.config.Widths.Global
-	if globalLimit <= 0 && t.config.MaxWidth > 0 {
-		globalLimit = t.config.MaxWidth
-	}
+	globalLimit := t.effectiveMaxWidth()
 	if globalLimit > 0 && t.streamNumCols > 0 {
 		t.logger.Debug("streamCalculateWidths: Applying global stream width constraint %d", globalLimit)
 		currentTotalColumnWidthsSum := 0
@@ -910,7 +890,7 @@ func (t *Table) streamRenderFooter(processedFooterLines [][]string) error {
 	//  End Render Separator Line
 
 	footerMerges := t.streamFooterMerges
-	footerWidths := t.streamAdjustWidthsForMerges(t.streamWidths, footerMerges)
+	footerWidths := t.horizontalMergedWidths(t.streamWidths, footerMerges, t.streamNumCols)
 
 	totalFooterLines := len(processedFooterLines)
 	for i := 0; i < totalFooterLines; i++ {
@@ -954,56 +934,11 @@ func (t *Table) streamRenderFooter(processedFooterLines [][]string) error {
 			NormalizedWidths: t.streamWidths,
 		})
 
-		t.lastRenderedLineContent = resp.cellsContent
-		t.lastRenderedMergeState = make(map[int]tw.MergeState)
-		for colIdx, cellCtx := range resp.cells {
-			t.lastRenderedMergeState[colIdx] = cellCtx.Merge
-		}
-		t.lastRenderedPosition = tw.Footer
+		t.recordStreamLine(resp, tw.Footer)
 	}
 
 	t.logger.Debug("streamRenderFooter: Footer content rendering completed.")
 	return nil
-}
-
-// streamAdjustWidthsForMerges returns a copy of baseWidths with horizontal merge spans applied.
-func (t *Table) streamAdjustWidthsForMerges(baseWidths tw.Mapper[int, int], mergeStates map[int]tw.MergeState) tw.Mapper[int, int] {
-	if len(mergeStates) == 0 {
-		return baseWidths
-	}
-
-	adjusted := tw.NewMapper[int, int]()
-	for i := 0; i < t.streamNumCols; i++ {
-		adjusted.Set(i, baseWidths.Get(i))
-	}
-
-	separatorWidth := 0
-	if t.renderer != nil {
-		rendererConfig := t.renderer.Config()
-		if rendererConfig.Settings.Separators.BetweenColumns.Enabled() {
-			separatorWidth = twwidth.Width(rendererConfig.Symbols.Column())
-		}
-	}
-
-	for col := 0; col < t.streamNumCols; col++ {
-		state, exists := mergeStates[col]
-		if !exists || !state.Horizontal.Present || !state.Horizontal.Start {
-			continue
-		}
-		totalWidth := 0
-		span := state.Horizontal.Span
-		for k := 0; k < span && col+k < t.streamNumCols; k++ {
-			totalWidth += baseWidths.Get(col + k)
-			if k > 0 && separatorWidth > 0 {
-				totalWidth += separatorWidth
-			}
-		}
-		adjusted.Set(col, totalWidth)
-		for k := 1; k < span && col+k < t.streamNumCols; k++ {
-			adjusted.Set(col+k, 0)
-		}
-	}
-	return adjusted
 }
 
 // streamRenderHeader processes and renders the header section in streaming mode.
@@ -1026,8 +961,8 @@ func (t *Table) streamRenderHeader(headers []string) error {
 		return err
 	}
 
-	_, headerMerges, _ := t.prepareWithMerges([][]string{headers}, t.config.Header, tw.Header)
 	processedHeaderLines := t.prepareContent(headers, t.config.Header, t.streamWidths)
+	processedHeaderLines, headerMerges := t.prepareWithMerges(processedHeaderLines, t.config.Header, tw.Header)
 	t.logger.Debug("streamRenderHeader: Processed header lines: %d", len(processedHeaderLines))
 
 	if t.streamNumCols > 0 {
@@ -1087,12 +1022,7 @@ func (t *Table) streamRenderHeader(headers []string) error {
 
 			NormalizedWidths: t.streamWidths,
 		})
-		t.lastRenderedLineContent = resp.cellsContent
-		t.lastRenderedMergeState = make(map[int]tw.MergeState)
-		for colIdx, cellCtx := range resp.cells {
-			t.lastRenderedMergeState[colIdx] = cellCtx.Merge
-		}
-		t.lastRenderedPosition = tw.Header
+		t.recordStreamLine(resp, tw.Header)
 	}
 
 	totalHeaderLines := len(processedHeaderLines)
@@ -1114,12 +1044,7 @@ func (t *Table) streamRenderHeader(headers []string) error {
 
 			NormalizedWidths: t.streamWidths,
 		})
-		t.lastRenderedLineContent = resp.cellsContent
-		t.lastRenderedMergeState = make(map[int]tw.MergeState)
-		for colIdx, cellCtx := range resp.cells {
-			t.lastRenderedMergeState[colIdx] = cellCtx.Merge
-		}
-		t.lastRenderedPosition = tw.Header
+		t.recordStreamLine(resp, tw.Header)
 	}
 
 	hasBottomPadding := t.config.Header.Padding.Global.Bottom != tw.Empty
@@ -1143,12 +1068,7 @@ func (t *Table) streamRenderHeader(headers []string) error {
 
 			NormalizedWidths: t.streamWidths,
 		})
-		t.lastRenderedLineContent = resp.cellsContent
-		t.lastRenderedMergeState = make(map[int]tw.MergeState)
-		for colIdx, cellCtx := range resp.cells {
-			t.lastRenderedMergeState[colIdx] = cellCtx.Merge
-		}
-		t.lastRenderedPosition = tw.Header
+		t.recordStreamLine(resp, tw.Header)
 	}
 
 	if cfg.Settings.Lines.ShowHeaderLine.Enabled() && (t.firstRowRendered || len(t.streamFooterLines) > 0) {
@@ -1186,47 +1106,18 @@ func (t *Table) streamRenderedMergeState(
 	lineContent []string,
 	lineMergeStates map[int]tw.MergeState,
 ) map[int]tw.CellContext {
-	cells := make(map[int]tw.CellContext)
 	if t.streamWidths == nil || t.streamWidths.Len() == 0 || t.streamNumCols == 0 {
 		t.logger.Warn("streamRenderedMergeState: streamWidths not set or streamNumCols is 0. Returning empty cell contexts.")
-		return cells
+		return make(map[int]tw.CellContext)
 	}
-
-	// Ensure lineContent is padded to streamNumCols if it's not nil
-	var paddedLineContent []string
-	if lineContent != nil {
-		paddedLineContent = padLine(lineContent, t.streamNumCols)
-	} else {
-		// If lineContent is nil (e.g. after a separator), create an empty padded line
-		paddedLineContent = make([]string, t.streamNumCols)
-		for i := range paddedLineContent {
-			paddedLineContent[i] = tw.Empty
-		}
-	}
-
-	for j := 0; j < t.streamNumCols; j++ {
-		cellData := paddedLineContent[j]
-		colWidth := t.streamWidths.Get(j)
-		mergeState := tw.MergeState{} // Default to no merge
-
-		if lineMergeStates != nil {
-			if state, ok := lineMergeStates[j]; ok {
-				mergeState = state
-			}
-		}
-
-		// For context purposes (like Previous or Current for a border line),
-		// Align and Padding are often less critical than Data, Width, and Merge.
-		// We can use default/empty Align and Padding here.
-		cells[j] = tw.CellContext{
-			Data:    cellData,
-			Align:   tw.AlignDefault, // Or tw.AlignNone if preferred for context-only cells
-			Padding: tw.Padding{},    // Empty padding
-			Width:   colWidth,
-			Merge:   mergeState,
-		}
-	}
-	return cells
+	return t.buildCoreCellContexts(
+		padLine(lineContent, t.streamNumCols),
+		lineMergeStates,
+		t.streamWidths,
+		nil,
+		nil,
+		t.streamNumCols,
+	)
 }
 
 // streamStoreFooter processes the footer content and stores it for later rendering by Close()
@@ -1254,16 +1145,7 @@ func (t *Table) streamStoreFooter(footers []string) error {
 
 	if t.streamNumCols > 0 && len(footers) != t.streamNumCols {
 		t.logger.Warnf("streamStoreFooter: Input footer column count (%d) does not match fixed stream column count (%d). Padding/Truncating input footers.", len(footers), t.streamNumCols)
-		if len(footers) < t.streamNumCols {
-			paddedFooters := make([]string, t.streamNumCols)
-			copy(paddedFooters, footers)
-			for i := len(footers); i < t.streamNumCols; i++ {
-				paddedFooters[i] = tw.Empty
-			}
-			footers = paddedFooters
-		} else {
-			footers = footers[:t.streamNumCols]
-		}
+		footers = fitCells(footers, t.streamNumCols)
 	}
 
 	if t.streamNumCols == 0 {
@@ -1273,8 +1155,9 @@ func (t *Table) streamStoreFooter(footers []string) error {
 		return nil
 	}
 
-	_, t.streamFooterMerges, _ = t.prepareWithMerges([][]string{footers}, t.config.Footer, tw.Footer)
-	t.streamFooterLines = t.prepareContent(footers, t.config.Footer, t.streamWidths)
+	processedFooterLines := t.prepareContent(footers, t.config.Footer, t.streamWidths)
+	processedFooterLines, t.streamFooterMerges = t.prepareWithMerges(processedFooterLines, t.config.Footer, tw.Footer)
+	t.streamFooterLines = processedFooterLines
 	t.logger.Debug("streamStoreFooter: Processed and stored footer lines: %d lines. Content: %v", len(t.streamFooterLines), t.streamFooterLines)
 
 	return nil

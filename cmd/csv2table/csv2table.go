@@ -478,12 +478,6 @@ func getRowConfig(alignFlag, wrapFlag string) tw.CellConfig {
 	}
 }
 
-func getFooterConfig() tw.CellConfig { // Footer doesn't currently take wrap/align flags from CLI
-	return tw.CellConfig{
-		Formatting: tw.CellFormatting{Alignment: tw.AlignRight, AutoWrap: tw.WrapNormal},
-	}
-}
-
 func isGraphicalRenderer(rendererName string) bool {
 	name := strings.ToLower(rendererName)
 	return name == "html" || name == "svg"

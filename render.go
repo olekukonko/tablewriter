@@ -14,40 +14,6 @@ import (
 	"github.com/olekukonko/tablewriter/tw"
 )
 
-// prepareTableSection prepares either headers or footers for the table
-func (t *Table) prepareTableSection(elements []any, config tw.CellConfig, sectionName string) [][]string {
-	actualCellsToProcess := t.processVariadic(elements)
-	t.logger.Debugf("%s(): Effective cells to process: %v", sectionName, actualCellsToProcess)
-
-	stringsResult, err := t.convertCellsToStrings(actualCellsToProcess, config)
-	if err != nil {
-		t.logger.Errorf("%s(): Failed to convert elements to strings: %v", sectionName, err)
-		stringsResult = []string{}
-	}
-
-	prepared := t.prepareContent(stringsResult, config, nil)
-	numColsBatch := t.maxColumns()
-
-	if len(prepared) > 0 {
-		for i := range prepared {
-			if len(prepared[i]) < numColsBatch {
-				t.logger.Debugf("Padding %s line %d from %d to %d columns", sectionName, i, len(prepared[i]), numColsBatch)
-				paddedLine := make([]string, numColsBatch)
-				copy(paddedLine, prepared[i])
-				for j := len(prepared[i]); j < numColsBatch; j++ {
-					paddedLine[j] = tw.Empty
-				}
-				prepared[i] = paddedLine
-			} else if len(prepared[i]) > numColsBatch {
-				t.logger.Debugf("Truncating %s line %d from %d to %d columns", sectionName, i, len(prepared[i]), numColsBatch)
-				prepared[i] = prepared[i][:numColsBatch]
-			}
-		}
-	}
-
-	return prepared
-}
-
 // processVariadic handles the common logic for processing variadic arguments
 // that could be either individual elements or a slice of elements
 func (t *Table) processVariadic(elements []any) []any {
@@ -306,16 +272,7 @@ func (t *Table) prepareContent(cells []string, config tw.CellConfig, resolvedWid
 			t.logger.Debugf("prepareContent: Streaming mode, using fixed streamNumCols: %d", effectiveNumCols)
 			if len(cells) != effectiveNumCols {
 				t.logger.Warnf("prepareContent: Streaming mode, input cell count (%d) does not match streamNumCols (%d). Input cells will be padded/truncated.", len(cells), effectiveNumCols)
-				if len(cells) < effectiveNumCols {
-					paddedCells := make([]string, effectiveNumCols)
-					copy(paddedCells, cells)
-					for i := len(cells); i < effectiveNumCols; i++ {
-						paddedCells[i] = tw.Empty
-					}
-					cells = paddedCells
-				} else if len(cells) > effectiveNumCols {
-					cells = cells[:effectiveNumCols]
-				}
+				cells = fitCells(cells, effectiveNumCols)
 			}
 		} else {
 			t.logger.Warnf("prepareContent: Streaming mode enabled but streamNumCols is 0. Using input cell count %d. Stream widths may not be available.", effectiveNumCols)
@@ -342,15 +299,12 @@ func (t *Table) prepareContent(cells []string, config tw.CellConfig, resolvedWid
 			cellContent = strings.ReplaceAll(cellContent, twwidth.TabString.String(), spaces)
 		}
 
-		colPad := config.Padding.Global
-		if i < len(config.Padding.PerColumn) && config.Padding.PerColumn[i].Paddable() {
-			colPad = config.Padding.PerColumn[i]
-		}
+		colPad := resolveCellPadding(config.Padding, i)
 
 		padLeftWidth := twwidth.Width(colPad.Left)
 		padRightWidth := twwidth.Width(colPad.Right)
 
-		effectiveContentMaxWidth := t.calculateContentMaxWidth(i, config, padLeftWidth, padRightWidth, effectiveNumCols, resolvedWidths)
+		effectiveContentMaxWidth := t.calculateContentMaxWidth(i, config, padLeftWidth, padRightWidth, resolvedWidths)
 
 		if config.Formatting.AutoFormat.Enabled() {
 			cellContent = formatHeaderCell(cellContent)
@@ -484,15 +438,12 @@ func (t *Table) prepareContexts() (*renderContext, *mergeContext, error) {
 		ctx.footerLines = nil
 	}
 
-	isEmpty, visibleCount := t.getEmptyColumnInfo(ctx.rowLines, numOriginalCols)
-	ctx.emptyColumns = isEmpty
-	ctx.visibleColCount = visibleCount
+	ctx.emptyColumns = t.getEmptyColumnInfo(ctx.rowLines, numOriginalCols)
 
 	mctx := &mergeContext{
 		headerMerges: make(map[int]tw.MergeState),
 		rowMerges:    make([]map[int]tw.MergeState, len(ctx.rowLines)),
 		footerMerges: make(map[int]tw.MergeState),
-		horzMerges:   make(map[tw.Position]map[int]bool),
 	}
 	for i := range mctx.rowMerges {
 		mctx.rowMerges[i] = make(map[int]tw.MergeState)
@@ -507,12 +458,12 @@ func (t *Table) prepareContexts() (*renderContext, *mergeContext, error) {
 
 	// ONLY run Pass 2 if a global width constraint is active, which means calculateAndNormalizeWidths
 	// might have dynamically scaled columns down. If not active, the Pass 1 prepared content is perfectly sized.
-	globalLimitActive := t.config.Widths.Global > 0 || t.config.MaxWidth > 0
+	globalLimitActive := t.effectiveMaxWidth() > 0
 
 	if globalLimitActive {
 		if len(t.rawHeaders) > 0 {
 			reWrappedHeader := t.prepareContent(t.rawHeaders, t.config.Header, ctx.widths[tw.Header])
-			ctx.headerLines, mctx.headerMerges, _ = t.prepareWithMerges(reWrappedHeader, t.config.Header, tw.Header)
+			ctx.headerLines, mctx.headerMerges = t.prepareWithMerges(reWrappedHeader, t.config.Header, tw.Header)
 			t.headers = ctx.headerLines
 		} else {
 			t.headers = nil
@@ -525,13 +476,13 @@ func (t *Table) prepareContexts() (*renderContext, *mergeContext, error) {
 				mctx.rowMerges[i] = make(map[int]tw.MergeState)
 			}
 			reWrappedRow := t.prepareContent(rawRow, t.config.Row, ctx.widths[tw.Row])
-			processedRowLinesWithMerges[i], mctx.rowMerges[i], _ = t.prepareWithMerges(reWrappedRow, t.config.Row, tw.Row)
+			processedRowLinesWithMerges[i], mctx.rowMerges[i] = t.prepareWithMerges(reWrappedRow, t.config.Row, tw.Row)
 		}
 		ctx.rowLines = processedRowLinesWithMerges
 	} else {
 		// Use Pass 1 contents and just compute merges
 		if len(t.rawHeaders) > 0 {
-			ctx.headerLines, mctx.headerMerges, _ = t.prepareWithMerges(ctx.headerLines, t.config.Header, tw.Header)
+			ctx.headerLines, mctx.headerMerges = t.prepareWithMerges(ctx.headerLines, t.config.Header, tw.Header)
 			t.headers = ctx.headerLines
 		} else {
 			t.headers = nil
@@ -542,7 +493,7 @@ func (t *Table) prepareContexts() (*renderContext, *mergeContext, error) {
 			if mctx.rowMerges[i] == nil {
 				mctx.rowMerges[i] = make(map[int]tw.MergeState)
 			}
-			processedRowLinesWithMerges[i], mctx.rowMerges[i], _ = t.prepareWithMerges(ctx.rowLines[i], t.config.Row, tw.Row)
+			processedRowLinesWithMerges[i], mctx.rowMerges[i] = t.prepareWithMerges(ctx.rowLines[i], t.config.Row, tw.Row)
 		}
 		ctx.rowLines = processedRowLinesWithMerges
 	}

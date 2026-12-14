@@ -180,7 +180,7 @@ func TestWrapBreakWithConstrainedWidthsNoRightPadding(t *testing.T) {
 
 	expected := `
 	┌────┬────┬──────┬───────┐
-	│ A  │ B  │  C   │   D   │
+	│ a  │ b  │  c   │   d   │
 	├────┼────┼──────┼───────┤
 	│aa  │bb  │cc    │dd     │
 	│aaa │bbb │ccc   │ddd    │
@@ -704,4 +704,99 @@ func testWithTabWidth(t *testing.T, width int, fn func()) {
 	twwidth.SetTabWidth(width)
 	defer twwidth.SetTabWidth(old)
 	fn()
+}
+
+func TestRendererCompatibilityOptionsApply(t *testing.T) {
+	t.Run("WithBorders", func(t *testing.T) {
+		var buf bytes.Buffer
+		r := renderer.NewBlueprint()
+		table := tablewriter.NewTable(&buf,
+			tablewriter.WithRenderer(r),
+			tablewriter.WithBorders(tw.Border{Left: tw.Off, Right: tw.Off, Top: tw.Off, Bottom: tw.Off}),
+		)
+		cfg := r.Config()
+		if cfg.Borders.Left != tw.Off || cfg.Borders.Right != tw.Off || cfg.Borders.Top != tw.Off || cfg.Borders.Bottom != tw.Off {
+			t.Fatalf("WithBorders did not update renderer borders: %+v", cfg.Borders)
+		}
+		table.Header([]string{"Name"})
+		table.Append([]string{"Alice"})
+		if err := table.Render(); err != nil {
+			t.Fatalf("Render failed: %v", err)
+		}
+		if strings.Contains(buf.String(), "┌") {
+			t.Fatalf("expected borderless output, got:\n%s", buf.String())
+		}
+	})
+
+	t.Run("WithRendererSettings", func(t *testing.T) {
+		var buf bytes.Buffer
+		r := renderer.NewBlueprint()
+		tablewriter.NewTable(&buf,
+			tablewriter.WithRenderer(r),
+			tablewriter.WithRendererSettings(tw.Settings{
+				Separators: tw.Separators{BetweenColumns: tw.Off},
+			}),
+		)
+		if got := r.Config().Settings.Separators.BetweenColumns; got != tw.Off {
+			t.Fatalf("WithRendererSettings did not update separators: got %v", got)
+		}
+	})
+
+	t.Run("WithSymbols", func(t *testing.T) {
+		var buf bytes.Buffer
+		r := renderer.NewBlueprint()
+		tablewriter.NewTable(&buf,
+			tablewriter.WithRenderer(r),
+			tablewriter.WithSymbols(tw.NewSymbols(tw.StyleASCII)),
+		)
+		if got := r.Config().Symbols.TopLeft(); got != "+" {
+			t.Fatalf("WithSymbols did not update renderer symbols: got %q", got)
+		}
+	})
+}
+
+func TestConfigMergeKeepsEarlierOptions(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf,
+		tablewriter.WithAutoHide(tw.On),
+		tablewriter.WithMaxWidth(80),
+		tablewriter.WithConfig(tablewriter.Config{Debug: true}),
+	)
+	cfg := table.Config()
+	if !cfg.Behavior.AutoHide.Enabled() {
+		t.Fatal("WithConfig reset AutoHide")
+	}
+	if cfg.MaxWidth != 80 {
+		t.Fatalf("WithConfig reset MaxWidth: got %d", cfg.MaxWidth)
+	}
+	if !cfg.Behavior.TrimSpace.Enabled() || !cfg.Behavior.TrimLine.Enabled() {
+		t.Fatalf("WithConfig reset default trimming behavior: %+v", cfg.Behavior)
+	}
+	if !cfg.Header.Formatting.AutoFormat.Enabled() {
+		t.Fatal("WithConfig reset the default header AutoFormat")
+	}
+	if cfg.Row.Formatting.AutoWrap != tw.WrapNormal {
+		t.Fatalf("WithConfig reset the default row AutoWrap: %d", cfg.Row.Formatting.AutoWrap)
+	}
+}
+
+func TestWidthOptionsDoNotMutateCallerMaps(t *testing.T) {
+	var buf bytes.Buffer
+	widths := tw.NewMapper[int, int]().Set(0, 8).Set(1, -1)
+	table := tablewriter.NewTable(&buf, tablewriter.WithColumnWidths(widths))
+	if _, ok := widths.OK(1); !ok {
+		t.Fatal("WithColumnWidths mutated the caller's map")
+	}
+	if _, ok := table.Config().Widths.PerColumn.OK(1); ok {
+		t.Fatal("WithColumnWidths kept a negative width")
+	}
+
+	widthSet := tw.CellWidth{Global: 20, PerColumn: tw.NewMapper[int, int]().Set(0, 8).Set(1, -1)}
+	table = tablewriter.NewTable(&buf, tablewriter.WithWidths(widthSet))
+	if _, ok := widthSet.PerColumn.OK(1); !ok {
+		t.Fatal("WithWidths mutated the caller's map")
+	}
+	if _, ok := table.Config().Widths.PerColumn.OK(1); ok {
+		t.Fatal("WithWidths kept a negative width")
+	}
 }

@@ -80,28 +80,6 @@ func (o *Ocean) Start(w io.Writer) error {
 	return nil
 }
 
-// renderTopBorderIfNeeded is called by Header or Row if it's the first to render
-// and tableOutputStarted is false.
-func (o *Ocean) renderTopBorderIfNeeded(currentPosition tw.Position, ctx tw.Formatting) {
-	if !o.tableOutputStarted && o.widthsFinalized {
-		// This renderer's config for Top border
-		if o.config.Borders.Top.Enabled() && o.config.Settings.Lines.ShowTop.Enabled() {
-			o.logger.Debugf("Ocean itself rendering top border (triggered by %s)", currentPosition)
-			lineCtx := tw.Formatting{ // Construct specific context for this line
-				Row: tw.RowContext{
-					Widths:   o.fixedWidths,
-					Location: tw.LocationFirst,
-					Position: currentPosition,
-					Next:     ctx.Row.Current, // The actual first content is "Next" to the top border
-				},
-				Level: tw.LevelHeader,
-			}
-			o.Line(lineCtx)
-			o.tableOutputStarted = true
-		}
-	}
-}
-
 func (o *Ocean) Header(headers [][]string, ctx tw.Formatting) {
 	o.logger.Debugf("Ocean.Header called: IsSubRow=%v, Location=%v, NumLines=%d", ctx.IsSubRow, ctx.Row.Location, len(headers))
 

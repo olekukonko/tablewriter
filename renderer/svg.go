@@ -505,25 +505,6 @@ func (s *SVG) Line(ctx tw.Formatting) {
 	s.debug("Line rendering ignored")
 }
 
-// padLineSVG pads a line to the specified column count.
-// Parameters include line (input strings) and numCols (target length).
-// Returns the padded line with empty strings as needed.
-func padLineSVG(line []string, numCols int) []string {
-	if numCols <= 0 {
-		return []string{}
-	}
-	currentLen := len(line)
-	if currentLen == numCols {
-		return line
-	}
-	if currentLen > numCols {
-		return line[:numCols]
-	}
-	padded := make([]string, numCols)
-	copy(padded, line)
-	return padded
-}
-
 // renderBufferedData renders all buffered lines to SVG elements.
 // No parameters are required.
 // No return value; populates svgElements buffer.

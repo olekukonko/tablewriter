@@ -46,7 +46,7 @@ func WithMaxWidth(width int) Option {
 		}
 		target.config.MaxWidth = width
 		if target.logger != nil {
-			target.logger.Debugf("Option: WithTableMax applied to Table: %v", width)
+			target.logger.Debugf("Option: WithMaxWidth applied to Table: %v", width)
 		}
 	}
 }
@@ -55,6 +55,7 @@ func WithMaxWidth(width int) Option {
 // Negative widths are removed, and the change is logged if debugging is enabled.
 func WithWidths(width tw.CellWidth) Option {
 	return func(target *Table) {
+		width.PerColumn = sanitizeColumnWidths(width.PerColumn)
 		target.config.Widths = width
 		if target.logger != nil {
 			target.logger.Debugf("Option: WithColumnWidths applied to Table: %v", width)
@@ -66,22 +67,30 @@ func WithWidths(width tw.CellWidth) Option {
 // Negative widths are removed, and the change is logged if debugging is enabled.
 func WithColumnWidths(widths tw.Mapper[int, int]) Option {
 	return func(target *Table) {
-		for k, v := range widths {
-			if v < 0 {
-				delete(widths, k)
-			}
-		}
-		target.config.Widths.PerColumn = widths
+		target.config.Widths.PerColumn = sanitizeColumnWidths(widths)
 		if target.logger != nil {
 			target.logger.Debugf("Option: WithColumnWidths applied to Table: %v", widths)
 		}
 	}
 }
 
-// WithConfig applies a custom configuration to the table by merging it with the default configuration.
+func sanitizeColumnWidths(widths tw.Mapper[int, int]) tw.Mapper[int, int] {
+	if widths == nil {
+		return nil
+	}
+	sanitized := widths.Clone()
+	for col, width := range sanitized {
+		if width < 0 {
+			sanitized.Delete(col)
+		}
+	}
+	return sanitized
+}
+
+// WithConfig applies a custom configuration to the table by merging it with the current configuration.
 func WithConfig(cfg Config) Option {
 	return func(target *Table) {
-		target.config = mergeConfig(defaultConfig(), cfg)
+		target.config = mergeConfig(target.config, cfg)
 	}
 }
 
@@ -687,21 +696,7 @@ func WithEastAsian(state tw.State) Option {
 // The symbols are applied to the table's renderer configuration, if a renderer is set.
 // If no renderer is set (target.renderer is nil), this option has no effect. .
 func WithSymbols(symbols tw.Symbols) Option {
-	return func(target *Table) {
-		if target.renderer != nil {
-			cfg := target.renderer.Config()
-			cfg.Symbols = symbols
-
-			if ru, ok := target.renderer.(tw.Renditioning); ok {
-				ru.Rendition(cfg)
-				if target.logger != nil {
-					target.logger.Debugf("Option: WithRendition: Applied to renderer via Renditioning.SetRendition(): %+v", cfg)
-				}
-			} else if target.logger != nil {
-				target.logger.Warnf("Option: WithRendition: Current renderer type %T does not implement tw.Renditioning. Rendition may not be applied as expected.", target.renderer)
-			}
-		}
-	}
+	return WithRendition(tw.Rendition{Symbols: symbols})
 }
 
 // WithCounters enables line counting by wrapping the table's writer.
@@ -727,268 +722,4 @@ func WithLineCounter() Option {
 		// Important: Create a new instance so tables don't share counters.
 		target.counters = append(target.counters, &tw.LineCounter{})
 	}
-}
-
-// defaultConfig returns a default Config with sensible settings for headers, rows, footers, and behavior.
-func defaultConfig() Config {
-	return Config{
-		MaxWidth: 0,
-		Header: tw.CellConfig{
-			Formatting: tw.CellFormatting{
-				AutoWrap:   tw.WrapTruncate,
-				AutoFormat: tw.On,
-				MergeMode:  tw.MergeNone,
-			},
-			Merging: tw.CellMerging{
-				Mode: tw.MergeNone,
-			},
-			Padding: tw.CellPadding{
-				Global: tw.PaddingDefault,
-			},
-			Alignment: tw.CellAlignment{
-				Global:    tw.AlignCenter,
-				PerColumn: []tw.Align{},
-			},
-		},
-		Row: tw.CellConfig{
-			Formatting: tw.CellFormatting{
-				AutoWrap:   tw.WrapNormal,
-				AutoFormat: tw.Off,
-				MergeMode:  tw.MergeNone,
-			},
-			Merging: tw.CellMerging{
-				Mode: tw.MergeNone,
-			},
-			Padding: tw.CellPadding{
-				Global: tw.PaddingDefault,
-			},
-			Alignment: tw.CellAlignment{
-				Global:    tw.AlignLeft,
-				PerColumn: []tw.Align{},
-			},
-		},
-		Footer: tw.CellConfig{
-			Formatting: tw.CellFormatting{
-				AutoWrap:   tw.WrapNormal,
-				AutoFormat: tw.Off,
-				MergeMode:  tw.MergeNone,
-			},
-			Merging: tw.CellMerging{
-				Mode: tw.MergeNone,
-			},
-			Padding: tw.CellPadding{
-				Global: tw.PaddingDefault,
-			},
-			Alignment: tw.CellAlignment{
-				Global:    tw.AlignRight,
-				PerColumn: []tw.Align{},
-			},
-		},
-		Stream: tw.StreamConfig{
-			Enable:        false,
-			StrictColumns: false,
-		},
-		Debug: false,
-		Behavior: tw.Behavior{
-			AutoHide:  tw.Off,
-			TrimSpace: tw.On,
-			TrimTab:   tw.On,
-			TrimLine:  tw.On,
-			Structs: tw.Struct{
-				AutoHeader: tw.Off,
-				Tags:       []string{"json", "db"},
-			},
-		},
-	}
-}
-
-// mergeCellConfig merges a source CellConfig into a destination CellConfig, prioritizing non-default source values.
-// It handles deep merging for complex fields like padding and callbacks.
-func mergeCellConfig(dst, src tw.CellConfig) tw.CellConfig {
-	if src.Formatting.Alignment != tw.Empty {
-		dst.Formatting.Alignment = src.Formatting.Alignment
-	}
-
-	if src.Formatting.AutoWrap != 0 {
-		dst.Formatting.AutoWrap = src.Formatting.AutoWrap
-	}
-	if src.ColMaxWidths.Global != 0 {
-		dst.ColMaxWidths.Global = src.ColMaxWidths.Global
-	}
-
-	// Handle merging of the new CellMerging struct and the deprecated MergeMode
-	if src.Merging.Mode != 0 {
-		dst.Merging.Mode = src.Merging.Mode
-		dst.Formatting.MergeMode = src.Merging.Mode
-	} else if src.Formatting.MergeMode != 0 {
-		dst.Merging.Mode = src.Formatting.MergeMode
-		dst.Formatting.MergeMode = src.Formatting.MergeMode
-	}
-
-	if src.Merging.ByColumnIndex != nil {
-		dst.Merging.ByColumnIndex = src.Merging.ByColumnIndex.Clone()
-	}
-
-	dst.Formatting.AutoFormat = src.Formatting.AutoFormat
-
-	if src.Padding.Global.Paddable() {
-		dst.Padding.Global = src.Padding.Global
-	}
-
-	if len(src.Padding.PerColumn) > 0 {
-		if dst.Padding.PerColumn == nil {
-			dst.Padding.PerColumn = make([]tw.Padding, len(src.Padding.PerColumn))
-		} else if len(src.Padding.PerColumn) > len(dst.Padding.PerColumn) {
-			dst.Padding.PerColumn = append(dst.Padding.PerColumn, make([]tw.Padding, len(src.Padding.PerColumn)-len(dst.Padding.PerColumn))...)
-		}
-		for i, pad := range src.Padding.PerColumn {
-			if pad.Paddable() {
-				dst.Padding.PerColumn[i] = pad
-			}
-		}
-	}
-	if src.Callbacks.Global != nil {
-		dst.Callbacks.Global = src.Callbacks.Global
-	}
-	if len(src.Callbacks.PerColumn) > 0 {
-		if dst.Callbacks.PerColumn == nil {
-			dst.Callbacks.PerColumn = make([]func(), len(src.Callbacks.PerColumn))
-		} else if len(src.Callbacks.PerColumn) > len(dst.Callbacks.PerColumn) {
-			dst.Callbacks.PerColumn = append(dst.Callbacks.PerColumn, make([]func(), len(src.Callbacks.PerColumn)-len(dst.Callbacks.PerColumn))...)
-		}
-		for i, cb := range src.Callbacks.PerColumn {
-			if cb != nil {
-				dst.Callbacks.PerColumn[i] = cb
-			}
-		}
-	}
-	if src.Filter.Global != nil {
-		dst.Filter.Global = src.Filter.Global
-	}
-	if len(src.Filter.PerColumn) > 0 {
-		if dst.Filter.PerColumn == nil {
-			dst.Filter.PerColumn = make([]func(string) string, len(src.Filter.PerColumn))
-		} else if len(src.Filter.PerColumn) > len(dst.Filter.PerColumn) {
-			dst.Filter.PerColumn = append(dst.Filter.PerColumn, make([]func(string) string, len(src.Filter.PerColumn)-len(dst.Filter.PerColumn))...)
-		}
-		for i, filter := range src.Filter.PerColumn {
-			if filter != nil {
-				dst.Filter.PerColumn[i] = filter
-			}
-		}
-	}
-
-	// Merge Alignment
-	if src.Alignment.Global != tw.Empty {
-		dst.Alignment.Global = src.Alignment.Global
-	}
-
-	if len(src.Alignment.PerColumn) > 0 {
-		if dst.Alignment.PerColumn == nil {
-			dst.Alignment.PerColumn = make([]tw.Align, len(src.Alignment.PerColumn))
-		} else if len(src.Alignment.PerColumn) > len(dst.Alignment.PerColumn) {
-			dst.Alignment.PerColumn = append(dst.Alignment.PerColumn, make([]tw.Align, len(src.Alignment.PerColumn)-len(dst.Alignment.PerColumn))...)
-		}
-		for i, align := range src.Alignment.PerColumn {
-			if align != tw.Skip {
-				dst.Alignment.PerColumn[i] = align
-			}
-		}
-	}
-
-	if len(src.ColumnAligns) > 0 {
-		if dst.ColumnAligns == nil {
-			dst.ColumnAligns = make([]tw.Align, len(src.ColumnAligns))
-		} else if len(src.ColumnAligns) > len(dst.ColumnAligns) {
-			dst.ColumnAligns = append(dst.ColumnAligns, make([]tw.Align, len(src.ColumnAligns)-len(dst.ColumnAligns))...)
-		}
-		for i, align := range src.ColumnAligns {
-			if align != tw.Skip {
-				dst.ColumnAligns[i] = align
-			}
-		}
-	}
-
-	if len(src.ColMaxWidths.PerColumn) > 0 {
-		if dst.ColMaxWidths.PerColumn == nil {
-			dst.ColMaxWidths.PerColumn = make(map[int]int)
-		}
-		for k, v := range src.ColMaxWidths.PerColumn {
-			if v != 0 {
-				dst.ColMaxWidths.PerColumn[k] = v
-			}
-		}
-	}
-	return dst
-}
-
-// mergeConfig merges a source Config into a destination Config, prioritizing non-default source values.
-// It performs deep merging for complex types like Header, Row, Footer, and Stream.
-func mergeConfig(dst, src Config) Config {
-	if src.MaxWidth != 0 {
-		dst.MaxWidth = src.MaxWidth
-	}
-
-	dst.Debug = src.Debug || dst.Debug
-	dst.Behavior.AutoHide = src.Behavior.AutoHide
-	dst.Behavior.TrimSpace = src.Behavior.TrimSpace
-	dst.Behavior.TrimTab = src.Behavior.TrimTab
-	if !src.Behavior.TrimLine.Default() {
-		dst.Behavior.TrimLine = src.Behavior.TrimLine
-	}
-	dst.Behavior.Compact = src.Behavior.Compact
-	dst.Behavior.Header = src.Behavior.Header
-	dst.Behavior.Footer = src.Behavior.Footer
-	dst.Behavior.Footer = src.Behavior.Footer
-
-	dst.Behavior.Structs.AutoHeader = src.Behavior.Structs.AutoHeader
-
-	// check lent of tags
-	if len(src.Behavior.Structs.Tags) > 0 {
-		dst.Behavior.Structs.Tags = src.Behavior.Structs.Tags
-	}
-
-	if src.Widths.Global != 0 {
-		dst.Widths.Global = src.Widths.Global
-	}
-	if len(src.Widths.PerColumn) > 0 {
-		if dst.Widths.PerColumn == nil {
-			dst.Widths.PerColumn = make(map[int]int)
-		}
-		for k, v := range src.Widths.PerColumn {
-			if v != 0 {
-				dst.Widths.PerColumn[k] = v
-			}
-		}
-	}
-
-	dst.Header = mergeCellConfig(dst.Header, src.Header)
-	dst.Row = mergeCellConfig(dst.Row, src.Row)
-	dst.Footer = mergeCellConfig(dst.Footer, src.Footer)
-	dst.Stream = mergeStreamConfig(dst.Stream, src.Stream)
-
-	return dst
-}
-
-// mergeStreamConfig merges a source StreamConfig into a destination StreamConfig, prioritizing non-default source values.
-func mergeStreamConfig(dst, src tw.StreamConfig) tw.StreamConfig {
-	if src.Enable {
-		dst.Enable = true
-	}
-
-	dst.StrictColumns = src.StrictColumns
-	return dst
-}
-
-// padLine pads a line to the specified column count by appending empty strings as needed.
-func padLine(line []string, numCols int) []string {
-	if len(line) >= numCols {
-		return line
-	}
-	padded := make([]string, numCols)
-	copy(padded, line)
-	for i := len(line); i < numCols; i++ {
-		padded[i] = tw.Empty
-	}
-	return padded
 }

@@ -28,15 +28,7 @@ import (
 //	An [Option] that updates the renderer's border settings if a renderer is set.
 //	Logs a debug message if debugging is enabled and a renderer is present.
 func WithBorders(borders tw.Border) Option {
-	return func(target *Table) {
-		if target.renderer != nil {
-			cfg := target.renderer.Config()
-			cfg.Borders = borders
-			if target.logger != nil {
-				target.logger.Debugf("Option: WithBorders applied to Table: %+v", borders)
-			}
-		}
-	}
+	return WithRendition(tw.Rendition{Borders: borders})
 }
 
 // Behavior is an alias for [tw.Behavior] to configure table behavior settings.
@@ -89,15 +81,7 @@ type Settings tw.Settings
 //	An [Option] that updates the renderer's settings if a renderer is set.
 //	Logs a debug message if debugging is enabled and a renderer is present.
 func WithRendererSettings(settings tw.Settings) Option {
-	return func(target *Table) {
-		if target.renderer != nil {
-			cfg := target.renderer.Config()
-			cfg.Settings = settings
-			if target.logger != nil {
-				target.logger.Debugf("Option: WithRendererSettings applied to Table: %+v", settings)
-			}
-		}
-	}
+	return WithRendition(tw.Rendition{Settings: settings})
 }
 
 // WithAlignment sets the text alignment for footer cells within the formatting configuration.

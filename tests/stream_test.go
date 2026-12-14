@@ -1113,3 +1113,52 @@ func TestStreamFooterMergeHorizontal(t *testing.T) {
 			batchBuf.String(), streamBuf.String())
 	}
 }
+
+func TestStreamRowMergeUsesPreparedContent(t *testing.T) {
+	cfg := tablewriter.Config{
+		Behavior: tw.Behavior{TrimSpace: tw.On},
+		Row: tw.CellConfig{
+			Merging: tw.CellMerging{Mode: tw.MergeHorizontal},
+		},
+		Widths: tw.CellWidth{
+			PerColumn: tw.NewMapper[int, int]().Set(0, 7).Set(1, 7).Set(2, 7),
+		},
+	}
+
+	var batchBuf bytes.Buffer
+	bt := tablewriter.NewTable(&batchBuf, tablewriter.WithConfig(cfg))
+	bt.Header("Group", "Group", "Value")
+	if err := bt.Append([]string{"Group ", "Group", "10"}); err != nil {
+		t.Fatalf("batch Append failed: %v", err)
+	}
+	if err := bt.Append([]string{"Other", "Other ", "20"}); err != nil {
+		t.Fatalf("batch Append failed: %v", err)
+	}
+	if err := bt.Render(); err != nil {
+		t.Fatalf("batch Render failed: %v", err)
+	}
+
+	var streamBuf bytes.Buffer
+	st := tablewriter.NewTable(&streamBuf,
+		tablewriter.WithConfig(cfg),
+		tablewriter.WithStreaming(tw.StreamConfig{Enable: true}),
+	)
+	if err := st.Start(); err != nil {
+		t.Fatalf("Start failed: %v", err)
+	}
+	st.Header("Group", "Group", "Value")
+	if err := st.Append([]string{"Group ", "Group", "10"}); err != nil {
+		t.Fatalf("stream Append failed: %v", err)
+	}
+	if err := st.Append([]string{"Other", "Other ", "20"}); err != nil {
+		t.Fatalf("stream Append failed: %v", err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatalf("Close failed: %v", err)
+	}
+
+	if streamBuf.String() != batchBuf.String() {
+		t.Fatalf("streaming row merge does not match batch output:\n--- batch ---\n%s\n--- stream ---\n%s",
+			batchBuf.String(), streamBuf.String())
+	}
+}

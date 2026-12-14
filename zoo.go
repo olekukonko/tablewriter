@@ -168,62 +168,8 @@ func (t *Table) applyHorizontalMerges(position tw.Position, ctx *renderContext, 
 	}
 	t.logger.Debugf("applyHorizontalMerges: Applying HMerge width recalc for %s", position)
 
-	numCols := ctx.numCols
-	targetWidthsMap := ctx.widths[position]
-	originalNormalizedWidths := tw.NewMapper[int, int]()
-	for i := 0; i < numCols; i++ {
-		originalNormalizedWidths.Set(i, targetWidthsMap.Get(i))
-	}
-
-	separatorWidth := 0
-	if t.renderer != nil {
-		rendererConfig := t.renderer.Config()
-		if rendererConfig.Settings.Separators.BetweenColumns.Enabled() {
-			separatorWidth = twwidth.Width(rendererConfig.Symbols.Column())
-		}
-	}
-
-	processedCols := make(map[int]bool)
-
-	for col := 0; col < numCols; col++ {
-		if processedCols[col] {
-			continue
-		}
-
-		state, exists := mergeStates[col]
-		if !exists {
-			continue
-		}
-
-		if state.Horizontal.Present && state.Horizontal.Start {
-			totalWidth := 0
-			span := state.Horizontal.Span
-			t.logger.Debugf("  -> HMerge detected: startCol=%d, span=%d, separatorWidth=%d", col, span, separatorWidth)
-
-			for i := 0; i < span && (col+i) < numCols; i++ {
-				currentColIndex := col + i
-				normalizedWidth := originalNormalizedWidths.Get(currentColIndex)
-				totalWidth += normalizedWidth
-				t.logger.Debugf("      -> col %d: adding normalized width %d", currentColIndex, normalizedWidth)
-
-				if i > 0 && separatorWidth > 0 {
-					totalWidth += separatorWidth
-					t.logger.Debugf("      -> col %d: adding separator width %d", currentColIndex, separatorWidth)
-				}
-			}
-
-			targetWidthsMap.Set(col, totalWidth)
-			t.logger.Debugf("  -> Set %s col %d width to %d (merged)", position, col, totalWidth)
-			processedCols[col] = true
-
-			for i := 1; i < span && (col+i) < numCols; i++ {
-				targetWidthsMap.Set(col+i, 0)
-				t.logger.Debugf("  -> Set %s col %d width to 0 (part of merge)", position, col+i)
-				processedCols[col+i] = true
-			}
-		}
-	}
-	ctx.logger.Debugf("applyHorizontalMerges: Final widths for %s: %v", position, targetWidthsMap)
+	ctx.widths[position] = t.horizontalMergedWidths(ctx.widths[position], mergeStates, ctx.numCols)
+	ctx.logger.Debugf("applyHorizontalMerges: Final widths for %s: %v", position, ctx.widths[position])
 }
 
 // applyVerticalMerges applies vertical merges to row content.
@@ -580,10 +526,18 @@ func (t *Table) buildCoreCellContexts(line []string, merges map[int]tw.MergeStat
 				mergeState = state
 			}
 		}
+		align := tw.AlignDefault
+		if aligns != nil {
+			align = aligns[j]
+		}
+		var cellPadding tw.Padding
+		if padding != nil {
+			cellPadding = padding[j]
+		}
 		cells[j] = tw.CellContext{
 			Data:    cellData,
-			Align:   aligns[j],
-			Padding: padding[j],
+			Align:   align,
+			Padding: cellPadding,
 			Width:   widths.Get(j),
 			Merge:   mergeState,
 		}
@@ -746,10 +700,7 @@ func (t *Table) calculateAndNormalizeWidths(ctx *renderContext) error {
 				}
 			}
 			mergedContentString := t.Trimmer(firstHeaderCellLogicalContentBuilder.String())
-			headerCellPadding := t.config.Header.Padding.Global
-			if 0 < len(t.config.Header.Padding.PerColumn) && t.config.Header.Padding.PerColumn[0].Paddable() {
-				headerCellPadding = t.config.Header.Padding.PerColumn[0]
-			}
+			headerCellPadding := resolveCellPadding(t.config.Header.Padding, 0)
 			actualMergedHeaderContentPhysicalWidth := twwidth.Width(mergedContentString) +
 				twwidth.Width(headerCellPadding.Left) +
 				twwidth.Width(headerCellPadding.Right)
@@ -818,10 +769,7 @@ func (t *Table) calculateAndNormalizeWidths(ctx *renderContext) error {
 
 	// Apply global width constraint
 	finalWidths := workingWidths.Clone()
-	globalLimit := t.config.Widths.Global
-	if globalLimit <= 0 && t.config.MaxWidth > 0 {
-		globalLimit = t.config.MaxWidth
-	}
+	globalLimit := t.effectiveMaxWidth()
 
 	if globalLimit > 0 {
 		ctx.logger.Debugf("Applying global width constraint: %d", globalLimit)
@@ -960,7 +908,7 @@ func (t *Table) calculateAndNormalizeWidths(ctx *renderContext) error {
 
 // calculateContentMaxWidth computes the maximum content width for a column, accounting for padding and mode-specific constraints.
 // Returns the effective content width (after subtracting padding) for the given column index.
-func (t *Table) calculateContentMaxWidth(colIdx int, config tw.CellConfig, padLeftWidth, padRightWidth int, numCols int, resolvedWidths tw.Mapper[int, int]) int {
+func (t *Table) calculateContentMaxWidth(colIdx int, config tw.CellConfig, padLeftWidth, padRightWidth int, resolvedWidths tw.Mapper[int, int]) int {
 	var effectiveContentMaxWidth int
 	isStreaming := t.config.Stream.Enable && t.hasPrinted
 
@@ -1468,8 +1416,8 @@ func (t *Table) getColMaxWidths(position tw.Position) tw.CellWidth {
 // getEmptyColumnInfo identifies empty columns in row data.
 // Parameter numOriginalCols specifies the total column count.
 // Returns a boolean slice (true for empty) and visible column count.
-func (t *Table) getEmptyColumnInfo(processedRows [][][]string, numOriginalCols int) (isEmpty []bool, visibleColCount int) {
-	isEmpty = make([]bool, numOriginalCols)
+func (t *Table) getEmptyColumnInfo(processedRows [][][]string, numOriginalCols int) []bool {
+	isEmpty := make([]bool, numOriginalCols)
 	for i := range isEmpty {
 		isEmpty[i] = true
 	}
@@ -1479,8 +1427,7 @@ func (t *Table) getEmptyColumnInfo(processedRows [][][]string, numOriginalCols i
 		for i := range isEmpty {
 			isEmpty[i] = false
 		}
-		visibleColCount = numOriginalCols
-		return isEmpty, visibleColCount
+		return isEmpty
 	}
 
 	t.logger.Debugf("getEmptyColumnInfo: Checking %d rows for %d columns...", len(processedRows), numOriginalCols)
@@ -1505,7 +1452,7 @@ func (t *Table) getEmptyColumnInfo(processedRows [][][]string, numOriginalCols i
 		}
 	}
 
-	visibleColCount = 0
+	visibleColCount := 0
 	for _, empty := range isEmpty {
 		if !empty {
 			visibleColCount++
@@ -1513,7 +1460,7 @@ func (t *Table) getEmptyColumnInfo(processedRows [][][]string, numOriginalCols i
 	}
 
 	t.logger.Debugf("getEmptyColumnInfo: Detection complete. isEmpty: %v, visibleColCount: %d", isEmpty, visibleColCount)
-	return isEmpty, visibleColCount
+	return isEmpty
 }
 
 // getNumColsToUse determines the number of columns to use for rendering, based on streaming or batch mode.
@@ -1546,10 +1493,9 @@ func (t *Table) updateWidths(row []string, widths tw.Mapper[int, int], padding t
 		l.Debugf("Updating widths for row: %v", row)
 	})
 	for i, cell := range row {
-		colPad := padding.Global
+		colPad := resolveCellPadding(padding, i)
 
 		if i < len(padding.PerColumn) && padding.PerColumn[i].Paddable() {
-			colPad = padding.PerColumn[i]
 			t.logger.Debugf("  Col %d: Using per-column padding: L:'%s' R:'%s'", i, colPad.Left, colPad.Right)
 		} else {
 			t.logger.Call(func(l *ll.Logger) {

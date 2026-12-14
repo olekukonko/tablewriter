@@ -73,7 +73,7 @@ func TestCalculateContentMaxWidth(t *testing.T) {
 		table.hasPrinted = false
 
 		// New signature: (colIdx, config, padLeft, padRight, numCols, resolvedWidths)
-		got := table.calculateContentMaxWidth(0, config, 1, 1, 1, nil)
+		got := table.calculateContentMaxWidth(0, config, 1, 1, nil)
 		if got != 8 { // 10 - 1 (left) - 1 (right)
 			t.Errorf("Expected width 8, got %d", got)
 		}
@@ -88,7 +88,7 @@ func TestCalculateContentMaxWidth(t *testing.T) {
 		table.config.Stream.Enable = true
 		table.hasPrinted = true
 
-		got := table.calculateContentMaxWidth(0, config, 1, 1, 1, nil)
+		got := table.calculateContentMaxWidth(0, config, 1, 1, nil)
 		if got != 10 { // 12 - 1 (left) - 1 (right)
 			t.Errorf("Expected width 10, got %d", got)
 		}
@@ -101,7 +101,7 @@ func TestCalculateContentMaxWidth(t *testing.T) {
 		table.config.Stream.Enable = false
 		table.hasPrinted = false
 
-		got := table.calculateContentMaxWidth(0, config, 1, 1, 1, nil)
+		got := table.calculateContentMaxWidth(0, config, 1, 1, nil)
 		if got != 0 {
 			t.Errorf("Expected width 0, got %d", got)
 		}
@@ -497,9 +497,6 @@ func TestMergeCellConfig(t *testing.T) {
 			inputConfig: tw.CellConfig{},
 			expectedConfig: func() tw.CellConfig {
 				cfg := getTestSectionDefaultConfig("row")
-				// src.AutoFormat is 0 (Pending) from empty CellConfig.
-				// mergeCellConfig assigns src.AutoFormat to dst.AutoFormat.
-				cfg.Formatting.AutoFormat = tw.Pending // Should be 0
 				return cfg
 			},
 		},
@@ -512,7 +509,6 @@ func TestMergeCellConfig(t *testing.T) {
 			expectedConfig: func() tw.CellConfig {
 				cfg := getTestSectionDefaultConfig("row")
 				cfg.Merging.Mode = tw.MergeNone
-				cfg.Formatting.AutoFormat = tw.Pending // src.AutoFormat is 0
 				return cfg
 			},
 		},
@@ -525,7 +521,6 @@ func TestMergeCellConfig(t *testing.T) {
 			expectedConfig: func() tw.CellConfig {
 				cfg := getTestSectionDefaultConfig("row")
 				cfg.Formatting.MergeMode = tw.MergeVertical
-				cfg.Formatting.AutoFormat = tw.Pending // src.AutoFormat is 0
 				return cfg
 			},
 		},
@@ -538,7 +533,6 @@ func TestMergeCellConfig(t *testing.T) {
 			expectedConfig: func() tw.CellConfig {
 				cfg := getTestSectionDefaultConfig("row")
 				cfg.Formatting.MergeMode = tw.MergeHorizontal
-				cfg.Formatting.AutoFormat = tw.Pending // src.AutoFormat is 0
 				return cfg
 			},
 		},
@@ -551,7 +545,6 @@ func TestMergeCellConfig(t *testing.T) {
 			expectedConfig: func() tw.CellConfig {
 				cfg := getTestSectionDefaultConfig("row")
 				cfg.Formatting.MergeMode = tw.MergeBoth
-				cfg.Formatting.AutoFormat = tw.Pending // src.AutoFormat is 0
 				return cfg
 			},
 		},
@@ -564,7 +557,6 @@ func TestMergeCellConfig(t *testing.T) {
 			expectedConfig: func() tw.CellConfig {
 				cfg := getTestSectionDefaultConfig("row")
 				cfg.Formatting.MergeMode = tw.MergeHierarchical
-				cfg.Formatting.AutoFormat = tw.Pending // src.AutoFormat is 0
 				return cfg
 			},
 		},
@@ -591,7 +583,6 @@ func TestMergeCellConfig(t *testing.T) {
 			inputConfig: tw.CellConfig{},
 			expectedConfig: func() tw.CellConfig {
 				cfg := getTestSectionDefaultConfig("row")
-				cfg.Formatting.AutoFormat = tw.Pending // src.AutoFormat is 0
 				return cfg
 			},
 		},
@@ -604,7 +595,6 @@ func TestMergeCellConfig(t *testing.T) {
 			expectedConfig: func() tw.CellConfig {
 				cfg := getTestSectionDefaultConfig("row")
 				cfg.Formatting.Alignment = tw.AlignCenter
-				cfg.Formatting.AutoFormat = tw.Pending // src.AutoFormat is 0
 				return cfg
 			},
 		},
@@ -617,7 +607,6 @@ func TestMergeCellConfig(t *testing.T) {
 			expectedConfig: func() tw.CellConfig {
 				cfg := getTestSectionDefaultConfig("row")
 				cfg.ColumnAligns = []tw.Align{tw.AlignRight, tw.Empty, tw.AlignLeft}
-				cfg.Formatting.AutoFormat = tw.Pending // src.AutoFormat is 0
 				return cfg
 			},
 		},
@@ -630,7 +619,6 @@ func TestMergeCellConfig(t *testing.T) {
 			expectedConfig: func() tw.CellConfig {
 				cfg := getTestSectionDefaultConfig("row")
 				cfg.Formatting.AutoWrap = tw.WrapTruncate
-				cfg.Formatting.AutoFormat = tw.Pending // src.AutoFormat is 0
 				return cfg
 			},
 		},
@@ -681,7 +669,6 @@ func TestMergeCellConfig(t *testing.T) {
 			expectedConfig: func() tw.CellConfig {
 				cfg := getTestSectionDefaultConfig("row")
 				cfg.ColMaxWidths.Global = 50
-				cfg.Formatting.AutoFormat = tw.Pending // src.AutoFormat is 0
 				return cfg
 			},
 		},
@@ -694,7 +681,6 @@ func TestMergeCellConfig(t *testing.T) {
 			expectedConfig: func() tw.CellConfig {
 				cfg := getTestSectionDefaultConfig("row")
 				cfg.ColMaxWidths.PerColumn = map[int]int{0: 10, 2: 20}
-				cfg.Formatting.AutoFormat = tw.Pending // src.AutoFormat is 0
 				return cfg
 			},
 		},
@@ -711,7 +697,6 @@ func TestMergeCellConfig(t *testing.T) {
 			expectedConfig: func() tw.CellConfig {
 				cfg := getTestSectionDefaultConfig("row")
 				cfg.ColMaxWidths.PerColumn = map[int]int{0: 10, 1: 15, 2: 20}
-				cfg.Formatting.AutoFormat = tw.Pending // src.AutoFormat is 0
 				return cfg
 			},
 		},
@@ -732,7 +717,6 @@ func TestMergeCellConfig(t *testing.T) {
 					{},
 					{Left: "L2", Right: "R2"},
 				}
-				cfg.Formatting.AutoFormat = tw.Pending // src.AutoFormat is 0
 				return cfg
 			},
 		},
@@ -756,7 +740,6 @@ func TestMergeCellConfig(t *testing.T) {
 				cfg.Padding.PerColumn = []tw.Padding{
 					{Left: "SRC_L0"}, {Left: "BASE_L1"}, {Left: "BASE_L2"},
 				}
-				cfg.Formatting.AutoFormat = tw.Pending // src.AutoFormat is 0
 				return cfg
 			},
 		},
@@ -773,7 +756,6 @@ func TestMergeCellConfig(t *testing.T) {
 			expectedConfig: func() tw.CellConfig {
 				cfg := getTestSectionDefaultConfig("row")
 				cfg.ColumnAligns = []tw.Align{tw.AlignLeft, tw.AlignRight, tw.AlignCenter}
-				cfg.Formatting.AutoFormat = tw.Pending // src.AutoFormat is 0
 				return cfg
 			},
 		},
