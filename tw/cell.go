@@ -42,7 +42,8 @@ type CellFilter struct {
 }
 
 // CellCallbacks holds callback functions for cell processing.
-// Note: These are currently placeholders and not fully implemented.
+// Global runs once per rendered content line. PerColumn runs once per rendered
+// content line for each configured column.
 type CellCallbacks struct {
 	Global    func()   // Global callback applied to all cells
 	PerColumn []func() // Column-specific callbacks

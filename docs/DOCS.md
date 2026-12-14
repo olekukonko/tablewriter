@@ -373,7 +373,7 @@ footer sections. Each section gets the same set of knobs:
 type CellConfig struct {
 	Formatting   CellFormatting // wrapping, auto-format
 	Padding      CellPadding    // per-side and per-column padding
-	Callbacks    CellCallbacks  // cell callbacks (placeholders today)
+	Callbacks    CellCallbacks  // per-line callbacks
 	Filter       CellFilter     // content filters
 	Alignment    CellAlignment  // global and per-column alignment
 	ColMaxWidths CellWidth      // per-column maximum widths
@@ -486,9 +486,9 @@ Row: tw.CellConfig{
 }
 ```
 
-`tw.CellCallbacks` exists in the struct but is a placeholder today - its
-`Global` and `PerColumn` callbacks are not fully implemented yet, so do not
-rely on them.
+`tw.CellCallbacks` runs for header, row, and footer content in both batch and
+streaming mode. `Global` runs once per rendered content line. `PerColumn` runs
+once per rendered content line for each configured column.
 
 ### Behavior
 
