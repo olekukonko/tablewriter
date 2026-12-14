@@ -672,7 +672,7 @@ func TestMarkdownHeaderOnlyTable(t *testing.T) {
 		tablewriter.WithRenderer(renderer.NewMarkdown()),
 	)
 	table.Header([]string{"Name", "Age", "City"})
-	// No Append, no Footer — just headers
+	// No Append, no Footer - just headers
 	table.Render()
 
 	expected := `
@@ -705,7 +705,7 @@ func TestMarkdownRendererCloseFlushesSeparator(t *testing.T) {
 
 	md.Header([][]string{{"NAME", "AGE"}}, ctx)
 
-	// No Row() called — body alignment unresolved
+	// No Row() called - body alignment unresolved
 	// Close should flush using header alignment as fallback
 	err := md.Close()
 	if err != nil {
@@ -749,5 +749,31 @@ func TestMarkdownEscapesPipes(t *testing.T) {
 `
 	if !visualCheck(t, "MarkdownEscapesPipes", buf.String(), expected) {
 		t.Error(table.Debug())
+	}
+}
+
+func TestMarkdownRenditionMatchesConstructorRules(t *testing.T) {
+	override := tw.Rendition{
+		Settings: tw.Settings{
+			Lines:      tw.Lines{ShowHeaderLine: tw.Off},
+			Separators: tw.Separators{BetweenColumns: tw.Off},
+		},
+	}
+
+	constructed := renderer.NewMarkdown(override).Config()
+	updated := renderer.NewMarkdown()
+	updated.Rendition(override)
+	updatedCfg := updated.Config()
+
+	for name, cfg := range map[string]tw.Rendition{
+		"constructor": constructed,
+		"Rendition":   updatedCfg,
+	} {
+		if !cfg.Settings.Lines.ShowHeaderLine.Enabled() {
+			t.Errorf("%s: Markdown header line should stay enabled", name)
+		}
+		if !cfg.Settings.Separators.BetweenColumns.Enabled() {
+			t.Errorf("%s: Markdown column separators should stay enabled", name)
+		}
 	}
 }

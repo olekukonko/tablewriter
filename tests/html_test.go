@@ -2,6 +2,7 @@ package tests
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 
 	"github.com/olekukonko/tablewriter"
@@ -563,4 +564,40 @@ func TestHTMLMergeBothBlockWins(t *testing.T) {
 </tbody>
 </table>`
 	visualCheckHTML(t, "HTMLMergeBothBlockWins-below", below, expectedBelow)
+}
+
+func TestHTMLFooterSkipsVerticalMergeColumns(t *testing.T) {
+	var buf bytes.Buffer
+	htmlRenderer := renderer.NewHTML()
+	if err := htmlRenderer.Start(&buf); err != nil {
+		t.Fatalf("Start failed: %v", err)
+	}
+
+	firstCtx := tw.Formatting{Row: tw.RowContext{Current: map[int]tw.CellContext{
+		0: {
+			Data:  "A",
+			Align: tw.AlignLeft,
+			Merge: tw.MergeState{Vertical: tw.MergeStateOption{Present: true, Span: 2, Start: true}},
+		},
+		1: {Data: "B", Align: tw.AlignLeft},
+	}}}
+	htmlRenderer.Footer([][]string{{"A", "B"}}, firstCtx)
+
+	secondCtx := tw.Formatting{Row: tw.RowContext{Current: map[int]tw.CellContext{
+		0: {Data: "", Align: tw.AlignLeft},
+		1: {Data: "C", Align: tw.AlignLeft},
+	}}}
+	htmlRenderer.Footer([][]string{{"", "C"}}, secondCtx)
+
+	if err := htmlRenderer.Close(); err != nil {
+		t.Fatalf("Close failed: %v", err)
+	}
+
+	out := buf.String()
+	if !strings.Contains(out, `<tr><td rowspan="2" style="text-align: left;">A</td><td style="text-align: left;">B</td></tr>`) {
+		t.Fatalf("first footer row does not carry the rowspan cell:\n%s", out)
+	}
+	if !strings.Contains(out, `<tr><td style="text-align: left;">C</td></tr>`) {
+		t.Fatalf("second footer row did not skip the vertically merged column:\n%s", out)
+	}
 }

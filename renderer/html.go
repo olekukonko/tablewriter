@@ -337,6 +337,17 @@ func (h *HTML) Footer(footers [][]string, ctx tw.Formatting) {
 
 	renderedCols := 0
 	for colIdx := 0; renderedCols < numCols && colIdx < numCols; {
+		// Skip columns consumed by vertical merges
+		if remainingSpan, merging := h.vMergeTrack[colIdx]; merging && remainingSpan > 1 {
+			h.logger.Debugf("Footer: Skipping col %d due to vmerge", colIdx)
+			h.vMergeTrack[colIdx]--
+			if h.vMergeTrack[colIdx] <= 1 {
+				delete(h.vMergeTrack, colIdx)
+			}
+			colIdx++
+			continue
+		}
+
 		cellCtx, ok := ctx.Row.Current[colIdx]
 		if !ok {
 			cellCtx = tw.CellContext{Align: tw.AlignRight}

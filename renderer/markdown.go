@@ -43,16 +43,7 @@ func NewMarkdown(configs ...tw.Rendition) *Markdown {
 
 // mergeMarkdownConfig combines user-provided config with Markdown defaults, enforcing Markdown-specific settings.
 func mergeMarkdownConfig(defaults, overrides tw.Rendition) tw.Rendition {
-	if overrides.Borders.Left != 0 {
-		defaults.Borders.Left = overrides.Borders.Left
-	}
-	if overrides.Borders.Right != 0 {
-		defaults.Borders.Right = overrides.Borders.Right
-	}
-	if overrides.Symbols != nil {
-		defaults.Symbols = overrides.Symbols
-	}
-	defaults.Settings = mergeSettings(defaults.Settings, overrides.Settings)
+	defaults = mergeRendition(defaults, overrides)
 	// Enforce Markdown requirements
 	defaults.Settings.Lines.ShowHeaderLine = tw.On
 	defaults.Settings.Separators.BetweenColumns = tw.On
@@ -69,7 +60,7 @@ func (m *Markdown) Config() tw.Rendition {
 }
 
 func (m *Markdown) Rendition(config tw.Rendition) {
-	m.config = mergeRendition(m.config, config)
+	m.config = mergeMarkdownConfig(m.config, config)
 	m.Reset()
 }
 

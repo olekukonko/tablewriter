@@ -557,9 +557,6 @@ func (f *Blueprint) renderLine(ctx tw.Formatting) {
 			}
 		}
 
-		// Get the alignment from the configuration
-		align = cellCtx.Align
-
 		// Override alignment for footer merged cells
 		if (ctx.Row.Position == tw.Footer && isHMergeStart) || isTotalPattern {
 			if align == tw.AlignNone {
