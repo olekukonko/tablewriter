@@ -1466,3 +1466,16 @@ func (t *Table) renderRow(ctx *renderContext, mctx *mergeContext) error {
 	}
 	return nil
 }
+
+// determineLocation determines the boundary location for a line.
+// Parameters include lineIdx, totalLines, topPad, and bottomPad.
+// Returns a tw.Location indicating First, Middle, or End.
+func (t *Table) determineLocation(lineIdx, totalLines int, topPad, bottomPad string) tw.Location {
+	if lineIdx == 0 && topPad == tw.Empty {
+		return tw.LocationFirst
+	}
+	if lineIdx == totalLines-1 && bottomPad == tw.Empty {
+		return tw.LocationEnd
+	}
+	return tw.LocationMiddle
+}
