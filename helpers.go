@@ -47,3 +47,14 @@ func captionAlignForSpot(spot tw.Spot) tw.Align {
 		return tw.AlignCenter
 	}
 }
+
+func invokeCellCallbacks(callbacks tw.CellCallbacks, numCols int) {
+	if callbacks.Global != nil {
+		callbacks.Global()
+	}
+	for colIdx, cb := range callbacks.PerColumn {
+		if colIdx < numCols && cb != nil {
+			cb()
+		}
+	}
+}

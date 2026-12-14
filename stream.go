@@ -441,6 +441,7 @@ func (t *Table) streamAppendRow(row interface{}) error {
 	for i := 0; i < totalRowLines; i++ {
 		resp := t.streamBuildCellContexts(tw.Row, 0, i, processedRowLines, rowMerges, t.config.Row)
 		t.logger.Debug("streamAppendRow: Rendering row line %d/%d with location %v for row starting with '%s'.", i, totalRowLines, resp.location, firstCellForLog)
+		invokeCellCallbacks(t.config.Row.Callbacks, t.streamNumCols)
 		f.Row(resp.cellsContent, tw.Formatting{
 			Row: tw.RowContext{
 				Widths:       t.streamWidths,
@@ -918,6 +919,7 @@ func (t *Table) streamRenderFooter(processedFooterLines [][]string) error {
 			t.logger.Debug("streamRenderFooter: Setting LocationEnd for last footer line as no bottom border will follow.")
 		}
 
+		invokeCellCallbacks(t.config.Footer.Callbacks, t.streamNumCols)
 		f.Footer([][]string{resp.cellsContent}, tw.Formatting{
 			Row: tw.RowContext{
 				Widths:       footerWidths,
@@ -1029,6 +1031,7 @@ func (t *Table) streamRenderHeader(headers []string) error {
 	for i := 0; i < totalHeaderLines; i++ {
 		resp := t.streamBuildCellContexts(tw.Header, 0, i, processedHeaderLines, headerMerges, t.config.Header)
 		t.logger.Debug("streamRenderHeader: Rendering header content line %d/%d with location %v", i, totalHeaderLines, resp.location)
+		invokeCellCallbacks(t.config.Header.Callbacks, t.streamNumCols)
 		f.Header([][]string{resp.cellsContent}, tw.Formatting{
 			Row: tw.RowContext{
 				Widths:       t.streamWidths,

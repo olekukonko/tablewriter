@@ -800,3 +800,52 @@ func TestWidthOptionsDoNotMutateCallerMaps(t *testing.T) {
 		t.Fatal("WithWidths kept a negative width")
 	}
 }
+
+func TestSectionCallbacksRunInBatchAndStreaming(t *testing.T) {
+	for _, streaming := range []bool{false, true} {
+		name := "batch"
+		if streaming {
+			name = "streaming"
+		}
+		t.Run(name, func(t *testing.T) {
+			var headerGlobal, rowGlobal, rowColumn, footerGlobal int
+			cfg := tablewriter.Config{
+				Header: tw.CellConfig{Callbacks: tw.CellCallbacks{Global: func() { headerGlobal++ }}},
+				Row: tw.CellConfig{Callbacks: tw.CellCallbacks{
+					Global:    func() { rowGlobal++ },
+					PerColumn: []func(){func() { rowColumn++ }},
+				}},
+				Footer: tw.CellConfig{Callbacks: tw.CellCallbacks{Global: func() { footerGlobal++ }}},
+			}
+
+			var buf bytes.Buffer
+			opts := []tablewriter.Option{tablewriter.WithConfig(cfg)}
+			if streaming {
+				opts = append(opts, tablewriter.WithStreaming(tw.StreamConfig{Enable: true}))
+			}
+			table := tablewriter.NewTable(&buf, opts...)
+			if streaming {
+				if err := table.Start(); err != nil {
+					t.Fatalf("Start failed: %v", err)
+				}
+			}
+			table.Header("H")
+			if err := table.Append([]string{"A"}); err != nil {
+				t.Fatalf("Append failed: %v", err)
+			}
+			table.Footer("F")
+			if streaming {
+				if err := table.Close(); err != nil {
+					t.Fatalf("Close failed: %v", err)
+				}
+			} else if err := table.Render(); err != nil {
+				t.Fatalf("Render failed: %v", err)
+			}
+
+			if headerGlobal != 1 || rowGlobal != 1 || rowColumn != 1 || footerGlobal != 1 {
+				t.Fatalf("unexpected callback counts: header=%d row=%d rowColumn=%d footer=%d",
+					headerGlobal, rowGlobal, rowColumn, footerGlobal)
+			}
+		})
+	}
+}

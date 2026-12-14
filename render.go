@@ -940,6 +940,7 @@ func (t *Table) renderFooter(ctx *renderContext, mctx *mergeContext) error {
 			hctx.location = tw.LocationMiddle
 		}
 		ctx.logger.Debugf("Rendering footer content line %d with location %v", i, hctx.location)
+		invokeCellCallbacks(t.config.Footer.Callbacks, ctx.numCols)
 		if err := t.renderLine(ctx, mctx, hctx, colAligns, colPadding); err != nil {
 			return err
 		}
@@ -1138,16 +1139,8 @@ func (t *Table) renderHeader(ctx *renderContext, mctx *mergeContext) error {
 		hctx.line = padLine(line, ctx.numCols)
 		hctx.location = t.determineLocation(i, len(ctx.headerLines), t.config.Header.Padding.Global.Top, t.config.Header.Padding.Global.Bottom)
 
-		if t.config.Header.Callbacks.Global != nil {
-			ctx.logger.Debug("Executing global header callback for line %d", i)
-			t.config.Header.Callbacks.Global()
-		}
-		for colIdx, cb := range t.config.Header.Callbacks.PerColumn {
-			if colIdx < ctx.numCols && cb != nil {
-				ctx.logger.Debug("Executing per-column header callback for line %d, col %d", i, colIdx)
-				cb()
-			}
-		}
+		ctx.logger.Debug("Executing header callbacks for line %d", i)
+		invokeCellCallbacks(t.config.Header.Callbacks, ctx.numCols)
 
 		if err := t.renderLine(ctx, mctx, hctx, colAligns, colPadding); err != nil {
 			return err
@@ -1401,6 +1394,7 @@ func (t *Table) renderRow(ctx *renderContext, mctx *mergeContext) error {
 			ctx.logger.Call(func(l *ll.Logger) {
 				l.Debugf("Rendering row %d line %d with location %v. Content: %q", i, j, hctx.location, hctx.line)
 			})
+			invokeCellCallbacks(t.config.Row.Callbacks, ctx.numCols)
 			if err := t.renderLine(ctx, mctx, hctx, colAligns, colPadding); err != nil {
 				return err
 			}
