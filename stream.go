@@ -437,8 +437,29 @@ func (t *Table) streamAppendRow(row interface{}) error {
 		return nil
 	}
 
+	rowHasTopPadding := t.config.Row.Padding.Global.Top != tw.Empty
+	if rowHasTopPadding {
+		location := tw.LocationMiddle
+		if !t.headerRendered && !t.firstRowRendered && t.lastRenderedLineContent == nil {
+			location = tw.LocationFirst
+		}
+		t.streamRenderRowPadding(t.config.Row.Padding.Global.Top, rowMerges, processedRowLines, location)
+	}
+
 	totalRowLines := len(processedRowLines)
 	for i := 0; i < totalRowLines; i++ {
+		if t.config.Behavior.TrimLine.Enabled() && i > 0 {
+			hasContent := false
+			for _, cell := range padLine(processedRowLines[i], t.streamNumCols) {
+				if t.Trimmer(cell) != "" {
+					hasContent = true
+					break
+				}
+			}
+			if !hasContent {
+				continue
+			}
+		}
 		resp := t.streamBuildCellContexts(tw.Row, 0, i, processedRowLines, rowMerges, t.config.Row)
 		t.logger.Debug("streamAppendRow: Rendering row line %d/%d with location %v for row starting with '%s'.", i, totalRowLines, resp.location, firstCellForLog)
 		invokeCellCallbacks(t.config.Row.Callbacks, t.streamNumCols)
@@ -461,6 +482,10 @@ func (t *Table) streamAppendRow(row interface{}) error {
 		t.recordStreamLine(resp, tw.Row)
 	}
 
+	if t.config.Row.Padding.Global.Bottom != tw.Empty {
+		t.streamRenderRowPadding(t.config.Row.Padding.Global.Bottom, rowMerges, nil, tw.LocationMiddle)
+	}
+
 	if !t.firstRowRendered {
 		t.firstRowRendered = true
 		t.logger.Debug("streamAppendRow: Marked first row rendered (after processing content).")
@@ -468,6 +493,32 @@ func (t *Table) streamAppendRow(row interface{}) error {
 
 	t.logger.Debug("streamAppendRow: Row processing completed for row starting with '%s'.", firstCellForLog)
 	return nil
+}
+
+func (t *Table) streamRenderRowPadding(padChar string, rowMerges map[int]tw.MergeState, nextLines [][]string, location tw.Location) {
+	paddingLine := t.buildPaddingLineContents(padChar, t.streamWidths, t.streamNumCols, rowMerges)
+	resp := t.streamBuildCellContexts(tw.Row, 0, 0, [][]string{paddingLine}, rowMerges, t.config.Row)
+	resp.location = location
+	if len(nextLines) > 0 {
+		nextResp := t.streamBuildCellContexts(tw.Row, 0, 0, nextLines, rowMerges, t.config.Row)
+		resp.nextCells = nextResp.cells
+	}
+	t.renderer.Row(paddingLine, tw.Formatting{
+		Row: tw.RowContext{
+			Widths:       t.streamWidths,
+			ColMaxWidths: tw.CellWidth{PerColumn: t.streamWidths},
+			Current:      resp.cells,
+			Previous:     resp.prevCells,
+			Next:         resp.nextCells,
+			Position:     tw.Row,
+			Location:     resp.location,
+		},
+		Level:            tw.LevelBody,
+		IsSubRow:         true,
+		NormalizedWidths: t.streamWidths,
+		HasFooter:        len(t.streamFooterLines) > 0,
+	})
+	t.recordStreamLine(resp, tw.Row)
 }
 
 // streamBuildCellContexts creates CellContext objects for a given line in streaming mode.
