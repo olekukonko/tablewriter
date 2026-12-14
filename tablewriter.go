@@ -43,6 +43,7 @@ type Table struct {
 	streamCaption *streamCaptionWriter // Tracks the streamed table width for captions
 
 	// streaming
+	streamOutput            *renderOutput                 // Tracks destination write errors during streaming
 	streamWidths            tw.Mapper[int, int]           // Fixed column widths for streaming mode, calculated once
 	streamFooterLines       [][]string                    // Processed footer lines for streaming, stored until Close().
 	headerRendered          bool                          // Tracks if header has been rendered in streaming mode
@@ -195,6 +196,10 @@ func (t *Table) Append(rows ...interface{}) error {
 		if err := t.streamAppendRow(rowItemForStream); err != nil {
 			t.logger.Errorf("Error rendering streaming row: %v", err)
 			return errors.Newf("failed to stream append row").Wrap(err)
+		}
+		if err := t.streamWriteError(); err != nil {
+			t.logger.Errorf("Error writing streaming row: %v", err)
+			return err
 		}
 		return nil
 	}

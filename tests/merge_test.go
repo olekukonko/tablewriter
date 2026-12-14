@@ -2,6 +2,7 @@ package tests
 
 import (
 	"bytes"
+	"fmt"
 	"testing"
 
 	"github.com/olekukonko/tablewriter"
@@ -1038,5 +1039,43 @@ func TestMergeMultiLineCellsWithDifferentBreaks(t *testing.T) {
 				t.Error(table.Debug())
 			}
 		})
+	}
+}
+
+func TestAutoHideWithHorizontalMerge(t *testing.T) {
+	data := [][]string{
+		{"Group", "", "Value"},
+		{"Group", "", "Result"},
+	}
+
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(
+		&buf,
+		tablewriter.WithAutoHide(tw.On),
+		tablewriter.WithConfig(tablewriter.Config{
+			Row: tw.CellConfig{
+				Merging: tw.CellMerging{
+					Mode: tw.MergeHorizontal,
+				},
+			},
+			Debug: true,
+		}),
+	)
+
+	table.Header([]string{"Group", "", "Value"})
+	table.Bulk(data)
+	table.Render()
+
+	expected := `
+┌───────┬───────┐
+│ GROUP │ VALUE │
+├───────┼───────┤
+│ Group │ Value │
+│ Group │ Result│
+└───────┴───────┘
+`
+
+	if !visualCheck(t, "AutoHideWithHorizontalMerge", buf.String(), expected) {
+		fmt.Println(buf.String())
 	}
 }

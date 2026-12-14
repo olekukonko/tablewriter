@@ -2,7 +2,9 @@ package tests
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -88,6 +90,328 @@ func TestStreamTableDefault(t *testing.T) {
 			t.Error(table.Debug())
 		}
 	})
+}
+
+func newStreamingTable(w io.Writer, opts ...tablewriter.Option) *tablewriter.Table {
+	allOpts := []tablewriter.Option{
+		tablewriter.WithStreaming(tw.StreamConfig{Enable: true}),
+	}
+	allOpts = append(allOpts, opts...)
+	return tablewriter.NewTable(w, allOpts...)
+}
+
+// streamStartWriteRenderer writes during Start and deliberately ignores the
+// write error, as renderers with void section methods do.
+type streamStartWriteRenderer struct {
+	tw.Renderer
+	payload []byte
+}
+
+func (r *streamStartWriteRenderer) Start(w io.Writer) error {
+	_, _ = w.Write(r.payload)
+	return r.Renderer.Start(w)
+}
+
+// streamCloseWriteRenderer writes during Close and deliberately ignores the
+// write error.
+type streamCloseWriteRenderer struct {
+	tw.Renderer
+	w io.Writer
+}
+
+func (r *streamCloseWriteRenderer) Start(w io.Writer) error {
+	r.w = w
+	return r.Renderer.Start(w)
+}
+
+func (r *streamCloseWriteRenderer) Close() error {
+	_, _ = r.w.Write([]byte("close\n"))
+	return r.Renderer.Close()
+}
+
+func TestStreamStartPropagatesWriteErrors(t *testing.T) {
+	broken := errors.New("output unavailable")
+	for _, short := range []bool{false, true} {
+		t.Run(fmt.Sprintf("short=%t", short), func(t *testing.T) {
+			w := &failingTableWriter{failAt: 1, err: broken, short: short}
+			r := &streamStartWriteRenderer{
+				Renderer: renderer.NewBlueprint(),
+				payload:  []byte("start\n"),
+			}
+			table := newStreamingTable(w, tablewriter.WithRenderer(r))
+			want := broken
+			if short {
+				want = io.ErrShortWrite
+			}
+
+			if err := table.Start(); !errors.Is(err, want) {
+				t.Fatalf("Start() error=%v, want %v", err, want)
+			}
+			if w.calls != w.failAt {
+				t.Fatalf("writer called %d times, want stop at %d", w.calls, w.failAt)
+			}
+			// A failed Start does not leave an active stream behind.
+			if err := table.Close(); err != nil {
+				t.Fatalf("Close() after failed Start: %v", err)
+			}
+			if w.calls != w.failAt {
+				t.Fatalf("Close() after failed Start wrote to destination: calls=%d", w.calls)
+			}
+
+			// Each Start must use fresh error state and retain the caller's writer.
+			w.failAt = 0
+			w.Buffer.Reset()
+			if err := table.Start(); err != nil {
+				t.Fatalf("retry Start: %v", err)
+			}
+			if err := table.Append([]string{"test"}); err != nil {
+				t.Fatalf("retry Append: %v", err)
+			}
+			if err := table.Close(); err != nil {
+				t.Fatalf("retry Close: %v", err)
+			}
+			if w.Len() == 0 {
+				t.Fatal("retry produced no output")
+			}
+		})
+	}
+}
+
+func TestStreamAppendPropagatesWriteErrors(t *testing.T) {
+	broken := errors.New("output unavailable")
+	for _, caption := range []tw.Spot{tw.SpotNone, tw.SpotTopLeft, tw.SpotBottomLeft} {
+		for _, short := range []bool{false, true} {
+			t.Run(fmt.Sprintf("caption=%d/short=%t", caption, short), func(t *testing.T) {
+				w := &failingTableWriter{failAt: 1, err: broken, short: short}
+				table := newStreamingTable(w)
+				if caption != tw.SpotNone {
+					table.Caption(tw.Caption{Text: "caption", Spot: caption})
+				}
+				if err := table.Start(); err != nil {
+					t.Fatalf("Start: %v", err)
+				}
+
+				want := broken
+				if short {
+					want = io.ErrShortWrite
+				}
+				if err := table.Append([]string{"test"}); !errors.Is(err, want) {
+					t.Fatalf("Append() error=%v, want %v", err, want)
+				}
+				if w.calls != w.failAt {
+					t.Fatalf("writer called %d times, want stop at %d", w.calls, w.failAt)
+				}
+				// Close reports the sticky failure and must not resume writing.
+				if err := table.Close(); !errors.Is(err, want) {
+					t.Fatalf("Close() error=%v, want %v", err, want)
+				}
+				if w.calls != w.failAt {
+					t.Fatalf("writer called %d times, want stop at %d", w.calls, w.failAt)
+				}
+
+				// A new stream after Close starts with fresh error state.
+				w.failAt = 0
+				w.Buffer.Reset()
+				if err := table.Start(); err != nil {
+					t.Fatalf("retry Start: %v", err)
+				}
+				if err := table.Append([]string{"test"}); err != nil {
+					t.Fatalf("retry Append: %v", err)
+				}
+				if err := table.Close(); err != nil {
+					t.Fatalf("retry Close: %v", err)
+				}
+				if w.Len() == 0 {
+					t.Fatal("retry produced no output")
+				}
+			})
+		}
+	}
+}
+
+func TestStreamHeaderWriteErrorReportedByAppend(t *testing.T) {
+	broken := errors.New("output unavailable")
+	w := &failingTableWriter{failAt: 1, err: broken}
+	table := newStreamingTable(w)
+	if err := table.Start(); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	table.Header([]string{"name"})
+	if w.calls != w.failAt {
+		t.Fatalf("writer called %d times, want stop at %d", w.calls, w.failAt)
+	}
+	if err := table.Append([]string{"test"}); !errors.Is(err, broken) {
+		t.Fatalf("Append() error=%v, want %v", err, broken)
+	}
+	if w.calls != w.failAt {
+		t.Fatalf("writer called %d times, want stop at %d", w.calls, w.failAt)
+	}
+	if err := table.Close(); !errors.Is(err, broken) {
+		t.Fatalf("Close() error=%v, want %v", err, broken)
+	}
+}
+
+func TestStreamClosePropagatesWriteErrors(t *testing.T) {
+	broken := errors.New("output unavailable")
+	for _, short := range []bool{false, true} {
+		t.Run(fmt.Sprintf("short=%t", short), func(t *testing.T) {
+			w := &failingTableWriter{err: broken}
+			table := newStreamingTable(w)
+			if err := table.Start(); err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			if err := table.Append([]string{"test"}); err != nil {
+				t.Fatalf("Append: %v", err)
+			}
+
+			w.failAt = w.calls + 1
+			w.short = short
+			want := broken
+			if short {
+				want = io.ErrShortWrite
+			}
+			if err := table.Close(); !errors.Is(err, want) {
+				t.Fatalf("Close() error=%v, want %v", err, want)
+			}
+			if w.calls != w.failAt {
+				t.Fatalf("writer called %d times, want stop at %d", w.calls, w.failAt)
+			}
+		})
+	}
+}
+
+func TestStreamClosePropagatesCaptionWriteErrors(t *testing.T) {
+	broken := errors.New("output unavailable")
+	for _, short := range []bool{false, true} {
+		t.Run(fmt.Sprintf("short=%t", short), func(t *testing.T) {
+			w := &failingTableWriter{err: broken}
+			r := renderer.NewBlueprint(tw.Rendition{
+				Borders: tw.Border{Left: tw.Off, Right: tw.Off, Top: tw.Off, Bottom: tw.Off},
+			})
+			table := newStreamingTable(w, tablewriter.WithRenderer(r))
+			table.Caption(tw.Caption{Text: "caption", Spot: tw.SpotBottomLeft})
+			if err := table.Start(); err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			if err := table.Append([]string{"test"}); err != nil {
+				t.Fatalf("Append: %v", err)
+			}
+
+			w.failAt = w.calls + 1
+			w.short = short
+			want := broken
+			if short {
+				want = io.ErrShortWrite
+			}
+			if err := table.Close(); !errors.Is(err, want) {
+				t.Fatalf("Close() error=%v, want %v", err, want)
+			}
+			if w.calls != w.failAt {
+				t.Fatalf("writer called %d times, want stop at %d", w.calls, w.failAt)
+			}
+		})
+	}
+}
+
+func TestStreamClosePropagatesRendererCloseWriteErrors(t *testing.T) {
+	broken := errors.New("output unavailable")
+	w := &failingTableWriter{err: broken}
+	r := &streamCloseWriteRenderer{Renderer: renderer.NewBlueprint(tw.Rendition{
+		Borders: tw.Border{Left: tw.Off, Right: tw.Off, Top: tw.Off, Bottom: tw.Off},
+	})}
+	table := newStreamingTable(w, tablewriter.WithRenderer(r))
+	if err := table.Start(); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if err := table.Append([]string{"test"}); err != nil {
+		t.Fatalf("Append: %v", err)
+	}
+
+	w.failAt = w.calls + 1
+	if err := table.Close(); !errors.Is(err, broken) {
+		t.Fatalf("Close() error=%v, want %v", err, broken)
+	}
+	if w.calls != w.failAt {
+		t.Fatalf("writer called %d times, want stop at %d", w.calls, w.failAt)
+	}
+}
+
+func TestStreamWriteErrorBeforeCloseError(t *testing.T) {
+	writeErr := errors.New("write failed")
+	closeErr := errors.New("close failed")
+	for _, failWrite := range []bool{false, true} {
+		t.Run(fmt.Sprintf("failWrite=%t", failWrite), func(t *testing.T) {
+			w := &failingTableWriter{err: writeErr}
+			r := closeErrorRenderer{Renderer: renderer.NewBlueprint(), err: closeErr}
+			table := newStreamingTable(w, tablewriter.WithRenderer(r))
+			if err := table.Start(); err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			if err := table.Append([]string{"test"}); err != nil {
+				t.Fatalf("Append: %v", err)
+			}
+
+			want := closeErr
+			if failWrite {
+				w.failAt = w.calls + 1
+				want = writeErr
+			}
+			if err := table.Close(); !errors.Is(err, want) {
+				t.Fatalf("Close() error=%v, want %v", err, want)
+			}
+		})
+	}
+}
+
+func TestStreamCaption(t *testing.T) {
+	render := func(t *testing.T, spot tw.Spot) string {
+		t.Helper()
+		var buf bytes.Buffer
+		table := tablewriter.NewTable(&buf, tablewriter.WithStreaming(tw.StreamConfig{Enable: true}))
+		if spot != tw.SpotNone {
+			table.Caption(tw.Caption{Text: "Users", Spot: spot})
+		}
+		if err := table.Start(); err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		table.Header([]string{"Name", "Status"})
+		if err := table.Append([]string{"alice", "active"}); err != nil {
+			t.Fatalf("Append: %v", err)
+		}
+		if err := table.Close(); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+		return buf.String()
+	}
+
+	plain := render(t, tw.SpotNone)
+	tests := []struct {
+		name string
+		spot tw.Spot
+		top  bool
+	}{
+		{"Top", tw.SpotTopCenter, true},
+		{"Bottom", tw.SpotBottomCenter, false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := render(t, tc.spot)
+			var caption string
+			if tc.top && strings.HasSuffix(got, plain) {
+				caption = strings.TrimSuffix(got, plain)
+			} else if !tc.top && strings.HasPrefix(got, plain) {
+				caption = strings.TrimPrefix(got, plain)
+			}
+			if strings.TrimSpace(caption) != "Users" || strings.Count(caption, "\n") != 1 {
+				t.Fatalf("caption missing or misplaced:\n%s", got)
+			}
+			// The caption is centered over the full table width.
+			want := len([]rune(strings.SplitN(plain, "\n", 2)[0]))
+			if w := len([]rune(strings.TrimSuffix(caption, "\n"))); w != want {
+				t.Errorf("caption width = %d, want table width %d:\n%s", w, want, got)
+			}
+		})
+	}
 }
 
 // TestStreamBasic tests basic streaming table rendering with header, rows, and footer.

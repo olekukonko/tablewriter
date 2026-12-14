@@ -29,12 +29,21 @@ func (t *Table) Close() error {
 		return nil
 	}
 
+	// A write failure from an earlier stream operation is the first error.
+	firstErr := t.streamWriteError()
+
 	// Render stored footer if any
 	if len(t.streamFooterLines) > 0 {
 		t.logger.Debug("Close(): Rendering stored footer.")
 		if err := t.streamRenderFooter(t.streamFooterLines); err != nil {
 			t.logger.Errorf("Close(): Failed to render stream footer: %v", err)
+			if firstErr == nil {
+				firstErr = err
+			}
 			// Continue to try and close renderer and render bottom border
+		}
+		if firstErr == nil {
+			firstErr = t.streamWriteError()
 		}
 	}
 
@@ -42,19 +51,35 @@ func (t *Table) Close() error {
 	t.logger.Debug("Close(): Rendering stream bottom border.")
 	if err := t.streamRenderBottomBorder(); err != nil {
 		t.logger.Errorf("Close(): Failed to render stream bottom border: %v", err)
+		if firstErr == nil {
+			firstErr = err
+		}
 		// Continue to try and close renderer
+	}
+	if firstErr == nil {
+		firstErr = t.streamWriteError()
 	}
 
 	// Call the underlying renderer's Close method
-	err := t.renderer.Close()
-	if err != nil {
-		t.logger.Errorf("Renderer.Close() failed: %v", err)
+	closeErr := t.renderer.Close()
+	if closeErr != nil {
+		t.logger.Errorf("Renderer.Close() failed: %v", closeErr)
+	}
+	if firstErr == nil {
+		if writeErr := t.streamWriteError(); writeErr != nil {
+			firstErr = writeErr
+		} else if closeErr != nil {
+			firstErr = closeErr
+		}
 	}
 
 	// Print a bottom caption, or a top one if nothing was written before now.
 	if t.streamCaption != nil {
 		t.streamCaption.close()
 		t.streamCaption = nil
+	}
+	if firstErr == nil {
+		firstErr = t.streamWriteError()
 	}
 
 	// Reset streaming state
@@ -70,10 +95,20 @@ func (t *Table) Close() error {
 	// If derived, they'd be re-derived. Let's clear for true reset.
 	t.streamWidths = tw.NewMapper[int, int]()
 	t.streamNumCols = 0
+	t.streamOutput = nil
 	// t.streamRowCounter = 0 // Removed this field
 
 	t.logger.Debug("Stream ended. hasPrinted = false.")
-	return err // Return error from renderer.Close or other significant errors
+	return firstErr
+}
+
+// streamWriteError returns the first destination write error observed while
+// streaming, if any.
+func (t *Table) streamWriteError() error {
+	if t.streamOutput == nil || t.streamOutput.err == nil {
+		return nil
+	}
+	return errors.Newf("failed to write table output").Wrap(t.streamOutput.err)
 }
 
 // Start initializes the table stream.
@@ -188,8 +223,13 @@ func (t *Table) Start() error {
 	// Call the renderer's start method for the stream.
 	// The table width is only known once the renderer writes, so the writer is
 	// wrapped to place the caption around the streamed output.
-	t.streamCaption = &streamCaptionWriter{t: t, w: t.writer}
+	output := &renderOutput{writer: t.writer}
+	t.streamOutput = output
+	t.streamCaption = &streamCaptionWriter{t: t, w: output}
 	err := t.renderer.Start(t.streamCaption)
+	if err == nil {
+		err = t.streamWriteError()
+	}
 	if err == nil {
 		t.hasPrinted = true // Mark as started successfully only if renderer.Start works
 		t.logger.Debug("Renderer.Start() succeeded. Table stream initiated.")
@@ -203,6 +243,8 @@ func (t *Table) Start() error {
 		t.streamFooterLines = nil
 		t.streamWidths = tw.NewMapper[int, int]() // Clear any widths that might have been set
 		t.streamNumCols = 0
+		t.streamCaption = nil
+		t.streamOutput = nil
 		t.logger.Errorf("Renderer.Start() failed: %v. Streaming initialization failed.", err)
 	}
 	return err
