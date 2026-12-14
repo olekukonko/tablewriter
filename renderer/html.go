@@ -156,18 +156,7 @@ func (h *HTML) Header(headers [][]string, ctx tw.Formatting) {
 	}
 
 	headerRow := headers[0]
-	numCols := 0
-	if len(ctx.Row.Current) > 0 {
-		maxKey := -1
-		for k := range ctx.Row.Current {
-			if k > maxKey {
-				maxKey = k
-			}
-		}
-		numCols = maxKey + 1
-	} else if len(headerRow) > 0 {
-		numCols = len(headerRow)
-	}
+	numCols := columnCountFromCells(ctx.Row.Current, len(headerRow))
 
 	indent := "  "
 	rowClassAttr := tw.Empty
@@ -233,18 +222,7 @@ func (h *HTML) Row(row []string, ctx tw.Formatting) {
 	}
 
 	h.logger.Debugf("Rendering row data: %v", row)
-	numCols := 0
-	if len(ctx.Row.Current) > 0 {
-		maxKey := -1
-		for k := range ctx.Row.Current {
-			if k > maxKey {
-				maxKey = k
-			}
-		}
-		numCols = maxKey + 1
-	} else if len(row) > 0 {
-		numCols = len(row)
-	}
+	numCols := columnCountFromCells(ctx.Row.Current, len(row))
 
 	indent := "  "
 	rowClassAttr := tw.Empty
@@ -314,18 +292,7 @@ func (h *HTML) Footer(footers [][]string, ctx tw.Formatting) {
 	}
 
 	footerRow := footers[0]
-	numCols := 0
-	if len(ctx.Row.Current) > 0 {
-		maxKey := -1
-		for k := range ctx.Row.Current {
-			if k > maxKey {
-				maxKey = k
-			}
-		}
-		numCols = maxKey + 1
-	} else if len(footerRow) > 0 {
-		numCols = len(footerRow)
-	}
+	numCols := columnCountFromCells(ctx.Row.Current, len(footerRow))
 
 	indent := "  "
 	rowClassAttr := tw.Empty

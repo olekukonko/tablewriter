@@ -221,8 +221,8 @@ func (m *Markdown) resolveBodyAlignment(ctx tw.Formatting) tw.Alignment {
 // Rule 2 & 3: Body has explicit alignment → Body wins
 // Rule 4: Only header has explicit alignment → Header wins
 func (m *Markdown) resolveAlignmentRule(headerAlign, bodyAlign tw.Align) tw.Align {
-	headerExplicit := headerAlign != tw.AlignNone && headerAlign != tw.Empty && headerAlign != tw.Skip
-	bodyExplicit := bodyAlign != tw.AlignNone && bodyAlign != tw.Empty && bodyAlign != tw.Skip
+	headerExplicit := isExplicitAlign(headerAlign)
+	bodyExplicit := isExplicitAlign(bodyAlign)
 
 	if bodyExplicit {
 		return bodyAlign
@@ -234,34 +234,20 @@ func (m *Markdown) resolveAlignmentRule(headerAlign, bodyAlign tw.Align) tw.Alig
 
 // formatCell formats a Markdown cell's content with padding and alignment, ensuring at least 3 characters wide.
 func (m *Markdown) formatCell(content string, width int, align tw.Align, padding tw.Padding) string {
-	contentVisualWidth := twwidth.Width(content)
-	padLeftChar := padding.Left
-	if padLeftChar == tw.Empty {
-		padLeftChar = tw.Space
-	}
-	padRightChar := padding.Right
-	if padRightChar == tw.Empty {
-		padRightChar = tw.Space
-	}
-	padLeftCharWidth := twwidth.Width(padLeftChar)
-	padRightCharWidth := twwidth.Width(padRightChar)
-	minWidth := tw.Max(3, contentVisualWidth+padLeftCharWidth+padRightCharWidth)
-	targetWidth := tw.Max(width, minWidth)
+	parts := formatCellParts(content, width, padding, align, cellFormatOptions{
+		emptyPaddingAsSpace:   true,
+		minWidth:              3,
+		minWidthFitsContent:   true,
+		centerClampsToPadding: true,
+	})
+	targetWidth := parts.targetWidth
+	leftPaddingWidth := parts.leftRegionWidth
+	rightPaddingWidth := parts.rightRegionWidth
 
-	totalPaddingNeeded := targetWidth - contentVisualWidth
-	leftPaddingWidth := padLeftCharWidth
-	switch align {
-	case tw.AlignRight:
-		leftPaddingWidth = totalPaddingNeeded - padRightCharWidth
-	case tw.AlignCenter:
-		leftPaddingWidth = min(max(totalPaddingNeeded/2, padLeftCharWidth), totalPaddingNeeded-padRightCharWidth)
-	}
-	rightPaddingWidth := totalPaddingNeeded - leftPaddingWidth
+	result := markdownPadding(parts.leftPadChar, parts.leftPadWidth, leftPaddingWidth) +
+		parts.content +
+		markdownPadding(parts.rightPadChar, parts.rightPadWidth, rightPaddingWidth)
 
-	leftPadStr := markdownPadding(padLeftChar, padLeftCharWidth, leftPaddingWidth)
-	rightPadStr := markdownPadding(padRightChar, padRightCharWidth, rightPaddingWidth)
-
-	result := leftPadStr + content + rightPadStr
 	finalWidth := twwidth.Width(result)
 	if finalWidth != targetWidth {
 		m.logger.Debugf("Markdown formatCell MISMATCH: content='%s', target_w=%d, paddingL='%s', paddingR='%s', align=%s -> result='%s', result_w=%d",
@@ -282,7 +268,7 @@ func (m *Markdown) formatCell(content string, width int, align tw.Align, padding
 		} else {
 			// Padding and the cell can interact at a grapheme boundary. Use spaces
 			// if the combined string is too wide so the cell content stays intact.
-			result = strings.Repeat(tw.Space, leftPaddingWidth) + content + strings.Repeat(tw.Space, rightPaddingWidth)
+			result = strings.Repeat(tw.Space, leftPaddingWidth) + parts.content + strings.Repeat(tw.Space, rightPaddingWidth)
 		}
 		m.logger.Debugf("Markdown formatCell Corrected: target_w=%d, result='%s', new_w=%d", targetWidth, result, twwidth.Width(result))
 	}
@@ -336,21 +322,9 @@ func (m *Markdown) formatSeparator(width int, align tw.Align) string {
 func (m *Markdown) renderMarkdownLine(line []string, ctx tw.Formatting, isHeaderSep bool) {
 	numCols := 0
 	if len(ctx.Row.Widths) > 0 {
-		maxKey := -1
-		for k := range ctx.Row.Widths {
-			if k > maxKey {
-				maxKey = k
-			}
-		}
-		numCols = maxKey + 1
+		numCols = maxColumnCount(ctx.Row.Widths)
 	} else if len(ctx.Row.Current) > 0 {
-		maxKey := -1
-		for k := range ctx.Row.Current {
-			if k > maxKey {
-				maxKey = k
-			}
-		}
-		numCols = maxKey + 1
+		numCols = maxColumnCount(ctx.Row.Current)
 	} else if len(line) > 0 && !isHeaderSep {
 		numCols = len(line)
 	}
@@ -373,7 +347,7 @@ func (m *Markdown) renderMarkdownLine(line []string, ctx tw.Formatting, isHeader
 	output.WriteString(prefix)
 
 	colIndex := 0
-	separatorWidth := twwidth.Width(separator)
+	separatorWidth := columnSeparatorWidth(m.config.Settings, m.config.Symbols)
 
 	for colIndex < numCols {
 		cellCtx, ok := ctx.Row.Current[colIndex]
@@ -398,15 +372,12 @@ func (m *Markdown) renderMarkdownLine(line []string, ctx tw.Formatting, isHeader
 		isHMergeStart := ok && cellCtx.Merge.Horizontal.Present && cellCtx.Merge.Horizontal.Start
 		if isHMergeStart {
 			span = cellCtx.Merge.Horizontal.Span
-			totalWidth := 0
-			for k := 0; k < span && colIndex+k < numCols; k++ {
-				colWidth := max(ctx.NormalizedWidths.Get(colIndex+k), 0)
-				totalWidth += colWidth
-				if k > 0 && separatorWidth > 0 {
-					totalWidth += separatorWidth
-				}
-			}
-			visualWidth = totalWidth
+			visualWidth = horizontalMergeWidth(ctx.NormalizedWidths, colIndex, span, horizontalMergeWidthOptions{
+				columnLimit:             numCols,
+				separatorWidth:          separatorWidth,
+				separatorAfterZeroWidth: true,
+				clampNegative:           true,
+			})
 			m.logger.Debugf("renderMarkdownLine: HMerge col %d, span %d, visualWidth %d", colIndex, span, visualWidth)
 		} else {
 			visualWidth = ctx.Row.Widths.Get(colIndex)
@@ -448,7 +419,7 @@ func (m *Markdown) renderMarkdownLine(line []string, ctx tw.Formatting, isHeader
 				if colIndex < len(m.headerAlignment) {
 					headerAlign = m.headerAlignment[colIndex]
 				}
-				if headerAlign == tw.AlignNone || headerAlign == tw.Empty || headerAlign == tw.Skip {
+				if !isExplicitAlign(headerAlign) {
 					headerAlign = tw.AlignCenter
 				}
 				formattedSegment = m.formatCell(content, visualWidth, headerAlign, cellCtx.Padding)

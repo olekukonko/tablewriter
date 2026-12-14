@@ -48,13 +48,25 @@ func (jr *Junction) getMergeState(row map[int]tw.CellContext, colIdx int) tw.Mer
 	return row[colIdx].Merge
 }
 
+// mergeOptionPassThrough reports whether a vertical or hierarchical merge
+// continues across the boundary between two adjacent rows.
+func mergeOptionPassThrough(above, below tw.MergeStateOption) bool {
+	return above.Present && below.Present && !above.End && !below.Start
+}
+
+// isMergePassThrough reports whether either vertical or hierarchical merging
+// passes through the boundary between two adjacent rows.
+func isMergePassThrough(above, below tw.MergeState) bool {
+	return mergeOptionPassThrough(above.Vertical, below.Vertical) ||
+		mergeOptionPassThrough(above.Hierarchical, below.Hierarchical)
+}
+
 // GetSegment determines whether to render a colored horizontal line or an empty space based on merge states.
 func (jr *Junction) GetSegment() string {
 	currentMerge := jr.getMergeState(jr.ctx.Row.Current, jr.colIdx)
 	nextMerge := jr.getMergeState(jr.ctx.Row.Next, jr.colIdx)
 
-	vPassThruStrict := (currentMerge.Vertical.Present && nextMerge.Vertical.Present && !currentMerge.Vertical.End && !nextMerge.Vertical.Start) ||
-		(currentMerge.Hierarchical.Present && nextMerge.Hierarchical.Present && !currentMerge.Hierarchical.End && !nextMerge.Hierarchical.Start)
+	vPassThruStrict := isMergePassThrough(currentMerge, nextMerge)
 
 	if vPassThruStrict {
 		jr.logger.Debugf("GetSegment col %d: VPassThruStrict=%v -> Empty segment", jr.colIdx, vPassThruStrict)
@@ -87,8 +99,7 @@ func (jr *Junction) RenderLeft() string {
 		return jr.borderTint.Apply(symbol)
 	}
 
-	isVPassThruStrict := (mergeAbove.Vertical.Present && mergeBelow.Vertical.Present && !mergeAbove.Vertical.End && !mergeBelow.Vertical.Start) ||
-		(mergeAbove.Hierarchical.Present && mergeBelow.Hierarchical.Present && !mergeAbove.Hierarchical.End && !mergeBelow.Hierarchical.Start)
+	isVPassThruStrict := isMergePassThrough(mergeAbove, mergeBelow)
 	if isVPassThruStrict {
 		symbol := jr.sym.Column()
 		return jr.separatorTint.Apply(symbol)
@@ -141,8 +152,7 @@ func (jr *Junction) RenderRight(lastColIdx int) string {
 		return jr.borderTint.Apply(symbol)
 	}
 
-	isVPassThruStrict := (mergeAbove.Vertical.Present && mergeBelow.Vertical.Present && !mergeAbove.Vertical.End && !mergeBelow.Vertical.Start) ||
-		(mergeAbove.Hierarchical.Present && mergeBelow.Hierarchical.Present && !mergeAbove.Hierarchical.End && !mergeBelow.Hierarchical.Start)
+	isVPassThruStrict := isMergePassThrough(mergeAbove, mergeBelow)
 	if isVPassThruStrict {
 		symbol := jr.sym.Column()
 		return jr.separatorTint.Apply(symbol)
@@ -162,10 +172,8 @@ func (jr *Junction) RenderJunction(leftColIdx, rightColIdx int) string {
 	isSpannedCurrent := mergeCurrentL.Horizontal.Present && !mergeCurrentL.Horizontal.End
 	isSpannedNext := mergeNextL.Horizontal.Present && !mergeNextL.Horizontal.End
 
-	vPassThruLStrict := (mergeCurrentL.Vertical.Present && mergeNextL.Vertical.Present && !mergeCurrentL.Vertical.End && !mergeNextL.Vertical.Start) ||
-		(mergeCurrentL.Hierarchical.Present && mergeNextL.Hierarchical.Present && !mergeCurrentL.Hierarchical.End && !mergeNextL.Hierarchical.Start)
-	vPassThruRStrict := (mergeCurrentR.Vertical.Present && mergeNextR.Vertical.Present && !mergeCurrentR.Vertical.End && !mergeNextR.Vertical.Start) ||
-		(mergeCurrentR.Hierarchical.Present && mergeNextR.Hierarchical.Present && !mergeCurrentR.Hierarchical.End && !mergeNextR.Hierarchical.Start)
+	vPassThruLStrict := isMergePassThrough(mergeCurrentL, mergeNextL)
+	vPassThruRStrict := isMergePassThrough(mergeCurrentR, mergeNextR)
 
 	isTop := (jr.ctx.Level == tw.LevelHeader && jr.ctx.Row.Location == tw.LocationFirst) ||
 		(jr.ctx.Level == tw.LevelBody && jr.ctx.Row.Location == tw.LocationFirst && len(jr.ctx.Row.Previous) == 0)

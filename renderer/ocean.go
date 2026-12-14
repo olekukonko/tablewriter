@@ -2,7 +2,6 @@ package renderer
 
 import (
 	"io"
-	"slices"
 	"strings"
 
 	"github.com/olekukonko/tablewriter/pkg/twwidth"
@@ -173,22 +172,22 @@ func (o *Ocean) Line(ctx tw.Formatting) {
 		SeparatorTint: Tint{},
 	})
 
-	var line strings.Builder
 	sortedColIndices := o.fixedWidths.SortedKeys()
 
 	if len(sortedColIndices) == 0 {
 		drewEmptyBorders := false
+		line := tw.Empty
 		if o.config.Borders.Left.Enabled() {
-			line.WriteString(jr.RenderLeft())
+			line += jr.RenderLeft()
 			drewEmptyBorders = true
 		}
 		if o.config.Borders.Right.Enabled() {
-			line.WriteString(jr.RenderRight(-1))
+			line += jr.RenderRight(-1)
 			drewEmptyBorders = true
 		}
 		if drewEmptyBorders {
-			line.WriteString(tw.NewLine)
-			o.w.Write([]byte(line.String()))
+			line += tw.NewLine
+			o.w.Write([]byte(line))
 			o.logger.Debug("Line: Drew empty table borders based on Line call.")
 		} else {
 			o.logger.Debug("Line: Handled empty table case (no columns, no borders).")
@@ -197,18 +196,31 @@ func (o *Ocean) Line(ctx tw.Formatting) {
 		return
 	}
 
+	prefix := tw.Empty
 	if o.config.Borders.Left.Enabled() {
-		line.WriteString(jr.RenderLeft())
+		prefix = jr.RenderLeft()
+	}
+	suffix := tw.Empty
+	if o.config.Borders.Right.Enabled() {
+		lastColIdx := sortedColIndices[len(sortedColIndices)-1]
+		suffix = jr.RenderRight(lastColIdx)
 	}
 
-	for i, colIdx := range sortedColIndices {
-		jr.colIdx = colIdx
-		segmentChar := jr.GetSegment()
-		colVisualWidth := o.fixedWidths.Get(colIdx)
-
-		if colVisualWidth <= 0 {
-			// Still need to consider separators after zero-width columns
-		} else {
+	line := renderHorizontalLine(horizontalLineSpec{
+		jr:                jr,
+		keys:              sortedColIndices,
+		widths:            o.fixedWidths,
+		prefix:            prefix,
+		suffix:            suffix,
+		separatorsEnabled: o.config.Settings.Separators.BetweenColumns.Enabled(),
+		newline:           tw.NewLine,
+		segment: func(_ int, colIdx, colVisualWidth int) string {
+			jr.colIdx = colIdx
+			segmentChar := jr.GetSegment()
+			if colVisualWidth <= 0 {
+				// Still need to consider separators after zero-width columns
+				return tw.Empty
+			}
 			if segmentChar == tw.Empty {
 				segmentChar = o.config.Symbols.Row()
 			}
@@ -216,32 +228,21 @@ func (o *Ocean) Line(ctx tw.Formatting) {
 			if segmentDisplayWidth <= 0 {
 				segmentDisplayWidth = 1
 			}
-
-			repeatCount := 0
-			if colVisualWidth > 0 {
-				repeatCount = colVisualWidth / segmentDisplayWidth
-				if repeatCount == 0 {
-					repeatCount = 1
-				}
+			repeatCount := colVisualWidth / segmentDisplayWidth
+			if repeatCount == 0 {
+				repeatCount = 1
 			}
-			line.WriteString(strings.Repeat(segmentChar, repeatCount))
-		}
+			return strings.Repeat(segmentChar, repeatCount)
+		},
+		junction: func(_ int, colIdx, nextColIdx int) string {
+			jr.colIdx = colIdx
+			return jr.RenderJunction(colIdx, nextColIdx)
+		},
+	})
 
-		if i < len(sortedColIndices)-1 && o.config.Settings.Separators.BetweenColumns.Enabled() {
-			nextColIdx := sortedColIndices[i+1]
-			line.WriteString(jr.RenderJunction(colIdx, nextColIdx))
-		}
-	}
-
-	if o.config.Borders.Right.Enabled() {
-		lastColIdx := sortedColIndices[len(sortedColIndices)-1]
-		line.WriteString(jr.RenderRight(lastColIdx))
-	}
-
-	line.WriteString(tw.NewLine)
-	o.w.Write([]byte(line.String()))
+	o.w.Write([]byte(line))
 	o.tableOutputStarted = true
-	o.logger.Debugf("Line rendered by explicit call: %s", strings.TrimSuffix(line.String(), tw.NewLine))
+	o.logger.Debugf("Line rendered by explicit call: %s", strings.TrimSuffix(line, tw.NewLine))
 }
 
 func (o *Ocean) Close() error {
@@ -256,111 +257,54 @@ func (o *Ocean) renderContentLine(ctx tw.Formatting, lineData []string) {
 		return
 	}
 
-	var output strings.Builder
+	prefix := tw.Empty
 	if o.config.Borders.Left.Enabled() {
-		output.WriteString(o.config.Symbols.Column())
+		prefix = o.config.Symbols.Column()
 	}
-
-	sortedColIndices := o.fixedWidths.SortedKeys()
-	mergeEnd := -1 // first column after the current horizontal merge
-
-	for i, colIdx := range sortedColIndices {
-		cellVisualWidth := o.fixedWidths.Get(colIdx)
-		cellContent := tw.Empty
-		align := tw.AlignDefault
-		padding := tw.Padding{Left: tw.Space, Right: tw.Space}
-
-		switch ctx.Row.Position {
-		case tw.Header:
-			align = tw.AlignCenter
-		case tw.Footer:
-			align = tw.AlignRight
-		default:
-			align = tw.AlignLeft
-		}
-
-		cellCtx, hasCellCtx := ctx.Row.Current[colIdx]
-		if hasCellCtx {
-			cellContent = cellCtx.Data
-			if cellCtx.Align.Validate() == nil && cellCtx.Align != tw.AlignNone {
-				align = cellCtx.Align
-			}
-			if cellCtx.Padding.Paddable() {
-				padding = cellCtx.Padding
-			}
-		} else if colIdx < len(lineData) {
-			cellContent = lineData[colIdx]
-		}
-
-		actualCellWidthToRender := cellVisualWidth
-		isHMergeContinuation := false
-
-		if hasCellCtx && cellCtx.Merge.Horizontal.Present {
-			if cellCtx.Merge.Horizontal.Start {
-				hSpan := cellCtx.Merge.Horizontal.Span
-				if hSpan <= 0 {
-					hSpan = 1
-				}
-				mergeEnd = colIdx + hSpan
-
-				currentMergeTotalRenderWidth := 0
-				for k := 0; k < hSpan; k++ {
-					idxInMergeSpan := colIdx + k
-					// Check if idxInMergeSpan is a defined column in fixedWidths
-					foundInFixedWidths := false
-					if slices.Contains(sortedColIndices, idxInMergeSpan) {
-						currentMergeTotalRenderWidth += o.fixedWidths.Get(idxInMergeSpan)
-						foundInFixedWidths = true
-					}
-					if !foundInFixedWidths && idxInMergeSpan <= sortedColIndices[len(sortedColIndices)-1] {
-						o.logger.Debugf("Col %d in HMerge span not found in fixedWidths, assuming 0-width contribution.", idxInMergeSpan)
-					}
-
-					if k < hSpan-1 && o.config.Settings.Separators.BetweenColumns.Enabled() {
-						currentMergeTotalRenderWidth += twwidth.Width(o.config.Symbols.Column())
-					}
-				}
-				actualCellWidthToRender = currentMergeTotalRenderWidth
-			} else {
-				isHMergeContinuation = true
-			}
-		}
-
-		if isHMergeContinuation {
-			o.logger.Debugf("renderContentLine: Col %d is HMerge continuation, skipping content render.", colIdx)
-			// The separator logic below needs to handle this correctly.
-			// If the *previous* column was the start of a merge that spans *this* column,
-			// then the separator after the previous column should have been suppressed.
-		} else if actualCellWidthToRender > 0 {
-			formattedCell := o.formatCellContent(cellContent, actualCellWidthToRender, padding, align)
-			output.WriteString(formattedCell)
-		} else {
-			o.logger.Debugf("renderContentLine: col %d has 0 render width, writing no content.", colIdx)
-		}
-
-		// Add column separator if:
-		// 1. It's not the last column in sortedColIndices
-		// 2. Separators are enabled
-		// 3. This cell and the next column are not part of the same horizontal merge.
-		if i < len(sortedColIndices)-1 && o.config.Settings.Separators.BetweenColumns.Enabled() {
-			shouldAddSeparator := true
-			if hasCellCtx && cellCtx.Merge.Horizontal.Present && sortedColIndices[i+1] < mergeEnd {
-				shouldAddSeparator = false // Separator is part of the merged cell's width
-				o.logger.Debugf("renderContentLine: Suppressed separator after HMerge col %d.", colIdx)
-			}
-			if shouldAddSeparator {
-				output.WriteString(o.config.Symbols.Column())
-			}
-		}
-	}
-
+	suffix := tw.Empty
 	if o.config.Borders.Right.Enabled() {
-		output.WriteString(o.config.Symbols.Column())
+		suffix = o.config.Symbols.Column()
 	}
+	separator := tw.Empty
+	if o.config.Settings.Separators.BetweenColumns.Enabled() {
+		separator = o.config.Symbols.Column()
+	}
+	separatorWidth := columnSeparatorWidth(o.config.Settings, o.config.Symbols)
 
-	output.WriteString(tw.NewLine)
-	o.w.Write([]byte(output.String()))
-	o.logger.Debugf("Content line rendered: %s", strings.TrimSuffix(output.String(), tw.NewLine))
+	renderContentLine(o.w, contentLineOptions{
+		logger:    o.logger,
+		logPrefix: "renderContentLine",
+		ctx:       ctx,
+		columns:   o.fixedWidths.SortedKeys(),
+		widths:    o.fixedWidths,
+		lineData:  lineData,
+
+		prefix:            prefix,
+		suffix:            suffix,
+		separator:         separator,
+		separatorsEnabled: o.config.Settings.Separators.BetweenColumns.Enabled(),
+		separatorWidth:    separatorWidth,
+		newline:           tw.NewLine,
+
+		mergeWidthEveryPosition: true,
+		callbacks: contentLineCallbacks{
+			resolveWidth: func(colIdx, span int, _ tw.CellContext, _ bool) int {
+				return horizontalMergeWidth(o.fixedWidths, colIdx, span, horizontalMergeWidthOptions{
+					separatorWidth:          separatorWidth,
+					separatorAfterZeroWidth: true,
+				})
+			},
+			padding: func(cell tw.CellContext, hasCell bool) tw.Padding {
+				if hasCell && cell.Padding.Paddable() {
+					return cell.Padding
+				}
+				return tw.Padding{Left: tw.Space, Right: tw.Space}
+			},
+			format: func(_ int, _ tw.CellContext, content string, width int, padding tw.Padding, align tw.Align) string {
+				return o.formatCellContent(content, width, padding, align)
+			},
+		},
+	})
 }
 
 func (o *Ocean) formatCellContent(content string, cellVisualWidth int, padding tw.Padding, align tw.Align) string {
@@ -368,66 +312,15 @@ func (o *Ocean) formatCellContent(content string, cellVisualWidth int, padding t
 		return tw.Empty
 	}
 
-	contentDisplayWidth := twwidth.Width(content)
-
-	padLeftChar := padding.Left
-	if padLeftChar == tw.Empty {
-		padLeftChar = tw.Space
+	parts := formatCellParts(content, cellVisualWidth, padding, align, cellFormatOptions{
+		emptyPaddingAsSpace:    true,
+		fillAlignmentWithSpace: true,
+	})
+	raw := parts.String()
+	if currentFormattedWidth := twwidth.Width(raw); currentFormattedWidth > cellVisualWidth {
+		o.logger.Warnf("formatCellContent: Final string '%s' (width %d) exceeded target %d. Force truncated.", raw, currentFormattedWidth, cellVisualWidth)
 	}
-	padRightChar := padding.Right
-	if padRightChar == tw.Empty {
-		padRightChar = tw.Space
-	}
-
-	padLeftDisplayWidth := twwidth.Width(padLeftChar)
-	padRightDisplayWidth := twwidth.Width(padRightChar)
-
-	spaceForContentAndAlignment := max(cellVisualWidth-padLeftDisplayWidth-padRightDisplayWidth, 0)
-
-	if contentDisplayWidth > spaceForContentAndAlignment {
-		content = twwidth.Truncate(content, spaceForContentAndAlignment)
-		contentDisplayWidth = twwidth.Width(content)
-	}
-
-	remainingSpace := max(spaceForContentAndAlignment-contentDisplayWidth, 0)
-
-	var PL, PR string
-	switch align {
-	case tw.AlignRight:
-		PL = strings.Repeat(tw.Space, remainingSpace)
-	case tw.AlignCenter:
-		leftSpaces := remainingSpace / 2
-		rightSpaces := remainingSpace - leftSpaces
-		PL = strings.Repeat(tw.Space, leftSpaces)
-		PR = strings.Repeat(tw.Space, rightSpaces)
-	default:
-		PR = strings.Repeat(tw.Space, remainingSpace)
-	}
-
-	var sb strings.Builder
-	sb.WriteString(padLeftChar)
-	sb.WriteString(PL)
-	sb.WriteString(content)
-	sb.WriteString(PR)
-	sb.WriteString(padRightChar)
-
-	currentFormattedWidth := twwidth.Width(sb.String())
-	if currentFormattedWidth < cellVisualWidth {
-		if align == tw.AlignRight {
-			prefixSpaces := strings.Repeat(tw.Space, cellVisualWidth-currentFormattedWidth)
-			finalStr := prefixSpaces + sb.String()
-			sb.Reset()
-			sb.WriteString(finalStr)
-		} else {
-			sb.WriteString(strings.Repeat(tw.Space, cellVisualWidth-currentFormattedWidth))
-		}
-	} else if currentFormattedWidth > cellVisualWidth {
-		tempStr := sb.String()
-		sb.Reset()
-		sb.WriteString(twwidth.Truncate(tempStr, cellVisualWidth))
-		o.logger.Warnf("formatCellContent: Final string '%s' (width %d) exceeded target %d. Force truncated.", tempStr, currentFormattedWidth, cellVisualWidth)
-	}
-	return sb.String()
+	return fitCellWidth(raw, cellVisualWidth, align, true, nil)
 }
 
 func (o *Ocean) Rendition(config tw.Rendition) {
