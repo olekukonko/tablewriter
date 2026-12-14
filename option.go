@@ -480,7 +480,11 @@ func WithStreaming(c tw.StreamConfig) Option {
 func WithStringer(stringer interface{}) Option {
 	return func(t *Table) {
 		t.stringer = stringer
-		t.stringerCache = twcache.NewLRU[reflect.Type, reflect.Value](tw.DefaultCacheStringCapacity)
+		if t.stringerCache == nil {
+			t.stringerCache = twcache.NewLRU[reflect.Type, reflect.Value](tw.DefaultCacheStringCapacity)
+		} else {
+			t.stringerCache.Purge()
+		}
 		if t.logger != nil {
 			t.logger.Debug("Stringer updated, cache cleared")
 		}
