@@ -33,18 +33,16 @@ func svgRootWidth(t *testing.T, content string) float64 {
 	return w
 }
 
-// TestSVGWideRuneColumnWidth verifies that the SVG renderer sizes columns by
-// the display width of the content, so that wide (CJK) runes which occupy two
-// terminal cells are not packed into half the space they need. A cell of four
-// fullwidth runes has the same display width as eight ASCII characters and so
-// must produce an equally wide column. Sizing by rune count would make the CJK
-// column too narrow and the text would overflow its cell.
-func TestSVGWideRuneColumnWidth(t *testing.T) {
-	wide := svgRootWidth(t, "ああああ")      // 4 fullwidth runes, display width 8
-	ascii := svgRootWidth(t, "abcdefgh") // 8 ASCII runes, display width 8
+// TestSVGCombiningMarkColumnWidth verifies that combining marks, which occupy no
+// display cells of their own, do not widen a column. "é" (e followed by a
+// combining acute accent) has the display width of a single "e" even though it
+// is two runes; sizing by rune count would make the column too wide.
+func TestSVGCombiningMarkColumnWidth(t *testing.T) {
+	combining := svgRootWidth(t, "é") // e + combining acute, display width 1
+	plain := svgRootWidth(t, "e")      // display width 1
 
-	if wide != ascii {
-		t.Errorf("CJK column sized by rune count, not display width: width(ああああ)=%v, width(abcdefgh)=%v; want equal", wide, ascii)
+	if combining != plain {
+		t.Errorf("combining mark widened the column: width(e+U+0301)=%v, width(e)=%v; want equal", combining, plain)
 	}
 }
 
@@ -59,6 +57,21 @@ func TestSVGMixedWidthColumnWidth(t *testing.T) {
 
 	if mixed != ascii {
 		t.Errorf("mixed cell sized by rune count, not display width: width(aあ)=%v, width(abc)=%v; want equal", mixed, ascii)
+	}
+}
+
+// TestSVGWideRuneColumnWidth verifies that the SVG renderer sizes columns by
+// the display width of the content, so that wide (CJK) runes which occupy two
+// terminal cells are not packed into half the space they need. A cell of four
+// fullwidth runes has the same display width as eight ASCII characters and so
+// must produce an equally wide column. Sizing by rune count would make the CJK
+// column too narrow and the text would overflow its cell.
+func TestSVGWideRuneColumnWidth(t *testing.T) {
+	wide := svgRootWidth(t, "ああああ")      // 4 fullwidth runes, display width 8
+	ascii := svgRootWidth(t, "abcdefgh") // 8 ASCII runes, display width 8
+
+	if wide != ascii {
+		t.Errorf("CJK column sized by rune count, not display width: width(ああああ)=%v, width(abcdefgh)=%v; want equal", wide, ascii)
 	}
 }
 
@@ -80,18 +93,5 @@ func TestSVGWideRuneColumnWidthScales(t *testing.T) {
 		if wide != ascii {
 			t.Errorf("width(%q)=%v, width(%q)=%v; want equal", c.wide, wide, c.ascii, ascii)
 		}
-	}
-}
-
-// TestSVGCombiningMarkColumnWidth verifies that combining marks, which occupy no
-// display cells of their own, do not widen a column. "é" (e followed by a
-// combining acute accent) has the display width of a single "e" even though it
-// is two runes; sizing by rune count would make the column too wide.
-func TestSVGCombiningMarkColumnWidth(t *testing.T) {
-	combining := svgRootWidth(t, "é") // e + combining acute, display width 1
-	plain := svgRootWidth(t, "e")      // display width 1
-
-	if combining != plain {
-		t.Errorf("combining mark widened the column: width(e+U+0301)=%v, width(e)=%v; want equal", combining, plain)
 	}
 }

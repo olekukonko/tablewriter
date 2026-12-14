@@ -12,26 +12,6 @@ import (
 	"github.com/olekukonko/tablewriter/tw"
 )
 
-func TestWrapBreakKeepsGraphemes(t *testing.T) {
-	for _, cluster := range []string{"👨‍👩‍👧‍👦", "👍🏽", "🇮🇳", "e\u0301"} {
-		for _, width := range []int{3, 4} {
-			t.Run(fmt.Sprintf("%s/width%d", cluster, width), func(t *testing.T) {
-				var buf bytes.Buffer
-				table := tablewriter.NewTable(&buf, tablewriter.WithRowAutoWrap(tw.WrapBreak), tablewriter.WithRowMaxWidth(width))
-				if err := table.Append([]string{cluster + "abc"}); err != nil {
-					t.Fatal(err)
-				}
-				if err := table.Render(); err != nil {
-					t.Fatal(err)
-				}
-				if !strings.Contains(buf.String(), cluster) {
-					t.Fatalf("grapheme %q was split; table:\n%s", cluster, buf.String())
-				}
-			})
-		}
-	}
-}
-
 // / Regression Test
 // https://github.com/olekukonko/tablewriter/pull/335
 func TestPR335AutoFormatWrapBreakPreservesContentAtGlobalWidth20(t *testing.T) {
@@ -73,39 +53,146 @@ func TestPR335AutoFormatWrapBreakPreservesContentAtGlobalWidth20(t *testing.T) {
 	}
 }
 
-// Regression Test
-// With TrimSpace off the row wrapper preserves the spaces around the words, so
-// the cell goes through twwarp.WrapStringWithSpaces. That function measured the
-// last word on a rune cut in two, so a cell ending in a multi-byte character
-// was wrapped to a line wider than the column and the renderer dropped the word.
-func TestWrapNormalKeepsMultiByteLastWord(t *testing.T) {
-	var buf bytes.Buffer
-	columnWidths := tw.NewMapper[int, int]()
-	columnWidths.Set(0, 7)
-
-	table := tablewriter.NewTable(&buf, tablewriter.WithConfig(tablewriter.Config{
-		Behavior: tw.Behavior{TrimSpace: tw.Off, TrimTab: tw.On},
-		Widths:   tw.CellWidth{PerColumn: columnWidths},
-		Row:      tw.CellConfig{Formatting: tw.CellFormatting{AutoWrap: tw.WrapNormal}},
-	}))
-	table.Header([]string{"col"})
-	table.Append([]string{"aaa あ"})
-
-	if err := table.Render(); err != nil {
-		t.Fatalf("Render failed: %v", err)
-	}
-
-	rendered := buf.String()
-	if !strings.Contains(rendered, "あ") {
-		t.Fatalf("the last word of the cell did not reach the output; table:\n%s", rendered)
-	}
-
-	lines := strings.Split(strings.TrimRight(rendered, "\n"), "\n")
-	want := twwidth.Width(lines[0])
-	for i, line := range lines[1:] {
-		if got := twwidth.Width(line); got != want {
-			t.Errorf("line %d is %d columns wide, want %d; table:\n%s", i+1, got, want, rendered)
+func TestWrapBreakKeepsGraphemes(t *testing.T) {
+	for _, cluster := range []string{"👨‍👩‍👧‍👦", "👍🏽", "🇮🇳", "e\u0301"} {
+		for _, width := range []int{3, 4} {
+			t.Run(fmt.Sprintf("%s/width%d", cluster, width), func(t *testing.T) {
+				var buf bytes.Buffer
+				table := tablewriter.NewTable(&buf, tablewriter.WithRowAutoWrap(tw.WrapBreak), tablewriter.WithRowMaxWidth(width))
+				if err := table.Append([]string{cluster + "abc"}); err != nil {
+					t.Fatal(err)
+				}
+				if err := table.Render(); err != nil {
+					t.Fatal(err)
+				}
+				if !strings.Contains(buf.String(), cluster) {
+					t.Fatalf("grapheme %q was split; table:\n%s", cluster, buf.String())
+				}
+			})
 		}
+	}
+}
+
+// Regression Test
+// #380 balanced SGR only when WrapNormal split a single word wider than the
+// column. Word-boundary wraps, WrapBreak, and explicit newlines inside a
+// colour span were left unbalanced, so the colour bled into the padding and
+// neighbouring cells, and continuation lines lost it.
+func TestWrapNormalAndBreakKeepSGRBalanced(t *testing.T) {
+	const (
+		open  = "\x1b[31m"
+		reset = "\x1b[0m"
+	)
+	for _, tt := range []struct {
+		name     string
+		wrap     int
+		maxWidth int
+		content  string
+		pieces   []string
+	}{
+		{
+			"WrapNormal word boundary",
+			tw.WrapNormal,
+			12,
+			open + "first second third" + reset + " tail",
+			[]string{"first", "second", "third"},
+		},
+		{
+			"WrapBreak long word",
+			tw.WrapBreak,
+			12,
+			open + "ABCDEFGHIJKLMNOPQRST" + reset,
+			[]string{"ABCDEFG", "HIJKLMN", "OPQRST"},
+		},
+		{
+			"explicit newlines",
+			tw.WrapNormal,
+			0,
+			open + "alpha beta\ngamma delta\nepsilon zeta" + reset,
+			[]string{"alpha", "gamma", "epsilon"},
+		},
+		{
+			"explicit newlines without wrapping",
+			tw.WrapNone,
+			0,
+			open + "alpha beta\ngamma delta\nepsilon zeta" + reset,
+			[]string{"alpha", "gamma", "epsilon"},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			table := tablewriter.NewTable(&buf,
+				tablewriter.WithConfig(tablewriter.Config{
+					MaxWidth: tt.maxWidth,
+					Row:      tw.CellConfig{Formatting: tw.CellFormatting{AutoWrap: tt.wrap}},
+				}),
+			)
+			if err := table.Append([]string{tt.content}); err != nil {
+				t.Fatal(err)
+			}
+			if err := table.Render(); err != nil {
+				t.Fatalf("render failed: %v", err)
+			}
+			out := buf.String()
+			for i, line := range strings.Split(out, "\n") {
+				if strings.Count(line, open) != strings.Count(line, reset) {
+					t.Errorf("line %d has unbalanced SGR sequences: %q", i, line)
+				}
+			}
+			// Every wrapped piece must keep the colour.
+			for _, want := range tt.pieces {
+				if !strings.Contains(out, open+want) {
+					t.Errorf("piece %q lost the red SGR sequence: %q", want, out)
+				}
+			}
+		})
+	}
+}
+
+func TestWrapNormalKeepsHyperlinksInsideCells(t *testing.T) {
+	for _, tt := range []struct {
+		name, term, text string
+		pieces, tail     []string
+	}{
+		{"long word", "\x1b\\", "ABCDEFGHIJKLMNOPQRST", []string{"ABCDEFGH", "IJKLMNOP", "QRST"}, nil},
+		{"between words", "\x07", "abcde fghij klmno", []string{"abcde", "fghij", "klmno"}, nil},
+		{"closed at break", "\x1b\\", "ABCDEFGH", []string{"ABCDEFGH"}, []string{"IJKLMNOP", "QRST"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			open := "\x1b]8;id=42;https://example.com/a;b" + tt.term
+			end := "\x1b]8;;" + tt.term
+			var buf bytes.Buffer
+			table := tablewriter.NewTable(&buf, tablewriter.WithConfig(tablewriter.Config{
+				MaxWidth: 12,
+				Row:      tw.CellConfig{Formatting: tw.CellFormatting{AutoWrap: tw.WrapNormal}},
+			}))
+			if err := table.Append([]string{open + tt.text + end + strings.Join(tt.tail, "")}); err != nil {
+				t.Fatal(err)
+			}
+			if err := table.Render(); err != nil {
+				t.Fatal(err)
+			}
+			out := buf.String()
+			if strings.Count(out, open) != len(tt.pieces) || strings.Count(out, end) != len(tt.pieces) {
+				t.Errorf("unexpected hyperlink count: %q", out)
+			}
+			for _, piece := range tt.pieces {
+				if !strings.Contains(out, open+piece+end) {
+					t.Errorf("expected a link around %q only: %q", piece, out)
+				}
+			}
+			if len(tt.tail) > 0 {
+				_, tail, _ := strings.Cut(out, end)
+				if strings.Contains(tail, "\x1b]8;") {
+					t.Errorf("hyperlink reopened after the original close: %q", tail)
+				}
+				for _, piece := range tt.tail {
+					if !strings.Contains(tail, piece) {
+						t.Errorf("missing plain text %q after the link: %q", piece, tail)
+					}
+				}
+			}
+		})
 	}
 }
 
@@ -195,49 +282,38 @@ func TestWrapNormalKeepsMultiByteLastRuneBeforeTrailingSpaces(t *testing.T) {
 }
 
 // Regression Test
-// twwarp.WrapString widens its limit to the longest word, so a word wider than
-// a fixed column made WrapNormal build lines wider than the column, and the
-// renderer cut the end of those lines off. Words that do not fit must be split
-// instead, so every character of the cell reaches the output.
-func TestWrapNormalSplitsWordsWiderThanColumn(t *testing.T) {
-	const content = "a very long description text that wraps"
+// With TrimSpace off the row wrapper preserves the spaces around the words, so
+// the cell goes through twwarp.WrapStringWithSpaces. That function measured the
+// last word on a rune cut in two, so a cell ending in a multi-byte character
+// was wrapped to a line wider than the column and the renderer dropped the word.
+func TestWrapNormalKeepsMultiByteLastWord(t *testing.T) {
+	var buf bytes.Buffer
 	columnWidths := tw.NewMapper[int, int]()
-	columnWidths.Set(1, 10)
+	columnWidths.Set(0, 7)
 
-	configs := map[string]tablewriter.Option{
-		"MaxWidth":      tablewriter.WithMaxWidth(20),
-		"Widths.Global": tablewriter.WithConfig(tablewriter.Config{Widths: tw.CellWidth{Global: 20}}),
-		"Widths.Column": tablewriter.WithConfig(tablewriter.Config{Widths: tw.CellWidth{PerColumn: columnWidths}}),
-		"TrimSpaceOff": tablewriter.WithConfig(tablewriter.Config{
-			Behavior: tw.Behavior{TrimSpace: tw.Off, TrimTab: tw.On},
-			Widths:   tw.CellWidth{PerColumn: columnWidths},
-		}),
+	table := tablewriter.NewTable(&buf, tablewriter.WithConfig(tablewriter.Config{
+		Behavior: tw.Behavior{TrimSpace: tw.Off, TrimTab: tw.On},
+		Widths:   tw.CellWidth{PerColumn: columnWidths},
+		Row:      tw.CellConfig{Formatting: tw.CellFormatting{AutoWrap: tw.WrapNormal}},
+	}))
+	table.Header([]string{"col"})
+	table.Append([]string{"aaa あ"})
+
+	if err := table.Render(); err != nil {
+		t.Fatalf("Render failed: %v", err)
 	}
-	for name, opt := range configs {
-		t.Run(name, func(t *testing.T) {
-			var buf bytes.Buffer
-			table := tablewriter.NewTable(&buf, opt)
-			table.Append([]string{"alpha", content})
-			if err := table.Render(); err != nil {
-				t.Fatalf("Render failed: %v", err)
-			}
 
-			var second strings.Builder
-			for _, line := range strings.Split(buf.String(), "\n") {
-				if width := twwidth.Width(line); width > 20 {
-					t.Errorf("rendered line is %d columns wide, exceeding 20: %q", width, line)
-				}
-				cells := strings.Split(strings.Trim(line, "│"), "│")
-				if len(cells) < 2 {
-					continue
-				}
-				second.WriteString(strings.TrimSpace(cells[1]))
-			}
-			want := strings.ReplaceAll(content, " ", "")
-			if got := strings.ReplaceAll(second.String(), " ", ""); got != want {
-				t.Fatalf("cell content was lost: got %q, want %q; table:\n%s", got, want, buf.String())
-			}
-		})
+	rendered := buf.String()
+	if !strings.Contains(rendered, "あ") {
+		t.Fatalf("the last word of the cell did not reach the output; table:\n%s", rendered)
+	}
+
+	lines := strings.Split(strings.TrimRight(rendered, "\n"), "\n")
+	want := twwidth.Width(lines[0])
+	for i, line := range lines[1:] {
+		if got := twwidth.Width(line); got != want {
+			t.Errorf("line %d is %d columns wide, want %d; table:\n%s", i+1, got, want, rendered)
+		}
 	}
 }
 
@@ -287,48 +363,48 @@ func TestWrapNormalSplitColoredWordStaysBalanced(t *testing.T) {
 	}
 }
 
-func TestWrapNormalKeepsHyperlinksInsideCells(t *testing.T) {
-	for _, tt := range []struct {
-		name, term, text string
-		pieces, tail     []string
-	}{
-		{"long word", "\x1b\\", "ABCDEFGHIJKLMNOPQRST", []string{"ABCDEFGH", "IJKLMNOP", "QRST"}, nil},
-		{"between words", "\x07", "abcde fghij klmno", []string{"abcde", "fghij", "klmno"}, nil},
-		{"closed at break", "\x1b\\", "ABCDEFGH", []string{"ABCDEFGH"}, []string{"IJKLMNOP", "QRST"}},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			open := "\x1b]8;id=42;https://example.com/a;b" + tt.term
-			end := "\x1b]8;;" + tt.term
+// Regression Test
+// twwarp.WrapString widens its limit to the longest word, so a word wider than
+// a fixed column made WrapNormal build lines wider than the column, and the
+// renderer cut the end of those lines off. Words that do not fit must be split
+// instead, so every character of the cell reaches the output.
+func TestWrapNormalSplitsWordsWiderThanColumn(t *testing.T) {
+	const content = "a very long description text that wraps"
+	columnWidths := tw.NewMapper[int, int]()
+	columnWidths.Set(1, 10)
+
+	configs := map[string]tablewriter.Option{
+		"MaxWidth":      tablewriter.WithMaxWidth(20),
+		"Widths.Global": tablewriter.WithConfig(tablewriter.Config{Widths: tw.CellWidth{Global: 20}}),
+		"Widths.Column": tablewriter.WithConfig(tablewriter.Config{Widths: tw.CellWidth{PerColumn: columnWidths}}),
+		"TrimSpaceOff": tablewriter.WithConfig(tablewriter.Config{
+			Behavior: tw.Behavior{TrimSpace: tw.Off, TrimTab: tw.On},
+			Widths:   tw.CellWidth{PerColumn: columnWidths},
+		}),
+	}
+	for name, opt := range configs {
+		t.Run(name, func(t *testing.T) {
 			var buf bytes.Buffer
-			table := tablewriter.NewTable(&buf, tablewriter.WithConfig(tablewriter.Config{
-				MaxWidth: 12,
-				Row:      tw.CellConfig{Formatting: tw.CellFormatting{AutoWrap: tw.WrapNormal}},
-			}))
-			if err := table.Append([]string{open + tt.text + end + strings.Join(tt.tail, "")}); err != nil {
-				t.Fatal(err)
-			}
+			table := tablewriter.NewTable(&buf, opt)
+			table.Append([]string{"alpha", content})
 			if err := table.Render(); err != nil {
-				t.Fatal(err)
+				t.Fatalf("Render failed: %v", err)
 			}
-			out := buf.String()
-			if strings.Count(out, open) != len(tt.pieces) || strings.Count(out, end) != len(tt.pieces) {
-				t.Errorf("unexpected hyperlink count: %q", out)
+
+			var second strings.Builder
+			for _, line := range strings.Split(buf.String(), "\n") {
+				if width := twwidth.Width(line); width > 20 {
+					t.Errorf("rendered line is %d columns wide, exceeding 20: %q", width, line)
+				}
+				cells := strings.Split(strings.Trim(line, "│"), "│")
+				if len(cells) < 2 {
+					continue
+				}
+				second.WriteString(strings.TrimSpace(cells[1]))
 			}
-			for _, piece := range tt.pieces {
-				if !strings.Contains(out, open+piece+end) {
-					t.Errorf("expected a link around %q only: %q", piece, out)
-				}
-			}
-			if len(tt.tail) > 0 {
-				_, tail, _ := strings.Cut(out, end)
-				if strings.Contains(tail, "\x1b]8;") {
-					t.Errorf("hyperlink reopened after the original close: %q", tail)
-				}
-				for _, piece := range tt.tail {
-					if !strings.Contains(tail, piece) {
-						t.Errorf("missing plain text %q after the link: %q", piece, tail)
-					}
-				}
+			want := strings.ReplaceAll(content, " ", "")
+			if got := strings.ReplaceAll(second.String(), " ", ""); got != want {
+				t.Fatalf("cell content was lost: got %q, want %q; table:\n%s", got, want, buf.String())
 			}
 		})
 	}

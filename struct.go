@@ -13,31 +13,24 @@ import (
 // all refer back to one definition instead of duplicating string literals.
 //
 // Note: Go struct tags are raw string literals, so a tag written on a field
-// (e.g. `tw:"align=left"`) can never reference these constants directly —
+// (e.g. `tw:"align=left"`) can never reference these constants directly -
 // that part of the duplication is a language limitation, not a design
 // choice. What these constants buy us is refactor-safety on the parsing
 // side: renaming a key is a one-line change instead of a grep-and-pray.
 const (
-	twTagSkip = "-" // valid as the entire tag, or as a bare key/part
+	twKeyAlign = "align"
 
-	twKeyName        = "name"
-	twKeyAlign       = "align"
+	twKeyAutoFormat  = "auto_format"
 	twKeyHeaderAlign = "header_align"
 	twKeyMaxWidth    = "max_width"
+	twKeyName        = "name"
 	twKeyPadLeft     = "pad_left"
 	twKeyPadRight    = "pad_right"
 	twKeyTrimSpace   = "trim_space"
 	twKeyTrimTab     = "trim_tab"
-	twKeyAutoFormat  = "auto_format"
 	twKeyWrap        = "wrap"
+	twTagSkip        = "-" // valid as the entire tag, or as a bare key/part
 )
-
-// extractHeadersFromStruct is a thin wrapper around the unified extraction
-// function below. It only cares about the header names.
-func (t *Table) extractHeadersFromStruct(sample interface{}) []string {
-	headers, _ := t.extractFieldsAndValuesFromStruct(sample)
-	return headers
-}
 
 // extractFieldsAndValuesFromStruct is the single source of truth for struct
 // reflection. It initiates recursive extraction starting at column offset 0.
@@ -52,6 +45,13 @@ func (t *Table) extractFieldsAndValuesFromStruct(sample interface{}) ([]string, 
 // width, padding) addressed correctly within the parent's column layout.
 func (t *Table) extractFieldsAndValuesFromStructWithOffset(sample interface{}, colOffset int) ([]string, []string) {
 	return t.extractStructFields(reflect.ValueOf(sample), colOffset, make(map[reflect.Type]bool))
+}
+
+// extractHeadersFromStruct is a thin wrapper around the unified extraction
+// function below. It only cares about the header names.
+func (t *Table) extractHeadersFromStruct(sample interface{}) []string {
+	headers, _ := t.extractFieldsAndValuesFromStruct(sample)
+	return headers
 }
 
 // nilTypes prevents recursive embedded pointer types from expanding forever
@@ -225,7 +225,7 @@ func (t *Table) extractStructFields(v reflect.Value, colOffset int, nilTypes map
 				// Whichever field sets a given key last "wins" for the
 				// whole table. If genuinely independent per-column
 				// control is needed, these settings don't belong in a
-				// per-field tag — that would require making
+				// per-field tag - that would require making
 				// CellFormatting per-column-aware first.
 				case twKeyTrimSpace:
 					if isFirstPass {
@@ -241,15 +241,8 @@ func (t *Table) extractStructFields(v reflect.Value, colOffset int, nilTypes map
 					}
 				case twKeyWrap:
 					if isFirstPass {
-						switch valTrimmed {
-						case "none":
-							t.config.Row.Formatting.AutoWrap = tw.WrapNone
-						case "normal":
-							t.config.Row.Formatting.AutoWrap = tw.WrapNormal
-						case "truncate":
-							t.config.Row.Formatting.AutoWrap = tw.WrapTruncate
-						case "break":
-							t.config.Row.Formatting.AutoWrap = tw.WrapBreak
+						if wrap, ok := tw.ParseAutoWrap(valTrimmed); ok {
+							t.config.Row.Formatting.AutoWrap = wrap
 						}
 					}
 				}
@@ -272,16 +265,10 @@ func (t *Table) extractStructFields(v reflect.Value, colOffset int, nilTypes map
 // Configuration Helper Methods
 
 func (t *Table) parseTwAlign(val string) tw.Align {
-	switch strings.ToLower(val) {
-	case "center":
-		return tw.AlignCenter
-	case "left":
-		return tw.AlignLeft
-	case "right":
-		return tw.AlignRight
-	default:
-		return tw.AlignDefault
+	if align, ok := tw.ParseAlign(val); ok {
+		return align
 	}
+	return tw.AlignDefault
 }
 
 func (t *Table) parseTwState(val string) tw.State {
@@ -319,7 +306,7 @@ func (t *Table) setTwColumnAlignment(pos tw.Position, colIdx int, align tw.Align
 // has never had a per-column width set before, that map is nil. Ranging
 // over a []tw.CellWidth of *values* would initialize the map only on a
 // local copy of the struct, which is discarded at the end of the loop body
-// — the real t.config.*.ColMaxWidths.PerColumn would stay nil and the tag
+// - the real t.config.*.ColMaxWidths.PerColumn would stay nil and the tag
 // would silently do nothing. See setTwColumnPadding below for the same
 // pattern done correctly, which this mirrors.
 func (t *Table) setTwColumnMaxWidth(colIdx, mw int) {

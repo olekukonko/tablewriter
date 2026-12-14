@@ -11,6 +11,7 @@ import (
 	"github.com/olekukonko/errors"
 	"github.com/olekukonko/ll"
 	"github.com/olekukonko/ll/lh"
+
 	"github.com/olekukonko/tablewriter/pkg/twcache"
 	"github.com/olekukonko/tablewriter/pkg/twwarp"
 	"github.com/olekukonko/tablewriter/pkg/twwidth"
@@ -33,7 +34,6 @@ type Table struct {
 	renderer     tw.Renderer         // Engine for rendering the table
 	config       Config              // Table configuration settings
 	stringer     any                 // Function to convert rows to strings
-	newLine      string              // Newline character (e.g., "\n")
 	hasPrinted   bool                // Indicates if the table has been rendered
 	logger       *ll.Logger          // Debug trace log
 	trace        *bytes.Buffer       // Debug trace log
@@ -43,6 +43,7 @@ type Table struct {
 	streamCaption *streamCaptionWriter // Tracks the streamed table width for captions
 
 	// streaming
+	streamOutput            *renderOutput                 // Tracks destination write errors during streaming
 	streamWidths            tw.Mapper[int, int]           // Fixed column widths for streaming mode, calculated once
 	streamFooterLines       [][]string                    // Processed footer lines for streaming, stored until Close().
 	streamFooterMerges      map[int]tw.MergeState         // Horizontal merge states for streaming footer, stored until Close().
@@ -52,55 +53,12 @@ type Table struct {
 	lastRenderedMergeState  tw.Mapper[int, tw.MergeState] // Merge state of the very last line rendered (for Previous context in streaming)
 	lastRenderedPosition    tw.Position                   // Position (Header/Row/Footer/Separator) of the last line rendered (for Previous context in streaming)
 	streamNumCols           int                           // The derived number of columns in streaming mode
-	streamRowCounter        int                           // Counter for rows rendered in streaming mode (0-indexed logical rows)
 
 	// cache
 	stringerCache twcache.Cache[reflect.Type, reflect.Value] // Cache for stringer reflection
 
 	batchRenderNumCols      int
 	isBatchRenderNumColsSet bool
-}
-
-// renderContext holds the core state for rendering the table.
-type renderContext struct {
-	table           *Table                                      // Reference to the table instance
-	renderer        tw.Renderer                                 // Renderer instance
-	cfg             tw.Rendition                                // Renderer configuration
-	numCols         int                                         // Total number of columns
-	headerLines     [][]string                                  // Processed header lines
-	rowLines        [][][]string                                // Processed row lines
-	footerLines     [][]string                                  // Processed footer lines
-	widths          tw.Mapper[tw.Position, tw.Mapper[int, int]] // Widths per section
-	footerPrepared  bool                                        // Tracks if footer is prepared
-	emptyColumns    []bool                                      // Tracks which original columns are empty (true if empty)
-	visibleColCount int                                         // Count of columns that are NOT empty
-	logger          *ll.Logger                                  // Debug trace log
-}
-
-// mergeContext holds state related to cell merging.
-type mergeContext struct {
-	headerMerges map[int]tw.MergeState        // Merge states for header columns
-	rowMerges    []map[int]tw.MergeState      // Merge states for each row
-	footerMerges map[int]tw.MergeState        // Merge states for footer columns
-	horzMerges   map[tw.Position]map[int]bool // Tracks horizontal merges (unused)
-}
-
-// helperContext holds additional data for rendering helpers.
-type helperContext struct {
-	position tw.Position // Section being processed (Header, Row, Footer)
-	rowIdx   int         // Row index within section
-	lineIdx  int         // Line index within row
-	location tw.Location // Boundary location (First, Middle, End)
-	line     []string    // Current line content
-}
-
-// renderMergeResponse holds cell context data from rendering operations.
-type renderMergeResponse struct {
-	cells        map[int]tw.CellContext // Current line cells
-	prevCells    map[int]tw.CellContext // Previous line cells
-	nextCells    map[int]tw.CellContext // Next line cells
-	location     tw.Location            // Determined Location for this line
-	cellsContent []string
 }
 
 // NewTable creates a new table instance with specified writer and options.
@@ -114,7 +72,6 @@ func NewTable(w io.Writer, opts ...Option) *Table {
 		footerWidths: tw.NewMapper[int, int](),
 		renderer:     renderer.NewBlueprint(),
 		config:       defaultConfig(),
-		newLine:      tw.NewLine,
 		trace:        &bytes.Buffer{},
 
 		// Streaming
@@ -124,7 +81,6 @@ func NewTable(w io.Writer, opts ...Option) *Table {
 		firstRowRendered:       false,
 		lastRenderedPosition:   "",
 		streamNumCols:          0,
-		streamRowCounter:       0,
 
 		// The stringer cache is set by WithStringer. A table without a
 		// stringer does not use it.
@@ -147,36 +103,6 @@ func NewWriter(w io.Writer) *Table {
 	return t
 }
 
-// Caption sets the table caption (legacy method).
-// Defaults to BottomCenter alignment, wrapping to table width.
-// Use SetCaptionOptions for more control.
-func (t *Table) Caption(caption tw.Caption) *Table { // This is the one we modified
-	originalSpot := caption.Spot
-	originalAlign := caption.Align
-
-	if caption.Spot == tw.SpotNone {
-		caption.Spot = tw.SpotBottomCenter
-		t.logger.Debugf("[Table.Caption] Input Spot was SpotNone, defaulting Spot to SpotBottomCenter (%d)", caption.Spot)
-	}
-
-	if caption.Align == "" || caption.Align == tw.AlignDefault || caption.Align == tw.AlignNone {
-		switch caption.Spot {
-		case tw.SpotTopLeft, tw.SpotBottomLeft:
-			caption.Align = tw.AlignLeft
-		case tw.SpotTopRight, tw.SpotBottomRight:
-			caption.Align = tw.AlignRight
-		default:
-			caption.Align = tw.AlignCenter
-		}
-		t.logger.Debugf("[Table.Caption] Input Align was empty/default, defaulting Align to %s for Spot %d", caption.Align, caption.Spot)
-	}
-
-	t.caption = caption // t.caption on the struct is now updated.
-	t.logger.Debugf("Caption method called: Input(Spot:%v, Align:%q), Final(Spot:%v, Align:%q), Text:'%.20s', MaxWidth:%d",
-		originalSpot, originalAlign, t.caption.Spot, t.caption.Align, t.caption.Text, t.caption.Width)
-	return t
-}
-
 // Append adds data to the current row being built for the table.
 // This method always contributes to a single logical row in the table.
 // To add multiple distinct rows, call Append multiple times (once for each row's data)
@@ -196,6 +122,10 @@ func (t *Table) Append(rows ...interface{}) error {
 		if err := t.streamAppendRow(rowItemForStream); err != nil {
 			t.logger.Errorf("Error rendering streaming row: %v", err)
 			return errors.Newf("failed to stream append row").Wrap(err)
+		}
+		if err := t.streamWriteError(); err != nil {
+			t.logger.Errorf("Error writing streaming row: %v", err)
+			return err
 		}
 		return nil
 	}
@@ -266,6 +196,28 @@ func (t *Table) Bulk(rows interface{}) error {
 	return nil
 }
 
+// Caption sets the table caption (legacy method).
+// Defaults to BottomCenter alignment, wrapping to table width.
+func (t *Table) Caption(caption tw.Caption) *Table { // This is the one we modified
+	originalSpot := caption.Spot
+	originalAlign := caption.Align
+
+	if caption.Spot == tw.SpotNone {
+		caption.Spot = tw.SpotBottomCenter
+		t.logger.Debugf("[Table.Caption] Input Spot was SpotNone, defaulting Spot to SpotBottomCenter (%d)", caption.Spot)
+	}
+
+	if caption.Align == "" || caption.Align == tw.AlignDefault || caption.Align == tw.AlignNone {
+		caption.Align = captionAlignForSpot(caption.Spot)
+		t.logger.Debugf("[Table.Caption] Input Align was empty/default, defaulting Align to %s for Spot %d", caption.Align, caption.Spot)
+	}
+
+	t.caption = caption // t.caption on the struct is now updated.
+	t.logger.Debugf("Caption method called: Input(Spot:%v, Align:%q), Final(Spot:%v, Align:%q), Text:'%.20s', MaxWidth:%d",
+		originalSpot, originalAlign, t.caption.Spot, t.caption.Align, t.caption.Text, t.caption.Width)
+	return t
+}
+
 // Config returns the current table configuration.
 // No parameters are required.
 // Returns the Config struct with current settings.
@@ -290,11 +242,64 @@ func (t *Table) Configure(fn func(cfg *Config)) *Table {
 	return t
 }
 
+// Counters returns the slice of all active counter instances.
+// This is useful when multiple counters are enabled.
+// It must be called *after* Render().
+func (t *Table) Counters() []tw.Counter {
+	return t.counters
+}
+
 // Debug retrieves the accumulated debug trace logs.
 // No parameters are required.
 // Returns a slice of debug messages including renderer logs.
 func (t *Table) Debug() *bytes.Buffer {
 	return t.trace
+}
+
+// Footer sets the table's footer content, padding to match column count.
+// Parameter footers is a slice of strings for footer content.
+// No return value.
+// Footer sets the table's footer content.
+// Parameter footers is a slice of strings for footer content.
+// In streaming mode, this processes and stores the footer for rendering by Close().
+func (t *Table) Footer(elements ...any) {
+	t.ensureInitialized()
+	t.logger.Debugf("Footer() method called with raw variadic elements: %v (len %d). Streaming: %v, Started: %v", elements, len(elements), t.config.Stream.Enable, t.hasPrinted)
+
+	// just forget
+	if t.config.Behavior.Footer.Hide.Enabled() {
+		return
+	}
+
+	if t.config.Stream.Enable && t.hasPrinted {
+		//  Streaming Path
+		actualCellsToProcess := t.processVariadic(elements)
+		footersAsStrings, err := t.convertCellsToStrings(actualCellsToProcess, t.config.Footer)
+		if err != nil {
+			t.logger.Errorf("Footer(): Failed to convert footer elements to strings for streaming: %v", err)
+			footersAsStrings = []string{} // Use empty on error
+		}
+		errStream := t.streamStoreFooter(footersAsStrings) // streamStoreFooter handles padding to streamNumCols internally
+		if errStream != nil {
+			t.logger.Errorf("Error processing streaming footer: %v", errStream)
+		}
+		return
+	}
+
+	//  Batch Path
+	processedElements := t.processVariadic(elements)
+	t.logger.Debugf("Footer() (Batch): Effective cells to process: %v", processedElements)
+
+	footersAsStrings, err := t.convertCellsToStrings(processedElements, t.config.Footer)
+	if err != nil {
+		t.logger.Errorf("Footer() (Batch): Failed to convert to strings: %v", err)
+		t.rawFooters = []string{} // Set to empty on error
+		return
+	}
+
+	t.rawFooters = footersAsStrings
+
+	t.logger.Debugf("Footer set (batch mode).")
 }
 
 // Header sets the table's header content, padding to match column count.
@@ -346,50 +351,26 @@ func (t *Table) Header(elements ...any) {
 	t.logger.Debugf("Header set (batch mode).")
 }
 
-// Footer sets the table's footer content, padding to match column count.
-// Parameter footers is a slice of strings for footer content.
-// No return value.
-// Footer sets the table's footer content.
-// Parameter footers is a slice of strings for footer content.
-// In streaming mode, this processes and stores the footer for rendering by Close().
-func (t *Table) Footer(elements ...any) {
-	t.ensureInitialized()
-	t.logger.Debugf("Footer() method called with raw variadic elements: %v (len %d). Streaming: %v, Started: %v", elements, len(elements), t.config.Stream.Enable, t.hasPrinted)
-
-	// just forget
-	if t.config.Behavior.Footer.Hide.Enabled() {
-		return
-	}
-
-	if t.config.Stream.Enable && t.hasPrinted {
-		//  Streaming Path
-		actualCellsToProcess := t.processVariadic(elements)
-		footersAsStrings, err := t.convertCellsToStrings(actualCellsToProcess, t.config.Footer)
-		if err != nil {
-			t.logger.Errorf("Footer(): Failed to convert footer elements to strings for streaming: %v", err)
-			footersAsStrings = []string{} // Use empty on error
+// Lines returns the total number of lines rendered.
+// This method is only effective if the WithLineCounter() option was used during
+// table initialization and must be called *after* Render().
+// It actively searches for the default tw.LineCounter among all active counters.
+// It returns -1 if the line counter was not enabled.
+func (t *Table) Lines() int {
+	for _, counter := range t.counters {
+		if lc, ok := counter.(*tw.LineCounter); ok {
+			return lc.Total()
 		}
-		errStream := t.streamStoreFooter(footersAsStrings) // streamStoreFooter handles padding to streamNumCols internally
-		if errStream != nil {
-			t.logger.Errorf("Error processing streaming footer: %v", errStream)
-		}
-		return
 	}
+	// use -1 to indicate no line counter is attached
+	return -1
+}
 
-	//  Batch Path
-	processedElements := t.processVariadic(elements)
-	t.logger.Debugf("Footer() (Batch): Effective cells to process: %v", processedElements)
-
-	footersAsStrings, err := t.convertCellsToStrings(processedElements, t.config.Footer)
-	if err != nil {
-		t.logger.Errorf("Footer() (Batch): Failed to convert to strings: %v", err)
-		t.rawFooters = []string{} // Set to empty on error
-		return
-	}
-
-	t.rawFooters = footersAsStrings
-
-	t.logger.Debugf("Footer set (batch mode).")
+// Logger retrieves the table's logger instance.
+// No parameters are required.
+// Returns the ll.Logger instance used for debug tracing.
+func (t *Table) Logger() *ll.Logger {
+	return t.logger
 }
 
 // Options updates the table's Options using a provided function.
@@ -458,6 +439,21 @@ func (t *Table) Options(opts ...Option) *Table {
 	return t
 }
 
+// Render triggers the table rendering process to the configured writer.
+// No parameters are required.
+// Returns an error if rendering fails.
+func (t *Table) Render() error {
+	return t.render()
+}
+
+// Renderer retrieves the current renderer instance used by the table.
+// No parameters are required.
+// Returns the tw.Renderer interface instance.
+func (t *Table) Renderer() tw.Renderer {
+	t.logger.Debug("Renderer requested")
+	return t.renderer
+}
+
 // Reset clears all data (headers, rows, footers, caption) and rendering state
 // from the table, allowing the Table instance to be reused for a new table
 // with the same configuration and writer.
@@ -495,7 +491,6 @@ func (t *Table) Reset() {
 	t.lastRenderedMergeState = tw.NewMapper[int, tw.MergeState]() // Re-initialize
 	t.lastRenderedPosition = ""
 	t.streamNumCols = 0
-	t.streamRowCounter = 0
 
 	// The stringer and its cache are part of the table's configuration,
 	if t.stringerCache == nil {
@@ -519,35 +514,6 @@ func (t *Table) Reset() {
 	}
 
 	t.logger.Info("Table instance has been reset.")
-}
-
-// Render triggers the table rendering process to the configured writer.
-// No parameters are required.
-// Returns an error if rendering fails.
-func (t *Table) Render() error {
-	return t.render()
-}
-
-// Lines returns the total number of lines rendered.
-// This method is only effective if the WithLineCounter() option was used during
-// table initialization and must be called *after* Render().
-// It actively searches for the default tw.LineCounter among all active counters.
-// It returns -1 if the line counter was not enabled.
-func (t *Table) Lines() int {
-	for _, counter := range t.counters {
-		if lc, ok := counter.(*tw.LineCounter); ok {
-			return lc.Total()
-		}
-	}
-	// use -1 to indicate no line counter is attached
-	return -1
-}
-
-// Counters returns the slice of all active counter instances.
-// This is useful when multiple counters are enabled.
-// It must be called *after* Render().
-func (t *Table) Counters() []tw.Counter {
-	return t.counters
 }
 
 // Trimmer trims whitespace from a string based on the Table’s configuration.
@@ -582,28 +548,6 @@ func (t *Table) Trimmer(str string) string {
 		}
 		return false
 	})
-}
-
-// appendSingle adds a single row to the table's row data.
-// Parameter row is the data to append, converted via stringer if needed.
-// Returns an error if conversion or appending fails.
-func (t *Table) appendSingle(row interface{}) error {
-	t.ensureInitialized() // Already here
-
-	if t.config.Stream.Enable && t.hasPrinted { // If streaming is active
-		t.logger.Debugf("appendSingle: Dispatching to streamAppendRow for row: %v", row)
-		return t.streamAppendRow(row) // Call the streaming render function
-	}
-
-	t.logger.Debugf("appendSingle: Processing for batch mode, row: %v", row)
-	cells, err := t.convertCellsToStrings(row, t.config.Row)
-	if err != nil {
-		t.logger.Debugf("Error in convertCellsToStrings (batch mode): %v", err)
-		return err
-	}
-	t.rows = append(t.rows, cells) // Add to batch storage
-	t.logger.Debugf("Row appended to batch t.rows, total batch rows: %d", len(t.rows))
-	return nil
 }
 
 // buildAligns constructs a map of column alignments from configuration.
@@ -655,11 +599,7 @@ func (t *Table) buildPadding(padding tw.CellPadding) map[int]tw.Padding {
 	numColsToUse := t.getNumColsToUse()
 	colPadding := make(map[int]tw.Padding)
 	for i := 0; i < numColsToUse; i++ {
-		if i < len(padding.PerColumn) && padding.PerColumn[i].Paddable() {
-			colPadding[i] = padding.PerColumn[i]
-		} else {
-			colPadding[i] = padding.Global
-		}
+		colPadding[i] = resolveCellPadding(padding, i)
 	}
 	t.logger.Debugf("Padding built: %v (length %d)", colPadding, len(colPadding))
 	return colPadding
@@ -682,68 +622,6 @@ func (t *Table) ensureInitialized() {
 		t.renderer = renderer.NewBlueprint()
 	}
 	t.logger.Debug("ensureInitialized called")
-}
-
-// finalizeHierarchicalMergeBlock sets Span and End for hierarchical merges.
-// Parameters include ctx, mctx, col, startRow, and endRow.
-// No return value.
-func (t *Table) finalizeHierarchicalMergeBlock(ctx *renderContext, mctx *mergeContext, col, startRow, endRow int) {
-	if endRow < startRow {
-		ctx.logger.Debugf("Hierarchical merge FINALIZE WARNING: Invalid block col %d, start %d > end %d", col, startRow, endRow)
-		return
-	}
-	if startRow < 0 || endRow < 0 {
-		ctx.logger.Debugf("Hierarchical merge FINALIZE WARNING: Negative row indices col %d, start %d, end %d", col, startRow, endRow)
-		return
-	}
-	requiredLen := endRow + 1
-	if requiredLen > len(mctx.rowMerges) {
-		ctx.logger.Debugf("Hierarchical merge FINALIZE WARNING: rowMerges slice too short (len %d) for endRow %d", len(mctx.rowMerges), endRow)
-		return
-	}
-	if mctx.rowMerges[startRow] == nil {
-		mctx.rowMerges[startRow] = make(map[int]tw.MergeState)
-	}
-	if mctx.rowMerges[endRow] == nil {
-		mctx.rowMerges[endRow] = make(map[int]tw.MergeState)
-	}
-
-	finalSpan := (endRow - startRow) + 1
-	ctx.logger.Debugf("Finalizing H-merge block: col=%d, startRow=%d, endRow=%d, span=%d", col, startRow, endRow, finalSpan)
-
-	startState := mctx.rowMerges[startRow][col]
-	if startState.Hierarchical.Present && startState.Hierarchical.Start {
-		startState.Hierarchical.Span = finalSpan
-		startState.Hierarchical.End = finalSpan == 1
-		mctx.rowMerges[startRow][col] = startState
-		ctx.logger.Debugf(" -> Updated start state: %+v", startState.Hierarchical)
-	} else {
-		ctx.logger.Debugf("Hierarchical merge FINALIZE WARNING: col %d, startRow %d was not marked as Present/Start? Current state: %+v. Attempting recovery.", col, startRow, startState.Hierarchical)
-		startState.Hierarchical.Present = true
-		startState.Hierarchical.Start = true
-		startState.Hierarchical.Span = finalSpan
-		startState.Hierarchical.End = finalSpan == 1
-		mctx.rowMerges[startRow][col] = startState
-	}
-
-	if endRow > startRow {
-		endState := mctx.rowMerges[endRow][col]
-		if endState.Hierarchical.Present && !endState.Hierarchical.Start {
-			endState.Hierarchical.End = true
-			endState.Hierarchical.Span = finalSpan
-			mctx.rowMerges[endRow][col] = endState
-			ctx.logger.Debugf(" -> Updated end state: %+v", endState.Hierarchical)
-		} else {
-			ctx.logger.Debugf("Hierarchical merge FINALIZE WARNING: col %d, endRow %d was not marked as Present/Continuation? Current state: %+v. Attempting recovery.", col, endRow, endState.Hierarchical)
-			endState.Hierarchical.Present = true
-			endState.Hierarchical.Start = false
-			endState.Hierarchical.End = true
-			endState.Hierarchical.Span = finalSpan
-			mctx.rowMerges[endRow][col] = endState
-		}
-	} else {
-		ctx.logger.Debugf(" -> Span is 1, startRow is also endRow.")
-	}
 }
 
 // getLevel maps a position to its rendering level.
@@ -787,19 +665,8 @@ func (t *Table) hasPerColumnBottomPadding() bool {
 	return false
 }
 
-// Logger retrieves the table's logger instance.
-// No parameters are required.
-// Returns the ll.Logger instance used for debug tracing.
-func (t *Table) Logger() *ll.Logger {
-	return t.logger
-}
-
-// Renderer retrieves the current renderer instance used by the table.
-// No parameters are required.
-// Returns the tw.Renderer interface instance.
-func (t *Table) Renderer() tw.Renderer {
-	t.logger.Debug("Renderer requested")
-	return t.renderer
+func (t *Table) hasStreamFooterElements() bool {
+	return len(t.streamFooterLines) > 0 || t.hasFooterElements()
 }
 
 // maxColumns calculates the maximum column count across sections.
@@ -889,14 +756,7 @@ func (t *Table) printTopBottomCaption(w io.Writer, actualTableWidth int) {
 	for i, line := range wrappedCaptionLines {
 		align := t.caption.Align
 		if align == "" || align == tw.AlignDefault || align == tw.AlignNone {
-			switch t.caption.Spot {
-			case tw.SpotTopLeft, tw.SpotBottomLeft:
-				align = tw.AlignLeft
-			case tw.SpotTopRight, tw.SpotBottomRight:
-				align = tw.AlignRight
-			default:
-				align = tw.AlignCenter
-			}
+			align = captionAlignForSpot(t.caption.Spot)
 			t.logger.Debugf("[printCaption] Line %d: Alignment defaulted to %s based on Spot %v", i, align, t.caption.Spot)
 		}
 		// tw.Pad truncates a line wider than the target width. WrapString keeps
@@ -916,239 +776,4 @@ func (t *Table) printTopBottomCaption(w io.Writer, actualTableWidth int) {
 	}
 
 	t.logger.Debugf("[printCaption] Finished printing all caption lines.")
-}
-
-// prepareFooter processes footer content and applies merges.
-// Parameters ctx and mctx hold rendering and merge state.
-// No return value.
-func (t *Table) prepareFooter(ctx *renderContext, mctx *mergeContext) {
-	if len(t.rawFooters) == 0 {
-		ctx.logger.Debugf("Skipping footer preparation - no footer data")
-		if ctx.widths[tw.Footer] == nil {
-			ctx.widths[tw.Footer] = tw.NewMapper[int, int]()
-		}
-		numCols := ctx.numCols
-		for i := 0; i < numCols; i++ {
-			ctx.widths[tw.Footer].Set(i, ctx.widths[tw.Row].Get(i))
-		}
-		t.logger.Debug("Initialized empty footer widths based on row widths: %v", ctx.widths[tw.Footer])
-		ctx.footerPrepared = true
-		return
-	}
-
-	t.logger.Debugf("Preparing footer with merge mode: %d", t.config.Footer.Formatting.MergeMode)
-
-	globalLimitActive := t.config.Widths.Global > 0 || t.config.MaxWidth > 0
-	var footerContent [][]string
-	if globalLimitActive {
-		footerContent = t.prepareContent(t.rawFooters, t.config.Footer, ctx.widths[tw.Footer])
-	} else {
-		footerContent = ctx.footerLines
-	}
-
-	preparedLines, mergeStates, _ := t.prepareWithMerges(footerContent, t.config.Footer, tw.Footer)
-	t.footers = preparedLines
-	mctx.footerMerges = mergeStates
-	ctx.footerLines = t.footers
-	t.logger.Debugf("Base footer widths (normalized from rows/header): %v", ctx.widths[tw.Footer])
-	t.applyHorizontalMerges(tw.Footer, ctx, mctx.footerMerges)
-	ctx.footerPrepared = true
-	t.logger.Debugf("Footer preparation completed. Final footer widths: %v", ctx.widths[tw.Footer])
-}
-
-// prepareWithMerges processes content and detects horizontal merges.
-// Parameters include content, config, and position (Header, Row, Footer).
-// Returns processed lines, merge states, and horizontal merge map.
-func (t *Table) prepareWithMerges(content [][]string, config tw.CellConfig, position tw.Position) ([][]string, map[int]tw.MergeState, map[int]bool) {
-	t.logger.Call(func(l *ll.Logger) {
-		l.Debugf("PrepareWithMerges START: position=%s, mergeMode=%d", position, config.Formatting.MergeMode)
-	})
-	if len(content) == 0 {
-		t.logger.Debugf("PrepareWithMerges END: No content.")
-		return content, nil, nil
-	}
-
-	numCols := 0
-	if len(content) > 0 && len(content[0]) > 0 { // Assumes content[0] exists and has items
-		numCols = len(content[0])
-	} else { // Fallback if first line is empty or content is empty
-		for _, line := range content { // Find max columns from any line
-			if len(line) > numCols {
-				numCols = len(line)
-			}
-		}
-		if numCols == 0 { // If still 0, try table-wide max (batch mode context)
-			numCols = t.maxColumns()
-		}
-	}
-
-	if numCols == 0 {
-		t.logger.Debugf("PrepareWithMerges END: numCols is zero.")
-		return content, nil, nil
-	}
-
-	horzMergeMap := make(map[int]bool)      // Tracks if a column is part of any horizontal merge for this logical row
-	mergeMap := make(map[int]tw.MergeState) // Final merge states for this logical row
-
-	// Ensure all lines in 'content' are padded to numCols for consistent processing
-	// This result is what will be modified and returned.
-	result := make([][]string, len(content))
-	for i := range content {
-		result[i] = padLine(content[i], numCols)
-	}
-
-	if config.Formatting.MergeMode&tw.MergeHorizontal != 0 {
-		t.logger.Debugf("Checking for horizontal merges (logical cell comparison) for %d visual lines, %d columns", len(content), numCols)
-
-		// Special handling for footer lead merge (often for "TOTAL" spanning empty cells)
-		// This logic only applies if it's a footer and typically to the first (often only) visual line.
-		if position == tw.Footer && len(content) > 0 {
-			lineIdx := 0                                       // Assume footer lead merge applies to the first visual line primarily
-			originalLine := padLine(content[lineIdx], numCols) // Use original content for decision
-			currentLineResult := result[lineIdx]               // Modify the result line
-
-			firstContentIdx := -1
-			var firstContent string
-			for c := 0; c < numCols; c++ {
-				if c >= len(originalLine) {
-					break
-				}
-				trimmedVal := t.Trimmer(originalLine[c])
-
-				if trimmedVal != "" && trimmedVal != "-" { // "-" is often a placeholder not to merge over
-					firstContentIdx = c
-					firstContent = originalLine[c] // Store the raw content for placement
-					break
-				} else if trimmedVal == "-" { // Stop if we hit a hard non-mergeable placeholder
-					break
-				}
-			}
-
-			if firstContentIdx > 0 { // If content starts after the first column
-				span := firstContentIdx + 1 // Merge from col 0 up to and including firstContentIdx
-				startCol := 0
-
-				allEmptyBefore := true
-				for c := 0; c < firstContentIdx; c++ {
-					originalLine[c] = t.Trimmer(originalLine[c])
-					if c >= len(originalLine) || originalLine[c] != "" {
-						allEmptyBefore = false
-						break
-					}
-				}
-
-				if allEmptyBefore {
-					t.logger.Debugf("Footer lead-merge applied line %d: content '%s' from col %d moved to col %d, span %d",
-						lineIdx, firstContent, firstContentIdx, startCol, span)
-
-					if startCol < len(currentLineResult) {
-						currentLineResult[startCol] = firstContent // Place the original content
-					}
-					for k := startCol + 1; k < startCol+span; k++ { // Clear out other cells in the span
-						if k < len(currentLineResult) {
-							currentLineResult[k] = tw.Empty
-						}
-					}
-
-					// Update mergeMap for all visual lines of this logical row
-					for visualLine := 0; visualLine < len(result); visualLine++ {
-						// Only apply the data move to the line where it was detected,
-						// but the merge state should apply to the logical cell (all its visual lines).
-						if visualLine != lineIdx { // For other visual lines, just clear the cells in the span
-							if startCol < len(result[visualLine]) {
-								result[visualLine][startCol] = tw.Empty // Typically empty for other lines in a lead merge
-							}
-							for k := startCol + 1; k < startCol+span; k++ {
-								if k < len(result[visualLine]) {
-									result[visualLine][k] = tw.Empty
-								}
-							}
-						}
-					}
-
-					// Set merge state for the starting column
-					startState := mergeMap[startCol]
-					startState.Horizontal = tw.MergeStateOption{Present: true, Span: span, Start: true, End: (span == 1)}
-					mergeMap[startCol] = startState
-					horzMergeMap[startCol] = true // Mark this column as processed by a merge
-
-					// Set merge state for subsequent columns in the span
-					for k := startCol + 1; k < startCol+span; k++ {
-						colState := mergeMap[k]
-						colState.Horizontal = tw.MergeStateOption{Present: true, Span: span, Start: false, End: k == startCol+span-1}
-						mergeMap[k] = colState
-						horzMergeMap[k] = true // Mark as processed
-					}
-				}
-			}
-		}
-
-		// Standard horizontal merge logic based on full logical cell content
-		col := 0
-		for col < numCols {
-			if horzMergeMap[col] { // If already part of a footer lead-merge, skip
-				col++
-				continue
-			}
-
-			// Get full content of logical cell 'col'
-			currentLogicalCellTrimmed := t.Trimmer(cellText(content, col))
-			if currentLogicalCellTrimmed == "" || currentLogicalCellTrimmed == "-" {
-				col++
-				continue
-			}
-
-			span := 1
-			for nextCol := col + 1; nextCol < numCols; nextCol++ {
-				if horzMergeMap[nextCol] { // Don't merge into an already merged (e.g. footer lead) column
-					break
-				}
-				nextLogicalCellTrimmed := t.Trimmer(cellText(content, nextCol))
-				if currentLogicalCellTrimmed == nextLogicalCellTrimmed && nextLogicalCellTrimmed != "-" {
-					span++
-				} else {
-					break
-				}
-			}
-
-			if span > 1 {
-				t.logger.Debugf("Standard horizontal merge (logical cell): startCol %d, span %d for content '%s'", col, span, currentLogicalCellTrimmed)
-				startState := mergeMap[col]
-				startState.Horizontal = tw.MergeStateOption{Present: true, Span: span, Start: true, End: (span == 1)}
-				mergeMap[col] = startState
-				horzMergeMap[col] = true
-
-				// For all visual lines, clear out the content of the merged-over cells
-				for lineIdx := 0; lineIdx < len(result); lineIdx++ {
-					for k := col + 1; k < col+span; k++ {
-						if k < len(result[lineIdx]) {
-							result[lineIdx][k] = tw.Empty
-						}
-					}
-				}
-
-				// Set merge state for subsequent columns in the span
-				for k := col + 1; k < col+span; k++ {
-					colState := mergeMap[k]
-					colState.Horizontal = tw.MergeStateOption{Present: true, Span: span, Start: false, End: k == col+span-1}
-					mergeMap[k] = colState
-					horzMergeMap[k] = true
-				}
-				col += span
-			} else {
-				col++
-			}
-		}
-	}
-
-	t.logger.Call(func(l *ll.Logger) {
-		l.Debugf("PrepareWithMerges END: position=%s, lines=%d, mergeMapH: %v", position, len(result), func() map[int]tw.MergeStateOption {
-			m := make(map[int]tw.MergeStateOption)
-			for k, v := range mergeMap {
-				m[k] = v.Horizontal
-			}
-			return m
-		}())
-	})
-	return result, mergeMap, horzMergeMap
 }

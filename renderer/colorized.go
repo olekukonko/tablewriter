@@ -6,10 +6,13 @@ import (
 
 	"github.com/olekukonko/ll"
 	"github.com/olekukonko/ll/lh"
-	"github.com/olekukonko/tablewriter/pkg/twwidth"
 
+	"github.com/olekukonko/tablewriter/pkg/twwidth"
 	"github.com/olekukonko/tablewriter/tw"
 )
+
+// Ensure Colorized implements tw.Renditioning
+var _ tw.Renditioning = (*Colorized)(nil)
 
 // ColorizedConfig holds configuration for the Colorized table renderer.
 type ColorizedConfig struct {
@@ -25,12 +28,11 @@ type ColorizedConfig struct {
 
 // Colorized renders colored ASCII tables with customizable borders, colors, and alignments.
 type Colorized struct {
-	config       ColorizedConfig          // Renderer configuration
-	trace        []string                 // Debug trace messages
-	newLine      string                   // Newline character
-	defaultAlign map[tw.Position]tw.Align // Default alignments for header, row, and footer
-	logger       *ll.Logger               // Logger for debug messages
-	w            io.Writer
+	config  ColorizedConfig // Renderer configuration
+	trace   []string        // Debug trace messages
+	newLine string          // Newline character
+	logger  *ll.Logger      // Logger for debug messages
+	w       io.Writer
 }
 
 // NewColorized creates a Colorized renderer with the specified configuration, falling back to defaults if none provided.
@@ -41,29 +43,13 @@ func NewColorized(configs ...ColorizedConfig) *Colorized {
 
 	if len(configs) > 0 {
 		userCfg := configs[0]
-
-		// Override border settings if provided
-		if userCfg.Borders.Left != 0 {
-			baseCfg.Borders.Left = userCfg.Borders.Left
-		}
-		if userCfg.Borders.Right != 0 {
-			baseCfg.Borders.Right = userCfg.Borders.Right
-		}
-		if userCfg.Borders.Top != 0 {
-			baseCfg.Borders.Top = userCfg.Borders.Top
-		}
-		if userCfg.Borders.Bottom != 0 {
-			baseCfg.Borders.Bottom = userCfg.Borders.Bottom
-		}
-
-		// Merge separator and line settings
-		baseCfg.Settings.Separators = mergeSeparators(baseCfg.Settings.Separators, userCfg.Settings.Separators)
-		baseCfg.Settings.Lines = mergeLines(baseCfg.Settings.Lines, userCfg.Settings.Lines)
-
-		// Override compact mode if specified
-		if userCfg.Settings.CompactMode != 0 {
-			baseCfg.Settings.CompactMode = userCfg.Settings.CompactMode
-		}
+		rendition := mergeRendition(
+			tw.Rendition{Borders: baseCfg.Borders, Settings: baseCfg.Settings, Symbols: baseCfg.Symbols},
+			tw.Rendition{Borders: userCfg.Borders, Settings: userCfg.Settings, Symbols: userCfg.Symbols},
+		)
+		baseCfg.Borders = rendition.Borders
+		baseCfg.Settings = rendition.Settings
+		baseCfg.Symbols = rendition.Symbols
 
 		// Override color settings for various table elements
 		if len(userCfg.Header.FG) > 0 || len(userCfg.Header.BG) > 0 || userCfg.Header.Columns != nil {
@@ -82,10 +68,6 @@ func NewColorized(configs ...ColorizedConfig) *Colorized {
 			baseCfg.Separator = userCfg.Separator
 		}
 
-		// Override symbols if provided
-		if userCfg.Symbols != nil {
-			baseCfg.Symbols = userCfg.Symbols
-		}
 	}
 
 	cfg := baseCfg
@@ -98,12 +80,7 @@ func NewColorized(configs ...ColorizedConfig) *Colorized {
 	f := &Colorized{
 		config:  cfg,
 		newLine: tw.NewLine,
-		defaultAlign: map[tw.Position]tw.Align{
-			tw.Header: tw.AlignCenter,
-			tw.Row:    tw.AlignLeft,
-			tw.Footer: tw.AlignRight,
-		},
-		logger: ll.New("colorized", ll.WithHandler(lh.NewMemoryHandler())).Disable(),
+		logger:  ll.New("colorized", ll.WithHandler(lh.NewMemoryHandler())).Disable(),
 	}
 	// Log initialization details
 	f.logger.Debugf("Initialized Colorized renderer with symbols: Center=%q, Row=%q, Column=%q", f.config.Symbols.Center(), f.config.Symbols.Row(), f.config.Symbols.Column())
@@ -179,17 +156,11 @@ func (c *Colorized) Line(ctx tw.Formatting) {
 		Logger:        c.logger,
 	})
 
-	var line strings.Builder
-
 	// Get sorted column indices and filter out zero-width columns
 	allSortedKeys := ctx.Row.Widths.SortedKeys()
 	effectiveKeys := []int{}
-	keyWidthMap := make(map[int]int)
-
 	for _, k := range allSortedKeys {
-		width := ctx.Row.Widths.Get(k)
-		keyWidthMap[k] = width
-		if width > 0 {
+		if ctx.Row.Widths.Get(k) > 0 {
 			effectiveKeys = append(effectiveKeys, k)
 		}
 	}
@@ -210,29 +181,40 @@ func (c *Colorized) Line(ctx tw.Formatting) {
 			suffix = jr.RenderRight(originalLastColIdx)
 		}
 		if prefix != tw.Empty || suffix != tw.Empty {
-			line.WriteString(prefix + suffix + tw.NewLine)
-			c.w.Write([]byte(line.String()))
+			c.w.Write([]byte(prefix + suffix + c.newLine))
 		}
 		c.logger.Debug("Line: Handled empty row/widths case (no effective keys)")
 		return
 	}
 
-	// Add left border if enabled
+	prefix := tw.Empty
 	if c.config.Borders.Left.Enabled() {
-		line.WriteString(jr.RenderLeft())
+		prefix = jr.RenderLeft()
+	}
+	suffix := tw.Empty
+	if c.config.Borders.Right.Enabled() {
+		originalLastColIdx := allSortedKeys[len(allSortedKeys)-1]
+		jr.colIdx = originalLastColIdx
+		suffix = jr.RenderRight(originalLastColIdx)
 	}
 
-	// Render segments for each effective column
-	for keyIndex, currentColIdx := range effectiveKeys {
-		jr.colIdx = currentColIdx
-		segment := jr.GetSegment()
-		colWidth := keyWidthMap[currentColIdx]
-		c.logger.Debugf("Line: Drawing segment for Effective colIdx=%d, segment='%s', width=%d", currentColIdx, segment, colWidth)
+	line := renderHorizontalLine(horizontalLineSpec{
+		jr:                jr,
+		keys:              effectiveKeys,
+		widths:            ctx.Row.Widths,
+		prefix:            prefix,
+		suffix:            suffix,
+		separatorsEnabled: c.config.Settings.Separators.BetweenColumns.Enabled(),
+		newline:           c.newLine,
+		segment: func(_ int, currentColIdx, colWidth int) string {
+			jr.colIdx = currentColIdx
+			segment := jr.GetSegment()
+			c.logger.Debugf("Line: Drawing segment for Effective colIdx=%d, segment='%s', width=%d", currentColIdx, segment, colWidth)
 
-		if segment == tw.Empty {
-			line.WriteString(strings.Repeat(tw.Space, colWidth))
-		} else {
-			// Calculate how many times to repeat the segment
+			if segment == tw.Empty {
+				return strings.Repeat(tw.Space, colWidth)
+			}
+
 			segmentWidth := twwidth.Width(segment)
 			if segmentWidth <= 0 {
 				segmentWidth = 1
@@ -242,28 +224,23 @@ func (c *Colorized) Line(ctx tw.Formatting) {
 				repeat = colWidth / segmentWidth
 			}
 			drawnSegment := strings.Repeat(segment, repeat)
-			line.WriteString(drawnSegment)
 
-			// Adjust for width discrepancies
 			actualDrawnWidth := twwidth.Width(drawnSegment)
 			if actualDrawnWidth < colWidth {
 				missingWidth := colWidth - actualDrawnWidth
 				spaces := strings.Repeat(tw.Space, missingWidth)
 				if len(c.config.Border.BG) > 0 {
-					line.WriteString(Tint{BG: c.config.Border.BG}.Apply(spaces))
-				} else {
-					line.WriteString(spaces)
+					spaces = Tint{BG: c.config.Border.BG}.Apply(spaces)
 				}
 				c.logger.Debugf("Line: colIdx=%d corrected segment width, added %d spaces", currentColIdx, missingWidth)
-			} else if actualDrawnWidth > colWidth {
+				return drawnSegment + spaces
+			}
+			if actualDrawnWidth > colWidth {
 				c.logger.Debugf("Line: WARNING colIdx=%d segment draw width %d > target %d", currentColIdx, actualDrawnWidth, colWidth)
 			}
-		}
-
-		// Add junction between columns if not the last visible column
-		isLastVisible := keyIndex == len(effectiveKeys)-1
-		if !isLastVisible && c.config.Settings.Separators.BetweenColumns.Enabled() {
-			nextVisibleColIdx := effectiveKeys[keyIndex+1]
+			return drawnSegment
+		},
+		junction: func(_ int, currentColIdx, nextVisibleColIdx int) string {
 			originalPrecedingCol := -1
 			foundCurrent := false
 			for _, k := range allSortedKeys {
@@ -282,33 +259,44 @@ func (c *Colorized) Line(ctx tw.Formatting) {
 				jr.colIdx = originalPrecedingCol
 				junction := jr.RenderJunction(originalPrecedingCol, nextVisibleColIdx)
 				c.logger.Debugf("Line: Junction between visible %d (orig preceding %d) and next visible %d: '%s'", currentColIdx, originalPrecedingCol, nextVisibleColIdx, junction)
-				line.WriteString(junction)
-			} else {
-				c.logger.Debugf("Line: Could not determine original preceding column for junction before visible %d", nextVisibleColIdx)
-				line.WriteString(c.config.Separator.Apply(jr.sym.Center()))
+				return junction
 			}
-		}
-	}
+			c.logger.Debugf("Line: Could not determine original preceding column for junction before visible %d", nextVisibleColIdx)
+			return c.config.Separator.Apply(jr.sym.Center())
+		},
+	})
 
-	// Add right border if enabled
-	if c.config.Borders.Right.Enabled() {
-		originalLastColIdx := -1
-		if len(allSortedKeys) > 0 {
-			originalLastColIdx = allSortedKeys[len(allSortedKeys)-1]
-		}
-		jr.colIdx = originalLastColIdx
-		line.WriteString(jr.RenderRight(originalLastColIdx))
-	}
-
-	// Write the final line
-	line.WriteString(c.newLine)
-	c.w.Write([]byte(line.String()))
-	c.logger.Debugf("Line rendered: %s", strings.TrimSuffix(line.String(), c.newLine))
+	c.w.Write([]byte(line))
+	c.logger.Debugf("Line rendered: %s", strings.TrimSuffix(line, c.newLine))
 }
 
 // Logger sets the logger for the Colorized instance.
 func (c *Colorized) Logger(logger *ll.Logger) {
 	c.logger = logger.Namespace("colorized")
+}
+
+// Rendition updates the parts of ColorizedConfig that correspond to tw.Rendition
+// by merging the provided newRendition. Color-specific Tints are not modified.
+func (c *Colorized) Rendition(newRendition tw.Rendition) { // Method name matches interface
+	c.logger.Debug("Colorized.Rendition called. Current B/Sym/Set: B:%+v, Sym:%T, S:%+v. Override: %+v", c.config.Borders, c.config.Symbols, c.config.Settings, newRendition)
+
+	currentRenditionPart := tw.Rendition{
+		Borders:  c.config.Borders,
+		Symbols:  c.config.Symbols,
+		Settings: c.config.Settings,
+	}
+
+	mergedRenditionPart := mergeRendition(currentRenditionPart, newRendition)
+
+	c.config.Borders = mergedRenditionPart.Borders
+	c.config.Symbols = mergedRenditionPart.Symbols
+	if c.config.Symbols == nil {
+		c.config.Symbols = tw.NewSymbols(tw.StyleLight)
+	}
+	c.config.Settings = mergedRenditionPart.Settings
+
+	c.logger.Debugf("Colorized.Rendition updated. New B/Sym/Set: B:%+v, Sym:%T, S:%+v",
+		c.config.Borders, c.config.Symbols, c.config.Settings)
 }
 
 // Reset clears the renderer's internal state, including debug traces.
@@ -345,75 +333,19 @@ func (c *Colorized) formatCell(content string, width int, padding tw.Padding, al
 	c.logger.Debugf("Formatting cell: content='%s', width=%d, align=%s, paddingL='%s', paddingR='%s', tintFG=%v, tintBG=%v",
 		content, width, align, padding.Left, padding.Right, tint.FG, tint.BG)
 
-	// Return empty string if width is non-positive
 	if width <= 0 {
 		c.logger.Debugf("formatCell: width %d <= 0, returning empty string", width)
 		return tw.Empty
 	}
 
-	// Calculate visual width of content
-	contentVisualWidth := twwidth.Width(content)
+	parts := formatCellParts(content, width, padding, align, cellFormatOptions{})
 
-	// Set padding characters
-	padLeftCharStr := padding.Left
-	padRightCharStr := padding.Right
+	padLeftCharStr := parts.leftPadChar
+	padRightCharStr := parts.rightPadChar
+	leftAlignmentPadSpaces := parts.leftFill
+	rightAlignmentPadSpaces := parts.rightFill
 
-	// Determine the character to use for alignment filling.
-	// We default to the padding character defined for that side.
-	// If the padding character is empty (e.g. Overwrite: true), we MUST fallback to Space
-	// for the alignment calculation to prevent the content from shifting incorrectly.
-	alignFillLeft := padLeftCharStr
-	if alignFillLeft == tw.Empty {
-		alignFillLeft = tw.Space
-	}
-	alignFillRight := padRightCharStr
-	if alignFillRight == tw.Empty {
-		alignFillRight = tw.Space
-	}
-
-	// Calculate padding widths
-	definedPadLeftWidth := twwidth.Width(padLeftCharStr)
-	definedPadRightWidth := twwidth.Width(padRightCharStr)
-
-	// Calculate available width for content and alignment
-	availableForContentAndAlign := max(width-definedPadLeftWidth-definedPadRightWidth, 0)
-
-	// Truncate content if it exceeds available width
-	if contentVisualWidth > availableForContentAndAlign {
-		content = twwidth.Truncate(content, availableForContentAndAlign)
-		contentVisualWidth = twwidth.Width(content)
-		c.logger.Debugf("Truncated content to fit %d: '%s' (new width %d)", availableForContentAndAlign, content, contentVisualWidth)
-	}
-
-	// Calculate remaining space for alignment
-	remainingSpaceForAlignment := max(availableForContentAndAlign-contentVisualWidth, 0)
-
-	// Apply alignment padding
-	// Note: We use tw.Pad* helpers here instead of strings.Repeat to handle multi-byte fill chars correctly.
-	leftAlignmentPadSpaces := tw.Empty
-	rightAlignmentPadSpaces := tw.Empty
-
-	switch align {
-	case tw.AlignLeft:
-		rightAlignmentPadSpaces = tw.PadRight(tw.Empty, alignFillRight, remainingSpaceForAlignment)
-	case tw.AlignRight:
-		leftAlignmentPadSpaces = tw.PadLeft(tw.Empty, alignFillLeft, remainingSpaceForAlignment)
-	case tw.AlignCenter:
-		leftSpacesCount := remainingSpaceForAlignment / 2
-		rightSpacesCount := remainingSpaceForAlignment - leftSpacesCount
-		if leftSpacesCount > 0 {
-			leftAlignmentPadSpaces = tw.PadLeft(tw.Empty, alignFillLeft, leftSpacesCount)
-		}
-		if rightSpacesCount > 0 {
-			rightAlignmentPadSpaces = tw.PadRight(tw.Empty, alignFillRight, rightSpacesCount)
-		}
-	default:
-		// Default to left alignment
-		rightAlignmentPadSpaces = tw.PadRight(tw.Empty, alignFillRight, remainingSpaceForAlignment)
-	}
-
-	// Apply colors to content and padding
-	coloredContent := tint.Apply(content)
+	coloredContent := tint.Apply(parts.content)
 	coloredPadLeft := padLeftCharStr
 	coloredPadRight := padRightCharStr
 	coloredAlignPadLeft := leftAlignmentPadSpaces
@@ -421,7 +353,6 @@ func (c *Colorized) formatCell(content string, width int, padding tw.Padding, al
 
 	if len(tint.BG) > 0 {
 		bgTint := Tint{BG: tint.BG}
-		// Apply foreground color to non-space padding if foreground is defined
 		if len(tint.FG) > 0 && padLeftCharStr != tw.Space {
 			coloredPadLeft = tint.Apply(padLeftCharStr)
 		} else {
@@ -432,7 +363,6 @@ func (c *Colorized) formatCell(content string, width int, padding tw.Padding, al
 		} else {
 			coloredPadRight = bgTint.Apply(padRightCharStr)
 		}
-		// Apply background color to alignment padding
 		if leftAlignmentPadSpaces != tw.Empty {
 			coloredAlignPadLeft = bgTint.Apply(leftAlignmentPadSpaces)
 		}
@@ -440,7 +370,6 @@ func (c *Colorized) formatCell(content string, width int, padding tw.Padding, al
 			coloredAlignPadRight = bgTint.Apply(rightAlignmentPadSpaces)
 		}
 	} else if len(tint.FG) > 0 {
-		// Apply foreground color to non-space padding
 		if padLeftCharStr != tw.Space {
 			coloredPadLeft = tint.Apply(padLeftCharStr)
 		}
@@ -449,7 +378,6 @@ func (c *Colorized) formatCell(content string, width int, padding tw.Padding, al
 		}
 	}
 
-	// Build final cell string
 	var sb strings.Builder
 	sb.WriteString(coloredPadLeft)
 	sb.WriteString(coloredAlignPadLeft)
@@ -458,21 +386,16 @@ func (c *Colorized) formatCell(content string, width int, padding tw.Padding, al
 	sb.WriteString(coloredPadRight)
 	output := sb.String()
 
-	// Adjust output width if necessary (safety check)
 	currentVisualWidth := twwidth.Width(output)
 	if currentVisualWidth != width {
 		c.logger.Debugf("formatCell MISMATCH: content='%s', target_w=%d. Calculated parts width = %d. String: '%s'",
 			content, width, currentVisualWidth, output)
-		if currentVisualWidth > width {
-			output = twwidth.Truncate(output, width)
-		} else {
-			paddingSpacesStr := strings.Repeat(tw.Space, width-currentVisualWidth)
+		output = fitCellWidth(output, width, align, false, func(spaces string) string {
 			if len(tint.BG) > 0 {
-				output += Tint{BG: tint.BG}.Apply(paddingSpacesStr)
-			} else {
-				output += paddingSpacesStr
+				return Tint{BG: tint.BG}.Apply(spaces)
 			}
-		}
+			return spaces
+		})
 		c.logger.Debugf("formatCell Post-Correction: Target %d, New Visual width %d. Output: '%s'", width, twwidth.Width(output), output)
 	}
 
@@ -481,232 +404,72 @@ func (c *Colorized) formatCell(content string, width int, padding tw.Padding, al
 }
 
 // renderLine renders a single line (header, row, or footer) with colors, handling merges and separators.
-func (c *Colorized) renderLine(ctx tw.Formatting, line []string, tint Tint) {
-	// Determine number of columns
-	numCols := 0
-	if len(ctx.Row.Current) > 0 {
-		maxKey := -1
-		for k := range ctx.Row.Current {
-			if k > maxKey {
-				maxKey = k
-			}
-		}
-		numCols = maxKey + 1
-	} else {
-		maxKey := -1
-		for k := range ctx.Row.Widths {
-			if k > maxKey {
-				maxKey = k
-			}
-		}
-		numCols = maxKey + 1
+func (c *Colorized) renderLine(ctx tw.Formatting, _ []string, tint Tint) {
+	numCols := maxColumnCount(ctx.Row.Current)
+	if len(ctx.Row.Current) == 0 {
+		numCols = maxColumnCount(ctx.Row.Widths)
 	}
 
-	var output strings.Builder
-
-	// Add left border if enabled
 	prefix := tw.Empty
 	if c.config.Borders.Left.Enabled() {
 		prefix = c.config.Border.Apply(c.config.Symbols.Column())
 	}
-	output.WriteString(prefix)
-
-	// Set up separator
-	separatorDisplayWidth := 0
-	separatorString := tw.Empty
-	if c.config.Settings.Separators.BetweenColumns.Enabled() {
-		separatorString = c.config.Separator.Apply(c.config.Symbols.Column())
-		separatorDisplayWidth = twwidth.Width(c.config.Symbols.Column())
-	}
-
-	// Process each column
-	hasVisibleCell := false // set once a column that is not hidden has been reached on this line
-	for i := 0; i < numCols; {
-		// Skip hidden (zero-width) columns unless they start a horizontal merge
-		if hiddenCtx, hiddenOk := ctx.Row.Current[i]; ctx.Row.Widths.Get(i) == 0 &&
-			!(hiddenOk && hiddenCtx.Merge.Horizontal.Present && hiddenCtx.Merge.Horizontal.Start) {
-			c.logger.Debugf("renderLine: Skipping col %d (zero width, not HMerge start)", i)
-			i++
-			continue
-		}
-
-		// Determine if a separator is needed
-		shouldAddSeparator := false
-		if hasVisibleCell && c.config.Settings.Separators.BetweenColumns.Enabled() {
-			cellCtx, ok := ctx.Row.Current[i]
-			if !ok || (!cellCtx.Merge.Horizontal.Present || cellCtx.Merge.Horizontal.Start) {
-				shouldAddSeparator = true
-			}
-		}
-		if shouldAddSeparator {
-			output.WriteString(separatorString)
-			c.logger.Debugf("renderLine: Added separator '%s' before col %d", separatorString, i)
-		} else if i > 0 {
-			c.logger.Debugf("renderLine: Skipped separator before col %d due to no visible col before it or HMerge continuation", i)
-		}
-		hasVisibleCell = true
-
-		// Get cell context, use default if not present
-		cellCtx, ok := ctx.Row.Current[i]
-		if !ok {
-			cellCtx = tw.CellContext{
-				Data:    tw.Empty,
-				Align:   c.defaultAlign[ctx.Row.Position],
-				Padding: tw.Padding{Left: tw.Space, Right: tw.Space},
-				Width:   ctx.Row.Widths.Get(i),
-				Merge:   tw.MergeState{},
-			}
-		}
-
-		// Handle merged cells
-		visualWidth := 0
-		span := 1
-		isHMergeStart := ok && cellCtx.Merge.Horizontal.Present && cellCtx.Merge.Horizontal.Start
-
-		if isHMergeStart {
-			span = cellCtx.Merge.Horizontal.Span
-			if ctx.Row.Position == tw.Row {
-				// Calculate dynamic width for row merges
-				dynamicTotalWidth := 0
-				for k := 0; k < span && i+k < numCols; k++ {
-					colToSum := i + k
-					normWidth := max(ctx.NormalizedWidths.Get(colToSum), 0)
-					dynamicTotalWidth += normWidth
-					if k > 0 && separatorDisplayWidth > 0 {
-						dynamicTotalWidth += separatorDisplayWidth
-					}
-				}
-				visualWidth = dynamicTotalWidth
-				c.logger.Debugf("renderLine: Row HMerge col %d, span %d, dynamic visualWidth %d", i, span, visualWidth)
-			} else {
-				visualWidth = ctx.Row.Widths.Get(i)
-				c.logger.Debugf("renderLine: H/F HMerge col %d, span %d, pre-adjusted visualWidth %d", i, span, visualWidth)
-			}
-		} else {
-			visualWidth = ctx.Row.Widths.Get(i)
-			c.logger.Debugf("renderLine: Regular col %d, visualWidth %d", i, visualWidth)
-		}
-		if visualWidth < 0 {
-			visualWidth = 0
-		}
-
-		// Skip processing for non-start merged cells
-		if ok && cellCtx.Merge.Horizontal.Present && !cellCtx.Merge.Horizontal.Start {
-			c.logger.Debugf("renderLine: Skipping col %d processing (part of HMerge)", i)
-			i++
-			continue
-		}
-
-		// Handle empty cell context with non-zero width
-		if !ok && visualWidth > 0 {
-			spaces := strings.Repeat(tw.Space, visualWidth)
-			if len(tint.BG) > 0 {
-				output.WriteString(Tint{BG: tint.BG}.Apply(spaces))
-			} else {
-				output.WriteString(spaces)
-			}
-			c.logger.Debugf("renderLine: No cell context for col %d, writing %d spaces", i, visualWidth)
-			i += span
-			continue
-		}
-
-		// Set cell alignment
-		padding := cellCtx.Padding
-		align := cellCtx.Align
-		if align == tw.AlignNone {
-			align = c.defaultAlign[ctx.Row.Position]
-			c.logger.Debugf("renderLine: col %d using default renderer align '%s' for position %s because cellCtx.Align was AlignNone", i, align, ctx.Row.Position)
-		}
-
-		// Detect and handle TOTAL pattern
-		isTotalPattern := false
-		if i == 0 && isHMergeStart && cellCtx.Merge.Horizontal.Span >= 3 && strings.TrimSpace(cellCtx.Data) == "TOTAL" {
-			isTotalPattern = true
-			c.logger.Debugf("renderLine: Detected 'TOTAL' HMerge pattern at col 0")
-		}
-		// Override alignment for footer merges or TOTAL pattern
-		if (ctx.Row.Position == tw.Footer && isHMergeStart) || isTotalPattern {
-			if align == tw.AlignNone {
-				c.logger.Debugf("renderLine: Applying AlignRight override for Footer HMerge/TOTAL pattern at col %d. Original/default align was: %s", i, align)
-				align = tw.AlignRight
-			}
-		}
-
-		// Handle vertical/hierarchical merges
-		content := cellCtx.Data
-		if (cellCtx.Merge.Vertical.Present && !cellCtx.Merge.Vertical.Start) ||
-			(cellCtx.Merge.Hierarchical.Present && !cellCtx.Merge.Hierarchical.Start) {
-			content = tw.Empty
-			c.logger.Debugf("renderLine: Blanked data for col %d (non-start V/Hierarchical)", i)
-		}
-
-		// Apply per-column tint if available
-		cellTint := tint
-		if i < len(tint.Columns) {
-			columnTint := tint.Columns[i]
-			if len(columnTint.FG) > 0 || len(columnTint.BG) > 0 {
-				cellTint = columnTint
-			}
-		}
-
-		// Format and render the cell
-		formattedCell := c.formatCell(content, visualWidth, padding, align, cellTint)
-		if len(formattedCell) > 0 {
-			output.WriteString(formattedCell)
-		} else if visualWidth == 0 && isHMergeStart {
-			c.logger.Debugf("renderLine: Rendered HMerge START col %d resulted in 0 visual width, wrote nothing.", i)
-		} else if visualWidth == 0 {
-			c.logger.Debugf("renderLine: Rendered regular col %d resulted in 0 visual width, wrote nothing.", i)
-		}
-
-		// Log rendering details
-		if isHMergeStart {
-			c.logger.Debugf("renderLine: Rendered HMerge START col %d (span %d, visualWidth %d, align %s): '%s'",
-				i, span, visualWidth, align, formattedCell)
-		} else {
-			c.logger.Debugf("renderLine: Rendered regular col %d (visualWidth %d, align %s): '%s'",
-				i, visualWidth, align, formattedCell)
-		}
-
-		i += span
-	}
-
-	// Add right border if enabled
 	suffix := tw.Empty
 	if c.config.Borders.Right.Enabled() {
 		suffix = c.config.Border.Apply(c.config.Symbols.Column())
 	}
-	output.WriteString(suffix)
-
-	// Write the final line
-	output.WriteString(c.newLine)
-	c.w.Write([]byte(output.String()))
-	c.logger.Debugf("renderLine: Final rendered line: %s", strings.TrimSuffix(output.String(), c.newLine))
-}
-
-// Rendition updates the parts of ColorizedConfig that correspond to tw.Rendition
-// by merging the provided newRendition. Color-specific Tints are not modified.
-func (c *Colorized) Rendition(newRendition tw.Rendition) { // Method name matches interface
-	c.logger.Debug("Colorized.Rendition called. Current B/Sym/Set: B:%+v, Sym:%T, S:%+v. Override: %+v", c.config.Borders, c.config.Symbols, c.config.Settings, newRendition)
-
-	currentRenditionPart := tw.Rendition{
-		Borders:  c.config.Borders,
-		Symbols:  c.config.Symbols,
-		Settings: c.config.Settings,
+	separator := tw.Empty
+	if c.config.Settings.Separators.BetweenColumns.Enabled() {
+		separator = c.config.Separator.Apply(c.config.Symbols.Column())
 	}
+	separatorWidth := columnSeparatorWidth(c.config.Settings, c.config.Symbols)
 
-	mergedRenditionPart := mergeRendition(currentRenditionPart, newRendition)
+	renderContentLine(c.w, contentLineOptions{
+		logger:    c.logger,
+		logPrefix: "renderLine",
+		ctx:       ctx,
+		numCols:   numCols,
+		widths:    ctx.Row.Widths,
 
-	c.config.Borders = mergedRenditionPart.Borders
-	c.config.Symbols = mergedRenditionPart.Symbols
-	if c.config.Symbols == nil {
-		c.config.Symbols = tw.NewSymbols(tw.StyleLight)
-	}
-	c.config.Settings = mergedRenditionPart.Settings
+		prefix:            prefix,
+		suffix:            suffix,
+		separator:         separator,
+		separatorsEnabled: c.config.Settings.Separators.BetweenColumns.Enabled(),
+		separatorWidth:    separatorWidth,
+		newline:           c.newLine,
 
-	c.logger.Debugf("Colorized.Rendition updated. New B/Sym/Set: B:%+v, Sym:%T, S:%+v",
-		c.config.Borders, c.config.Symbols, c.config.Settings)
+		skipZeroWidthColumns: true,
+		rawMissingCells:      true,
+		blankNonStartMerges:  true,
+		callbacks: contentLineCallbacks{
+			resolveWidth: func(colIdx, span int, _ tw.CellContext, _ bool) int {
+				return horizontalMergeWidth(ctx.NormalizedWidths, colIdx, span, horizontalMergeWidthOptions{
+					columnLimit:             numCols,
+					separatorWidth:          separatorWidth,
+					separatorAfterZeroWidth: true,
+					clampNegative:           true,
+				})
+			},
+			padding: func(cell tw.CellContext, _ bool) tw.Padding {
+				return cell.Padding
+			},
+			format: func(colIdx int, _ tw.CellContext, content string, width int, padding tw.Padding, align tw.Align) string {
+				cellTint := tint
+				if colIdx < len(tint.Columns) {
+					columnTint := tint.Columns[colIdx]
+					if len(columnTint.FG) > 0 || len(columnTint.BG) > 0 {
+						cellTint = columnTint
+					}
+				}
+				return c.formatCell(content, width, padding, align, cellTint)
+			},
+			missing: func(width int) string {
+				spaces := strings.Repeat(tw.Space, width)
+				if len(tint.BG) > 0 {
+					return Tint{BG: tint.BG}.Apply(spaces)
+				}
+				return spaces
+			},
+		},
+	})
 }
-
-// Ensure Colorized implements tw.Renditioning
-var _ tw.Renditioning = (*Colorized)(nil)

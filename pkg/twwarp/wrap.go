@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/clipperhouse/uax29/v2/graphemes"
+
 	"github.com/olekukonko/tablewriter/pkg/twwidth"
 )
 
@@ -23,17 +24,6 @@ const (
 )
 
 const defaultPenalty = 1e5
-
-// isBreakSpace reports whether c separates words. The no-break spaces
-// (U+00A0, U+2007, U+202F) are spaces to unicode.IsSpace but must never end a
-// line: they bind the digits of "١٠٠ كم" or "10 €" to their unit.
-func isBreakSpace(c rune) bool {
-	switch c {
-	case '\u00a0', '\u2007', '\u202f':
-		return false
-	}
-	return unicode.IsSpace(c)
-}
 
 func SplitWords(s string) []string {
 	words := make([]string, 0, len(s)/5)
@@ -153,32 +143,6 @@ func WrapStringWithSpaces(s string, lim int) ([]string, int) {
 	return lines, currentLim
 }
 
-// stringToDisplayWidth returns a substring of s that has a display width
-// as close as possible to, but not exceeding, targetWidth.
-// It returns the substring and its actual display width.
-func stringToDisplayWidth(s string, targetWidth int) (substring string, actualWidth int) {
-	if targetWidth <= 0 {
-		return "", 0
-	}
-
-	var currentWidth int
-	var endIndex int // Tracks the byte index in the original string
-
-	g := graphemes.FromString(s)
-	for g.Next() {
-		grapheme := g.Value()
-		graphemeWidth := twwidth.Width(grapheme)
-
-		if currentWidth+graphemeWidth > targetWidth {
-			break
-		}
-
-		currentWidth += graphemeWidth
-		endIndex = g.End()
-	}
-	return s[:endIndex], currentWidth
-}
-
 // WrapWords is the low-level line-breaking algorithm, useful if you need more
 // control over the details of the text wrapping process. For most uses,
 // WrapString will be sufficient and more convenient.
@@ -240,7 +204,39 @@ func WrapWords(words []string, spc, lim, pen int) [][]string {
 	return lines
 }
 
-// getLines decomposes a multiline string into a slice of strings.
-func getLines(s string) []string {
-	return strings.Split(s, nl)
+// isBreakSpace reports whether c separates words. The no-break spaces
+// (U+00A0, U+2007, U+202F) are spaces to unicode.IsSpace but must never end a
+// line: they bind the digits of "١٠٠ كم" or "10 €" to their unit.
+func isBreakSpace(c rune) bool {
+	switch c {
+	case '\u00a0', '\u2007', '\u202f':
+		return false
+	}
+	return unicode.IsSpace(c)
+}
+
+// stringToDisplayWidth returns a substring of s that has a display width
+// as close as possible to, but not exceeding, targetWidth.
+// It returns the substring and its actual display width.
+func stringToDisplayWidth(s string, targetWidth int) (substring string, actualWidth int) {
+	if targetWidth <= 0 {
+		return "", 0
+	}
+
+	var currentWidth int
+	var endIndex int // Tracks the byte index in the original string
+
+	g := graphemes.FromString(s)
+	for g.Next() {
+		grapheme := g.Value()
+		graphemeWidth := twwidth.Width(grapheme)
+
+		if currentWidth+graphemeWidth > targetWidth {
+			break
+		}
+
+		currentWidth += graphemeWidth
+		endIndex = g.End()
+	}
+	return s[:endIndex], currentWidth
 }

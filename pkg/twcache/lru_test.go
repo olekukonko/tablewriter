@@ -6,6 +6,45 @@ import (
 	"testing"
 )
 
+// Add this to cache_test.go
+
+func TestCoverageGaps(t *testing.T) {
+	t.Run("LRU Manual Removal", func(t *testing.T) {
+		l := NewLRU[string, int](10)
+		l.Add("a", 1)
+		l.Add("b", 2)
+
+		if !l.Remove("a") {
+			t.Error("Remove('a') should return true")
+		}
+		if l.Len() != 1 {
+			t.Errorf("Expected len 1, got %d", l.Len())
+		}
+
+		if l.Remove("z") {
+			t.Error("Remove('z') should return false")
+		}
+
+		key, val, ok := l.RemoveOldest()
+		if !ok || key != "b" || val != 2 {
+			t.Error("RemoveOldest should return 'b', 2")
+		}
+
+		_, _, ok = l.RemoveOldest()
+		if ok {
+			t.Error("RemoveOldest on empty should return false")
+		}
+	})
+
+	t.Run("LRU Safety Cap", func(t *testing.T) {
+		l := NewLRU[string, int](1_000_000)
+		if l.Cap() != 100_000 {
+			t.Errorf("Expected capacity capped at 100,000, got %d", l.Cap())
+		}
+	})
+
+}
+
 func TestLRU(t *testing.T) {
 	t.Run("Basic Operations", func(t *testing.T) {
 		cache := NewLRU[string, int](128)
@@ -215,43 +254,4 @@ func TestLRU(t *testing.T) {
 			}
 		}
 	})
-}
-
-// Add this to cache_test.go
-
-func TestCoverageGaps(t *testing.T) {
-	t.Run("LRU Manual Removal", func(t *testing.T) {
-		l := NewLRU[string, int](10)
-		l.Add("a", 1)
-		l.Add("b", 2)
-
-		if !l.Remove("a") {
-			t.Error("Remove('a') should return true")
-		}
-		if l.Len() != 1 {
-			t.Errorf("Expected len 1, got %d", l.Len())
-		}
-
-		if l.Remove("z") {
-			t.Error("Remove('z') should return false")
-		}
-
-		key, val, ok := l.RemoveOldest()
-		if !ok || key != "b" || val != 2 {
-			t.Error("RemoveOldest should return 'b', 2")
-		}
-
-		_, _, ok = l.RemoveOldest()
-		if ok {
-			t.Error("RemoveOldest on empty should return false")
-		}
-	})
-
-	t.Run("LRU Safety Cap", func(t *testing.T) {
-		l := NewLRU[string, int](1_000_000)
-		if l.Cap() != 100_000 {
-			t.Errorf("Expected capacity capped at 100,000, got %d", l.Cap())
-		}
-	})
-
 }

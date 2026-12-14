@@ -1,0 +1,448 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TableWriter · CSV / JSON to Table Playground</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="style.css">
+    <script src="wasm_exec.js"></script>
+</head>
+<body>
+<div class="container">
+    <header>
+        <h1><i aria-hidden="true">▦</i> TableWriter</h1>
+        <div class="header-controls">
+            <button id="themeToggle" class="icon-btn" type="button" data-tooltip="Toggle dark mode" aria-label="Toggle dark mode">☾</button>
+        </div>
+    </header>
+
+    <div class="editor-container">
+        <div class="editor-wrapper">
+            <div class="editor-header">
+                <span>CSV / JSON Input <span class="line-count" id="inputMeta">0 chars / 0 lines</span></span>
+                <div class="editor-actions">
+                    <button id="clearBtn" class="icon-btn" type="button" data-tooltip="Clear input" aria-label="Clear input">✕</button>
+                </div>
+            </div>
+            <div class="code-editor">
+                <div class="line-numbers" id="inputLineNumbers"></div>
+                <textarea id="csvInput" spellcheck="false" autofocus placeholder="Paste CSV data here...">Name,Age,City
+Alice,30,New York
+Bob,24,Paris
+Charlie,35,London
+"David, ""Dave""",40,"San Francisco, CA"</textarea>
+                <div class="highlight" id="inputHighlight"></div>
+            </div>
+        </div>
+
+        <div class="editor-wrapper">
+            <div class="editor-header">
+                <span>Rendered Output <span class="line-count" id="outputMeta">0 chars / 0 lines</span></span>
+                <div class="editor-actions">
+                    <button id="copyBtn" class="icon-btn" type="button" data-tooltip="Copy output" aria-label="Copy output">⧉</button>
+                </div>
+            </div>
+            <div class="code-editor">
+                <div class="line-numbers" id="outputLineNumbers"></div>
+                <textarea id="outputTable" readonly spellcheck="false" placeholder="Table will appear here..."></textarea>
+                <div class="highlight" id="outputHighlight"></div>
+            </div>
+        </div>
+    </div>
+
+    <div class="footer">
+        <div class="options-panel">
+            <div class="options-grid">
+                <div class="options-group">
+                    <h3>Input</h3>
+                    <div class="setting-row" data-tooltip="Auto detects JSON from a leading { or [">
+                        <label for="inputFormat">Format</label>
+                        <div class="option">
+                            <select id="inputFormat">
+                                <option value="auto">Auto</option>
+                                <option value="csv">CSV</option>
+                                <option value="json">JSON</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="setting-row">
+                        <label for="delimiter">Delimiter</label>
+                        <div class="option">
+                            <input type="text" id="delimiter" value="," size="2">
+                        </div>
+                    </div>
+                    <label class="option" data-tooltip="Treat the first CSV row as a header">
+                        <input type="checkbox" id="hasHeader" checked>
+                        <span>First row is header</span>
+                    </label>
+                    <label class="option" data-tooltip="Allow ragged rows and normalize them to the widest row">
+                        <input type="checkbox" id="inferColumns" checked>
+                        <span>Infer columns from ragged rows</span>
+                    </label>
+                    <label class="option" data-tooltip="Render rows incrementally">
+                        <input type="checkbox" id="streaming">
+                        <span>Streaming mode</span>
+                    </label>
+                </div>
+
+                <div class="options-group">
+                    <h3>Format</h3>
+                    <div class="setting-row">
+                        <label for="rendererType">Renderer</label>
+                        <div class="option">
+                            <select id="rendererType">
+                                <option value="blueprint">Blueprint</option>
+                                <option value="colorized">Colorized</option>
+                                <option value="markdown">Markdown</option>
+                                <option value="html">HTML</option>
+                                <option value="svg">SVG</option>
+                                <option value="ocean">Ocean</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="setting-row">
+                        <label for="symbolStyle">Symbols</label>
+                        <div class="option">
+                            <select id="symbolStyle">
+                                <option value="light">Light</option>
+                                <option value="ascii">ASCII</option>
+                                <option value="heavy">Heavy</option>
+                                <option value="double">Double</option>
+                                <option value="rounded">Rounded</option>
+                                <option value="markdown">Markdown</option>
+                                <option value="graphical">Graphical</option>
+                                <option value="dotted">Dotted</option>
+                                <option value="arrow">Arrow</option>
+                                <option value="starry">Starry</option>
+                                <option value="hearts">Hearts</option>
+                                <option value="tech">Tech</option>
+                                <option value="nature">Nature</option>
+                                <option value="artistic">Artistic</option>
+                                <option value="8-bit">8-Bit</option>
+                                <option value="chaos">Chaos</option>
+                                <option value="dots">Dots</option>
+                                <option value="blocks">Blocks</option>
+                                <option value="zen">Zen</option>
+                                <option value="none">None</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="setting-row">
+                        <label for="alignment">Alignment</label>
+                        <div class="option">
+                            <select id="alignment">
+                                <option value="none">Default</option>
+                                <option value="left">Left</option>
+                                <option value="center">Center</option>
+                                <option value="right">Right</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="setting-row">
+                        <label for="autoWrap">Wrap</label>
+                        <div class="option">
+                            <select id="autoWrap">
+                                <option value="normal">Normal</option>
+                                <option value="truncate">Truncate</option>
+                                <option value="break">Break</option>
+                                <option value="none">None</option>
+                            </select>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="options-group">
+                    <h3>Table</h3>
+                    <div class="setting-row">
+                        <label for="mergeMode">Merge</label>
+                        <div class="option">
+                            <select id="mergeMode">
+                                <option value="none">None</option>
+                                <option value="horizontal">Horizontal</option>
+                                <option value="vertical">Vertical</option>
+                                <option value="both">Both</option>
+                                <option value="hierarchical">Hierarchical</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="setting-row">
+                        <label for="maxWidth">Max width</label>
+                        <div class="option">
+                            <input type="text" id="maxWidth" value="0" inputmode="numeric" size="5">
+                        </div>
+                    </div>
+                    <label class="option" data-tooltip="Show table borders and separator lines">
+                        <input type="checkbox" id="useBorder" checked>
+                        <span>Borders and lines</span>
+                    </label>
+                    <label class="option" data-tooltip="Hide columns that contain no data">
+                        <input type="checkbox" id="autoHide">
+                        <span>Auto-hide empty columns</span>
+                    </label>
+                </div>
+            </div>
+
+            <div class="actions-bar" style="flex-basis:100%; margin-left:0; justify-content:space-between; border-top:1px solid var(--border); padding-top:12px;">
+                <span class="line-count" style="margin-left:0;">Tip: press Ctrl/Cmd + Enter to convert</span>
+                <span id="statusText" class="status-text" role="status" aria-live="polite">Downloading WebAssembly...</span>
+                <button id="processButton" class="btn btn-convert" type="button" style="min-width:150px;" disabled>Loading WASM...</button>
+            </div>
+        </div>
+        <div class="footer-message">
+            <p>Built with <a href="https://github.com/olekukonko/tablewriter" target="_blank" rel="noopener" style="color: var(--primary);">TableWriter</a>. WebAssembly runs locally in your browser.</p>
+        </div>
+    </div>
+</div>
+
+<script>
+    const csvInput = document.getElementById("csvInput");
+    const outputTable = document.getElementById("outputTable");
+    const inputHighlight = document.getElementById("inputHighlight");
+    const outputHighlight = document.getElementById("outputHighlight");
+    const inputLineNumbers = document.getElementById("inputLineNumbers");
+    const outputLineNumbers = document.getElementById("outputLineNumbers");
+    const inputMeta = document.getElementById("inputMeta");
+    const outputMeta = document.getElementById("outputMeta");
+    const processButton = document.getElementById("processButton");
+    const clearBtn = document.getElementById("clearBtn");
+    const copyBtn = document.getElementById("copyBtn");
+    const themeToggle = document.getElementById("themeToggle");
+    const statusText = document.getElementById("statusText");
+
+    const go = new Go();
+    let wasmInstance = null;
+    let wasmReady = false;
+    let converting = false;
+    let pendingConvert = false;
+    let convertTimer = null;
+
+    function syncScroll(textarea, highlight, lineNumbers) {
+        lineNumbers.scrollTop = textarea.scrollTop;
+        highlight.style.transform = `translate(-${textarea.scrollLeft}px, -${textarea.scrollTop}px)`;
+    }
+
+    function updateEditorView(textarea, highlight, lineNumbers, meta) {
+        const value = textarea.value;
+        const lines = value.split("\n");
+        highlight.textContent = value;
+        lineNumbers.innerHTML = lines
+            .map((_, index) => `<div class="line-number">${index + 1}</div>`)
+            .join("");
+        meta.textContent = `${value.length} chars / ${lines.length} lines`;
+        syncScroll(textarea, highlight, lineNumbers);
+    }
+
+    function setOutput(text, isError) {
+        outputTable.value = text;
+        outputTable.scrollTop = 0;
+        outputTable.scrollLeft = 0;
+        outputHighlight.style.color = isError ? "#dc2626" : "";
+        updateEditorView(outputTable, outputHighlight, outputLineNumbers, outputMeta);
+    }
+
+    function setStatus(message, tone) {
+        statusText.textContent = message;
+        statusText.classList.toggle("is-busy", tone === "busy");
+        statusText.classList.toggle("is-error", tone === "error");
+        statusText.classList.toggle("is-ready", tone === "ready");
+    }
+
+    function setButtonState(disabled, label) {
+        processButton.disabled = disabled;
+        processButton.textContent = label;
+        processButton.setAttribute("aria-busy", disabled ? "true" : "false");
+    }
+
+    function currentOptions() {
+        return [
+            csvInput.value,
+            document.getElementById("delimiter").value,
+            document.getElementById("hasHeader").checked.toString(),
+            document.getElementById("useBorder").checked.toString(),
+            document.getElementById("alignment").value,
+            document.getElementById("symbolStyle").value,
+            document.getElementById("rendererType").value,
+            document.getElementById("streaming").checked.toString(),
+            document.getElementById("autoWrap").value,
+            document.getElementById("mergeMode").value,
+            document.getElementById("maxWidth").value,
+            document.getElementById("autoHide").checked.toString(),
+            document.getElementById("inferColumns").checked.toString(),
+            document.getElementById("inputFormat").value,
+        ];
+    }
+
+    function convert() {
+        if (!wasmReady || !wasmInstance || typeof window.goProcessCSV !== "function") {
+            setStatus("WebAssembly is still loading...", "busy");
+            return;
+        }
+        if (converting) {
+            pendingConvert = true;
+            return;
+        }
+        converting = true;
+        setButtonState(true, "Converting...");
+        setStatus("Converting...", "busy");
+        requestAnimationFrame(() => {
+            try {
+                const result = window.goProcessCSV(...currentOptions());
+                const isError = typeof result === "string" && result.startsWith("Error:");
+                setOutput(result, isError);
+                setStatus(isError ? "Conversion returned an error" : "Table updated", isError ? "error" : "ready");
+            } catch (err) {
+                console.error("Error calling Go function:", err);
+                setOutput("Error: " + err, true);
+                setStatus("Conversion failed", "error");
+            } finally {
+                converting = false;
+                setButtonState(false, "Convert to Table");
+                if (pendingConvert) {
+                    pendingConvert = false;
+                    convert();
+                }
+            }
+        });
+    }
+
+    function scheduleConvert() {
+        clearTimeout(convertTimer);
+        convertTimer = setTimeout(convert, 300);
+    }
+
+    function loadTheme() {
+        let saved = null;
+        try {
+            saved = localStorage.getItem("tablewriter-theme");
+        } catch (err) {
+            // localStorage is unavailable in some browser modes.
+        }
+        const prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+        const dark = saved ? saved === "dark" : prefersDark;
+        setTheme(dark);
+    }
+
+    function setTheme(dark) {
+        document.body.classList.toggle("dark-mode", dark);
+        themeToggle.textContent = dark ? "☀" : "☾";
+        themeToggle.setAttribute("data-tooltip", dark ? "Switch to light mode" : "Switch to dark mode");
+    }
+
+    async function instantiateWasm() {
+        try {
+            return await WebAssembly.instantiateStreaming(fetch("csv2table.wasm"), go.importObject);
+        } catch (streamingError) {
+            console.warn("instantiateStreaming failed, falling back to arrayBuffer:", streamingError);
+            const response = await fetch("csv2table.wasm");
+            if (!response.ok) {
+                throw new Error(`Failed to fetch csv2table.wasm: ${response.status}`);
+            }
+            return await WebAssembly.instantiate(await response.arrayBuffer(), go.importObject);
+        }
+    }
+
+    async function waitForBridge() {
+        const started = Date.now();
+        while (typeof window.goProcessCSV !== "function") {
+            if (Date.now() - started > 3000) {
+                throw new Error("Go WASM bridge did not initialize");
+            }
+            await new Promise(resolve => setTimeout(resolve, 10));
+        }
+    }
+
+    async function loadWasm() {
+        const started = performance.now();
+        setStatus("Downloading WebAssembly...", "busy");
+        setButtonState(true, "Loading WASM...");
+        try {
+            const result = await instantiateWasm();
+            console.log(`[wasm] instantiated in ${Math.round(performance.now() - started)}ms`);
+            setStatus("Starting WebAssembly runtime...", "busy");
+            wasmInstance = result.instance;
+            go.run(wasmInstance);
+            await waitForBridge();
+            console.log(`[wasm] bridge ready in ${Math.round(performance.now() - started)}ms`);
+            wasmReady = true;
+            setButtonState(false, "Convert to Table");
+            convert();
+        } catch (err) {
+            console.error("Error loading WASM:", err);
+            setStatus("WebAssembly failed to load", "error");
+            setButtonState(true, "WASM unavailable");
+            setOutput("Error loading WASM: " + err, true);
+        }
+    }
+
+    async function copyOutput() {
+        const text = outputTable.value;
+        if (!text) {
+            return;
+        }
+        try {
+            await navigator.clipboard.writeText(text);
+            copyBtn.textContent = "✓";
+            setTimeout(() => {
+                copyBtn.textContent = "⧉";
+            }, 1200);
+        } catch (err) {
+            console.error("Copy failed:", err);
+        }
+    }
+
+    function clearInput() {
+        clearTimeout(convertTimer);
+        csvInput.value = "";
+        updateEditorView(csvInput, inputHighlight, inputLineNumbers, inputMeta);
+        setOutput("Table will appear here...", false);
+        csvInput.focus();
+    }
+
+    themeToggle.addEventListener("click", () => {
+        const dark = !document.body.classList.contains("dark-mode");
+        setTheme(dark);
+        try {
+            localStorage.setItem("tablewriter-theme", dark ? "dark" : "light");
+        } catch (err) {
+            // localStorage is unavailable in some browser modes.
+        }
+    });
+
+    processButton.addEventListener("click", convert);
+    clearBtn.addEventListener("click", clearInput);
+    copyBtn.addEventListener("click", copyOutput);
+
+    csvInput.addEventListener("input", () => {
+        updateEditorView(csvInput, inputHighlight, inputLineNumbers, inputMeta);
+        scheduleConvert();
+    });
+    csvInput.addEventListener("scroll", () => {
+        syncScroll(csvInput, inputHighlight, inputLineNumbers);
+    });
+    outputTable.addEventListener("scroll", () => {
+        syncScroll(outputTable, outputHighlight, outputLineNumbers);
+    });
+    csvInput.addEventListener("keydown", event => {
+        if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+            event.preventDefault();
+            convert();
+        }
+    });
+
+    for (const control of document.querySelectorAll("select, input[type=checkbox], input[type=text]")) {
+        control.addEventListener("change", () => {
+            if (wasmReady) {
+                convert();
+            }
+        });
+    }
+
+    loadTheme();
+    setStatus("Downloading WebAssembly...", "busy");
+    updateEditorView(csvInput, inputHighlight, inputLineNumbers, inputMeta);
+    updateEditorView(outputTable, outputHighlight, outputLineNumbers, outputMeta);
+    loadWasm();
+</script>
+</body>
+</html>

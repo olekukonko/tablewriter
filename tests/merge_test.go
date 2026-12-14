@@ -2,6 +2,7 @@ package tests
 
 import (
 	"bytes"
+	"fmt"
 	"testing"
 
 	"github.com/olekukonko/tablewriter"
@@ -9,43 +10,41 @@ import (
 	"github.com/olekukonko/tablewriter/tw"
 )
 
-func TestVerticalMerge(t *testing.T) {
+func TestAutoHideWithHorizontalMerge(t *testing.T) {
+	data := [][]string{
+		{"Group", "", "Value"},
+		{"Group", "", "Result"},
+	}
+
 	var buf bytes.Buffer
-	table := tablewriter.NewTable(&buf, tablewriter.WithConfig(tablewriter.Config{
-		Row: tw.CellConfig{
-			Merging: tw.CellMerging{
-				Mode: tw.MergeVertical,
+	table := tablewriter.NewTable(
+		&buf,
+		tablewriter.WithConfig(tablewriter.Config{
+			Row: tw.CellConfig{
+				Merging: tw.CellMerging{
+					Mode: tw.MergeHorizontal,
+				},
 			},
-			Alignment: tw.CellAlignment{PerColumn: []tw.Align{tw.Skip, tw.Skip, tw.AlignRight, tw.AlignRight}},
-		},
-	}), tablewriter.WithRenderer(renderer.NewBlueprint(tw.Rendition{
-		Settings: tw.Settings{
-			Separators: tw.Separators{
-				BetweenRows: tw.Off,
-			},
-		},
-	})),
+			Debug: true,
+		}),
+		tablewriter.WithAutoHide(tw.On),
 	)
-	table.Header([]string{"Name", "Sign", "Rating"})
-	table.Append([]string{"A", "The Good", "500"})
-	table.Append([]string{"A", "The Very very Bad Man", "288"})
-	table.Append([]string{"B", "", "120"})
-	table.Append([]string{"B", "", "200"})
+
+	table.Header([]string{"Group", "", "Value"})
+	table.Bulk(data)
 	table.Render()
 
 	expected := `
-	┌──────┬───────────────────────┬────────┐
-	│ NAME │         SIGN          │ RATING │
-	├──────┼───────────────────────┼────────┤
-	│ A    │ The Good              │    500 │
-	│      │ The Very very Bad Man │    288 │
-	│ B    │                       │    120 │
-	│      │                       │    200 │
-	└──────┴───────────────────────┴────────┘
+┌───────┬────────┐
+│ GROUP │ VALUE  │
+├───────┼────────┤
+│ Group │ Value  │
+│ Group │ Result │
+└───────┴────────┘
 `
 
-	if !visualCheck(t, "VerticalMerge", buf.String(), expected) {
-		t.Error(table.Debug())
+	if !visualCheck(t, "AutoHideWithHorizontalMerge", buf.String(), expected) {
+		fmt.Println(buf.String())
 	}
 }
 
@@ -90,6 +89,55 @@ func TestHorizontalMerge(t *testing.T) {
 `
 
 	if !visualCheck(t, "TestHorizontalMerge", buf.String(), expected) {
+		t.Error(table.Debug())
+	}
+}
+
+func TestHorizontalMergeAlignFooter(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf, tablewriter.WithConfig(tablewriter.Config{
+		Row: tw.CellConfig{
+			Merging: tw.CellMerging{
+				Mode: tw.MergeHorizontal,
+			},
+		},
+		Footer: tw.CellConfig{
+			Merging: tw.CellMerging{
+				Mode: tw.MergeHorizontal,
+			},
+			Alignment: tw.CellAlignment{PerColumn: []tw.Align{tw.Skip, tw.Skip, tw.AlignRight, tw.AlignLeft}},
+		},
+	}),
+		tablewriter.WithRenderer(renderer.NewBlueprint(tw.Rendition{
+			Settings: tw.Settings{
+				Separators: tw.Separators{
+					BetweenRows: tw.On,
+				},
+			},
+		})),
+	)
+	table.Header([]string{"Date", "Description", "Status", "Conclusion"})
+	table.Append([]string{"1/1/2014", "Domain name", "Successful", "Successful"})
+	table.Append([]string{"1/1/2014", "Domain name", "Pending", "Waiting"})
+	table.Append([]string{"1/1/2014", "Domain name", "Successful", "Rejected"})
+	table.Footer([]string{"", "", "TOTAL", "$145.93"}) // Fixed from Append
+	table.Render()
+
+	expected := `
+  ┌──────────┬─────────────┬────────────┬────────────┐
+  │   DATE   │ DESCRIPTION │   STATUS   │ CONCLUSION │
+  ├──────────┼─────────────┼────────────┴────────────┤
+  │ 1/1/2014 │ Domain name │ Successful              │
+  ├──────────┼─────────────┼────────────┬────────────┤
+  │ 1/1/2014 │ Domain name │ Pending    │ Waiting    │
+  ├──────────┼─────────────┼────────────┼────────────┤
+  │ 1/1/2014 │ Domain name │ Successful │ Rejected   │
+  ├──────────┴─────────────┴────────────┼────────────┤
+  │                               TOTAL │ $145.93    │
+  └─────────────────────────────────────┴────────────┘
+`
+	check := visualCheck(t, "HorizontalMergeAlignFooter", buf.String(), expected)
+	if !check {
 		t.Error(table.Debug())
 	}
 }
@@ -188,98 +236,6 @@ func TestHorizontalMergeEachLineCenter(t *testing.T) {
 `
 	check := visualCheck(t, "HorizontalMergeEachLineCenter", buf.String(), expected)
 	if !check {
-		t.Error(table.Debug())
-	}
-}
-
-func TestHorizontalMergeAlignFooter(t *testing.T) {
-	var buf bytes.Buffer
-	table := tablewriter.NewTable(&buf, tablewriter.WithConfig(tablewriter.Config{
-		Row: tw.CellConfig{
-			Merging: tw.CellMerging{
-				Mode: tw.MergeHorizontal,
-			},
-		},
-		Footer: tw.CellConfig{
-			Merging: tw.CellMerging{
-				Mode: tw.MergeHorizontal,
-			},
-			Alignment: tw.CellAlignment{PerColumn: []tw.Align{tw.Skip, tw.Skip, tw.AlignRight, tw.AlignLeft}},
-		},
-	}),
-		tablewriter.WithRenderer(renderer.NewBlueprint(tw.Rendition{
-			Settings: tw.Settings{
-				Separators: tw.Separators{
-					BetweenRows: tw.On,
-				},
-			},
-		})),
-	)
-	table.Header([]string{"Date", "Description", "Status", "Conclusion"})
-	table.Append([]string{"1/1/2014", "Domain name", "Successful", "Successful"})
-	table.Append([]string{"1/1/2014", "Domain name", "Pending", "Waiting"})
-	table.Append([]string{"1/1/2014", "Domain name", "Successful", "Rejected"})
-	table.Footer([]string{"", "", "TOTAL", "$145.93"}) // Fixed from Append
-	table.Render()
-
-	expected := `
-  ┌──────────┬─────────────┬────────────┬────────────┐
-  │   DATE   │ DESCRIPTION │   STATUS   │ CONCLUSION │
-  ├──────────┼─────────────┼────────────┴────────────┤
-  │ 1/1/2014 │ Domain name │ Successful              │
-  ├──────────┼─────────────┼────────────┬────────────┤
-  │ 1/1/2014 │ Domain name │ Pending    │ Waiting    │
-  ├──────────┼─────────────┼────────────┼────────────┤
-  │ 1/1/2014 │ Domain name │ Successful │ Rejected   │
-  ├──────────┴─────────────┴────────────┼────────────┤
-  │                               TOTAL │ $145.93    │
-  └─────────────────────────────────────┴────────────┘
-`
-	check := visualCheck(t, "HorizontalMergeAlignFooter", buf.String(), expected)
-	if !check {
-		t.Error(table.Debug())
-	}
-}
-
-func TestVerticalMergeLines(t *testing.T) {
-	var buf bytes.Buffer
-	table := tablewriter.NewTable(&buf, tablewriter.WithConfig(tablewriter.Config{
-		Row: tw.CellConfig{
-			Merging: tw.CellMerging{
-				Mode: tw.MergeVertical,
-			},
-			Alignment: tw.CellAlignment{PerColumn: []tw.Align{tw.Skip, tw.Skip, tw.AlignRight, tw.AlignRight}},
-		},
-	}), tablewriter.WithRenderer(renderer.NewBlueprint(tw.Rendition{
-		// Symbols: tw.NewSymbols(tw.StyleMerger),
-		Settings: tw.Settings{
-			Separators: tw.Separators{
-				BetweenRows: tw.On,
-			},
-		},
-	})))
-	table.Header([]string{"Name", "Sign", "Rating"})
-	table.Append([]string{"A", "The Good", "500"})
-	table.Append([]string{"A", "The Very very Bad Man", "288"})
-	table.Append([]string{"B", "C", "120"})
-	table.Append([]string{"B", "C", "200"})
-	table.Render()
-
-	expected := `
-       ┌──────┬───────────────────────┬────────┐
-       │ NAME │         SIGN          │ RATING │
-       ├──────┼───────────────────────┼────────┤
-       │ A    │ The Good              │    500 │
-       │      ├───────────────────────┼────────┤
-       │      │ The Very very Bad Man │    288 │
-       ├──────┼───────────────────────┼────────┤
-       │ B    │ C                     │    120 │
-       │      │                       ├────────┤
-       │      │                       │    200 │
-       └──────┴───────────────────────┴────────┘
-`
-
-	if !visualCheck(t, "VerticalMergeLines", buf.String(), expected) {
 		t.Error(table.Debug())
 	}
 }
@@ -546,6 +502,127 @@ func TestMergeHierarchical(t *testing.T) {
 	}
 }
 
+// TestMergeHierarchicalByColumnIndex verifies that hierarchical merging
+// correctly respects the column index filter.
+func TestMergeHierarchicalByColumnIndex(t *testing.T) {
+	var buf bytes.Buffer
+
+	data := [][]string{
+		{"Engineering", "Backend", "API Team", "Alice"},
+		{"Engineering", "Backend", "Database Team", "Bob"},
+		{"Engineering", "Frontend", "UI Team", "Charlie"},
+		{"Marketing", "Digital", "SEO Team", "Dave"},
+		{"Marketing", "Digital", "Content Team", "Eve"},
+		{"Marketing", "Brand", "PR Team", "Frank"},
+	}
+
+	// Use the new fluent builder to enable hierarchical merging for columns 0 and 1 only.
+	b := tablewriter.NewConfigBuilder()
+	b.Row().Merging().
+		WithMode(tw.MergeHierarchical).
+		ByColumnIndex([]int{0, 1}).
+		Build()
+
+	table := tablewriter.NewTable(&buf,
+		tablewriter.WithConfig(b.Build()),
+		tablewriter.WithRenderer(renderer.NewBlueprint(tw.Rendition{
+			Settings: tw.Settings{
+				Separators: tw.Separators{
+					BetweenRows: tw.On,
+				},
+			},
+		})))
+
+	table.Header([]string{"Department", "Division", "Team", "Lead"})
+	table.Bulk(data)
+	table.Render()
+
+	// EXPECTED:
+	// - Column 0 ("Department") SHOULD merge.
+	// - Column 1 ("Division") SHOULD merge hierarchically (e.g., "Backend" and "Digital").
+	// - Column 2 ("Team") should NOT merge because it's not in the index list.
+	//   This will break the hierarchical chain for column 3.
+	// - Column 3 ("Lead") should NOT merge.
+	expected := `
+		┌─────────────┬──────────┬───────────────┬─────────┐
+		│ DEPARTMENT  │ DIVISION │     TEAM      │  LEAD   │
+		├─────────────┼──────────┼───────────────┼─────────┤
+		│ Engineering │ Backend  │ API Team      │ Alice   │
+		│             │          ├───────────────┼─────────┤
+		│             │          │ Database Team │ Bob     │
+		│             ├──────────┼───────────────┼─────────┤
+		│             │ Frontend │ UI Team       │ Charlie │
+		├─────────────┼──────────┼───────────────┼─────────┤
+		│ Marketing   │ Digital  │ SEO Team      │ Dave    │
+		│             │          ├───────────────┼─────────┤
+		│             │          │ Content Team  │ Eve     │
+		│             ├──────────┼───────────────┼─────────┤
+		│             │ Brand    │ PR Team       │ Frank   │
+		└─────────────┴──────────┴───────────────┴─────────┘
+`
+	if !visualCheck(t, "MergeHierarchicalByColumnIndex", buf.String(), expected) {
+		t.Error(table.Debug())
+	}
+}
+
+func TestMergeHierarchicalCombined(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf, tablewriter.WithConfig(tablewriter.Config{
+		Header: tw.CellConfig{Alignment: tw.CellAlignment{Global: tw.AlignCenter}},
+		Row: tw.CellConfig{
+			Merging:   tw.CellMerging{Mode: tw.MergeHierarchical},
+			Alignment: tw.CellAlignment{Global: tw.AlignLeft},
+		},
+		Footer: tw.CellConfig{
+			Alignment: tw.CellAlignment{Global: tw.AlignLeft},
+			Merging: tw.CellMerging{
+				Mode: tw.MergeHorizontal,
+			},
+		},
+		Debug: true,
+	}),
+		tablewriter.WithRenderer(renderer.NewBlueprint(tw.Rendition{
+			Settings: tw.Settings{Separators: tw.Separators{BetweenRows: tw.On}},
+		})),
+	)
+
+	data := [][]string{
+		{"Engineering", "Backend", "API Team", "Alice"},
+		{"Engineering", "Backend", "Database Team", "Bob"},
+		{"Engineering", "Frontend", "UI Team", "Charlie"},
+		{"Marketing", "Digital", "SEO Team", "Dave"},
+		{"Marketing", "Digital", "Content Team", "Eve"},
+	}
+
+	table.Header([]string{"Department", "Division", "Team", "Lead"})
+	table.Bulk(data)
+	table.Footer([]string{"Total Teams", "5", "5", "5"})
+	table.Render()
+
+	expected := `
+		┌─────────────┬──────────┬───────────────┬─────────┐
+		│ DEPARTMENT  │ DIVISION │     TEAM      │  LEAD   │
+		├─────────────┼──────────┼───────────────┼─────────┤
+		│ Engineering │ Backend  │ API Team      │ Alice   │
+		│             │          ├───────────────┼─────────┤
+		│             │          │ Database Team │ Bob     │
+		│             ├──────────┼───────────────┼─────────┤
+		│             │ Frontend │ UI Team       │ Charlie │
+		├─────────────┼──────────┼───────────────┼─────────┤
+		│ Marketing   │ Digital  │ SEO Team      │ Dave    │
+		│             │          ├───────────────┼─────────┤
+		│             │          │ Content Team  │ Eve     │
+		├─────────────┼──────────┴───────────────┴─────────┤
+		│ Total Teams │ 5                                  │
+		└─────────────┴────────────────────────────────────┘
+
+`
+	check := visualCheck(t, "MergeHierarchical", buf.String(), expected)
+	if !check {
+		t.Error(table.Debug())
+	}
+}
+
 func TestMergeHierarchicalUnicode(t *testing.T) {
 	var buf bytes.Buffer
 	table := tablewriter.NewTable(&buf, tablewriter.WithConfig(tablewriter.Config{
@@ -590,54 +667,136 @@ func TestMergeHierarchicalUnicode(t *testing.T) {
 	}
 }
 
-func TestMergeWithPadding(t *testing.T) {
+// Cells whose lines differ only in where they break must not be merged.
+func TestMergeMultiLineCellsWithDifferentBreaks(t *testing.T) {
+	tests := []struct {
+		name     string
+		mode     int
+		rows     [][]string
+		expected string
+	}{
+		{
+			name: "Horizontal",
+			mode: tw.MergeHorizontal,
+			rows: [][]string{{"ab\nc", "a\nbc"}},
+			expected: `
+	┌────┬────┐
+	│ A  │ B  │
+	├────┼────┤
+	│ ab │ a  │
+	│ c  │ bc │
+	└────┴────┘
+`,
+		},
+		{
+			name: "Vertical",
+			mode: tw.MergeVertical,
+			rows: [][]string{{"ab\nc", "1"}, {"a\nbc", "2"}},
+			expected: `
+	┌────┬───┐
+	│ A  │ B │
+	├────┼───┤
+	│ ab │ 1 │
+	│ c  │   │
+	│ a  │ 2 │
+	│ bc │   │
+	└────┴───┘
+`,
+		},
+		{
+			name: "Hierarchical",
+			mode: tw.MergeHierarchical,
+			rows: [][]string{{"ab\nc", "1"}, {"a\nbc", "2"}},
+			expected: `
+	┌────┬───┐
+	│ A  │ B │
+	├────┼───┤
+	│ ab │ 1 │
+	│ c  │   │
+	│ a  │ 2 │
+	│ bc │   │
+	└────┴───┘
+`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			table := tablewriter.NewTable(&buf, tablewriter.WithConfig(tablewriter.Config{
+				Row: tw.CellConfig{
+					Merging: tw.CellMerging{Mode: tt.mode},
+				},
+			}))
+			table.Header([]string{"A", "B"})
+			table.Bulk(tt.rows)
+			table.Render()
+
+			if !visualCheck(t, "MergeMultiLineCellsWithDifferentBreaks"+tt.name, buf.String(), tt.expected) {
+				t.Error(table.Debug())
+			}
+		})
+	}
+}
+
+// TestMergeVerticalByColumnIndex verifies that vertical merging
+// only applies to the columns specified by the new API.
+func TestMergeVerticalByColumnIndex(t *testing.T) {
 	var buf bytes.Buffer
 
-	table := tablewriter.NewTable(&buf, tablewriter.WithConfig(tablewriter.Config{
-		Row: tw.CellConfig{
-			Merging: tw.CellMerging{
-				Mode: tw.MergeBoth,
-			},
-			Alignment: tw.CellAlignment{PerColumn: []tw.Align{tw.Skip, tw.Skip, tw.AlignRight, tw.AlignLeft}},
-		},
-		Footer: tw.CellConfig{
-			Padding: tw.CellPadding{
-				Global:    tw.Padding{Left: "*", Right: "*", Top: "", Bottom: ""},
-				PerColumn: []tw.Padding{{}, {}, {Bottom: "^"}, {Bottom: "."}},
-			},
-			Alignment: tw.CellAlignment{PerColumn: []tw.Align{tw.Skip, tw.Skip, tw.AlignRight, tw.AlignLeft}},
-		},
-	}), tablewriter.WithRenderer(renderer.NewBlueprint(tw.Rendition{
-		// Symbols: tw.NewSymbols(tw.StyleASCII),
-		Settings: tw.Settings{
-			Separators: tw.Separators{
-				BetweenRows: tw.On,
-			},
-		},
-	})))
+	// Data where columns 0, 1, and 3 have duplicates that could be merged.
+	data := [][]string{
+		{"A", "The Good", "500", "OK"},
+		{"A", "The Bad", "288", "OK"},
+		{"B", "The Ugly", "120", "FAIL"},
+		{"B", "The Ugly", "200", "FAIL"},
+		{"B", "The Ugly", "300", "OK"},
+	}
 
-	table.Header([]string{"Date", "Description", "Status", "Conclusion"})
-	table.Append([]string{"1/1/2014", "Domain name", "Successful", "Successful"})
-	table.Append([]string{"1/1/2014", "Domain name", "Pending", "Waiting"})
-	table.Append([]string{"1/1/2014", "Domain name", "Successful", "Rejected"})
-	table.Append([]string{"", "", "TOTAL", "$145.93"})
+	// Use the new fluent builder to configure column-specific merging.
+	b := tablewriter.NewConfigBuilder()
+	b.Row().Merging().
+		WithMode(tw.MergeVertical). // Enable Vertical Merging
+		ByColumnIndex([]int{0, 3}). // ONLY apply it to column 0 and 3
+		Build()
+
+	table := tablewriter.NewTable(&buf,
+		tablewriter.WithConfig(b.Build()),
+		tablewriter.WithRenderer(renderer.NewBlueprint(tw.Rendition{
+			Settings: tw.Settings{
+				Separators: tw.Separators{
+					BetweenRows: tw.On,
+				},
+			},
+		})))
+
+	table.Header([]string{"Name", "Sign", "Rating", "Status"})
+	table.Bulk(data)
 	table.Render()
 
+	// EXPECTED:
+	// - Column 0 ("Name") SHOULD be merged.
+	// - Column 1 ("Sign") should NOT be merged, even though "The Ugly" repeats.
+	// - Column 3 ("Status") SHOULD be merged.
 	expected := `
-	┌──────────┬─────────────┬────────────┬────────────┐
-	│   DATE   │ DESCRIPTION │   STATUS   │ CONCLUSION │
-	├──────────┼─────────────┼────────────┴────────────┤
-	│ 1/1/2014 │ Domain name │              Successful │
-	│          │             ├────────────┬────────────┤
-	│          │             │    Pending │ Waiting    │
-	│          │             ├────────────┼────────────┤
-	│          │             │ Successful │ Rejected   │
-	├──────────┼─────────────┼────────────┼────────────┤
-	│          │             │      TOTAL │ $145.93    │
-	│          │             │^^^^^^^^^^^^│............│
-	└──────────┴─────────────┴────────────┴────────────┘
+			┌──────┬──────────┬────────┬────────┐
+			│ NAME │   SIGN   │ RATING │ STATUS │
+			├──────┼──────────┼────────┼────────┤
+			│ A    │ The Good │ 500    │ OK     │
+			│      ├──────────┼────────┤        │
+			│      │ The Bad  │ 288    │        │
+			├──────┼──────────┼────────┼────────┤
+			│ B    │ The Ugly │ 120    │ FAIL   │
+			│      ├──────────┼────────┤        │
+			│      │ The Ugly │ 200    │        │
+			│      ├──────────┼────────┼────────┤
+			│      │ The Ugly │ 300    │ OK     │
+			└──────┴──────────┴────────┴────────┘
 `
-	visualCheck(t, "MergeWithPadding", buf.String(), expected)
+
+	if !visualCheck(t, "MergeVerticalByColumnIndex", buf.String(), expected) {
+		t.Error(table.Debug())
+	}
 }
 
 func TestMergeWithMultipleLines(t *testing.T) {
@@ -788,255 +947,135 @@ func TestMergeWithMultipleLines(t *testing.T) {
 	})
 }
 
-func TestMergeHierarchicalCombined(t *testing.T) {
+func TestMergeWithPadding(t *testing.T) {
 	var buf bytes.Buffer
+
 	table := tablewriter.NewTable(&buf, tablewriter.WithConfig(tablewriter.Config{
-		Header: tw.CellConfig{Alignment: tw.CellAlignment{Global: tw.AlignCenter}},
 		Row: tw.CellConfig{
-			Merging:   tw.CellMerging{Mode: tw.MergeHierarchical},
-			Alignment: tw.CellAlignment{Global: tw.AlignLeft},
+			Merging: tw.CellMerging{
+				Mode: tw.MergeBoth,
+			},
+			Alignment: tw.CellAlignment{PerColumn: []tw.Align{tw.Skip, tw.Skip, tw.AlignRight, tw.AlignLeft}},
 		},
 		Footer: tw.CellConfig{
-			Alignment: tw.CellAlignment{Global: tw.AlignLeft},
+			Padding: tw.CellPadding{
+				Global:    tw.Padding{Left: "*", Right: "*", Top: "", Bottom: ""},
+				PerColumn: []tw.Padding{{}, {}, {Bottom: "^"}, {Bottom: "."}},
+			},
+			Alignment: tw.CellAlignment{PerColumn: []tw.Align{tw.Skip, tw.Skip, tw.AlignRight, tw.AlignLeft}},
+		},
+	}), tablewriter.WithRenderer(renderer.NewBlueprint(tw.Rendition{
+		// Symbols: tw.NewSymbols(tw.StyleASCII),
+		Settings: tw.Settings{
+			Separators: tw.Separators{
+				BetweenRows: tw.On,
+			},
+		},
+	})))
+
+	table.Header([]string{"Date", "Description", "Status", "Conclusion"})
+	table.Append([]string{"1/1/2014", "Domain name", "Successful", "Successful"})
+	table.Append([]string{"1/1/2014", "Domain name", "Pending", "Waiting"})
+	table.Append([]string{"1/1/2014", "Domain name", "Successful", "Rejected"})
+	table.Append([]string{"", "", "TOTAL", "$145.93"})
+	table.Render()
+
+	expected := `
+	┌──────────┬─────────────┬────────────┬────────────┐
+	│   DATE   │ DESCRIPTION │   STATUS   │ CONCLUSION │
+	├──────────┼─────────────┼────────────┴────────────┤
+	│ 1/1/2014 │ Domain name │              Successful │
+	│          │             ├────────────┬────────────┤
+	│          │             │    Pending │ Waiting    │
+	│          │             ├────────────┼────────────┤
+	│          │             │ Successful │ Rejected   │
+	├──────────┼─────────────┼────────────┼────────────┤
+	│          │             │      TOTAL │ $145.93    │
+	│          │             │^^^^^^^^^^^^│............│
+	└──────────┴─────────────┴────────────┴────────────┘
+`
+	visualCheck(t, "MergeWithPadding", buf.String(), expected)
+}
+
+func TestVerticalMerge(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf, tablewriter.WithConfig(tablewriter.Config{
+		Row: tw.CellConfig{
 			Merging: tw.CellMerging{
-				Mode: tw.MergeHorizontal,
+				Mode: tw.MergeVertical,
+			},
+			Alignment: tw.CellAlignment{PerColumn: []tw.Align{tw.Skip, tw.Skip, tw.AlignRight, tw.AlignRight}},
+		},
+	}), tablewriter.WithRenderer(renderer.NewBlueprint(tw.Rendition{
+		Settings: tw.Settings{
+			Separators: tw.Separators{
+				BetweenRows: tw.Off,
 			},
 		},
-		Debug: true,
-	}),
-		tablewriter.WithRenderer(renderer.NewBlueprint(tw.Rendition{
-			Settings: tw.Settings{Separators: tw.Separators{BetweenRows: tw.On}},
-		})),
+	})),
 	)
-
-	data := [][]string{
-		{"Engineering", "Backend", "API Team", "Alice"},
-		{"Engineering", "Backend", "Database Team", "Bob"},
-		{"Engineering", "Frontend", "UI Team", "Charlie"},
-		{"Marketing", "Digital", "SEO Team", "Dave"},
-		{"Marketing", "Digital", "Content Team", "Eve"},
-	}
-
-	table.Header([]string{"Department", "Division", "Team", "Lead"})
-	table.Bulk(data)
-	table.Footer([]string{"Total Teams", "5", "5", "5"})
+	table.Header([]string{"Name", "Sign", "Rating"})
+	table.Append([]string{"A", "The Good", "500"})
+	table.Append([]string{"A", "The Very very Bad Man", "288"})
+	table.Append([]string{"B", "", "120"})
+	table.Append([]string{"B", "", "200"})
 	table.Render()
 
 	expected := `
-		┌─────────────┬──────────┬───────────────┬─────────┐
-		│ DEPARTMENT  │ DIVISION │     TEAM      │  LEAD   │
-		├─────────────┼──────────┼───────────────┼─────────┤
-		│ Engineering │ Backend  │ API Team      │ Alice   │
-		│             │          ├───────────────┼─────────┤
-		│             │          │ Database Team │ Bob     │
-		│             ├──────────┼───────────────┼─────────┤
-		│             │ Frontend │ UI Team       │ Charlie │
-		├─────────────┼──────────┼───────────────┼─────────┤
-		│ Marketing   │ Digital  │ SEO Team      │ Dave    │
-		│             │          ├───────────────┼─────────┤
-		│             │          │ Content Team  │ Eve     │
-		├─────────────┼──────────┴───────────────┴─────────┤
-		│ Total Teams │ 5                                  │
-		└─────────────┴────────────────────────────────────┘
-
+	┌──────┬───────────────────────┬────────┐
+	│ NAME │         SIGN          │ RATING │
+	├──────┼───────────────────────┼────────┤
+	│ A    │ The Good              │    500 │
+	│      │ The Very very Bad Man │    288 │
+	│ B    │                       │    120 │
+	│      │                       │    200 │
+	└──────┴───────────────────────┴────────┘
 `
-	check := visualCheck(t, "MergeHierarchical", buf.String(), expected)
-	if !check {
+
+	if !visualCheck(t, "VerticalMerge", buf.String(), expected) {
 		t.Error(table.Debug())
 	}
 }
 
-// TestMergeVerticalByColumnIndex verifies that vertical merging
-// only applies to the columns specified by the new API.
-func TestMergeVerticalByColumnIndex(t *testing.T) {
+func TestVerticalMergeLines(t *testing.T) {
 	var buf bytes.Buffer
-
-	// Data where columns 0, 1, and 3 have duplicates that could be merged.
-	data := [][]string{
-		{"A", "The Good", "500", "OK"},
-		{"A", "The Bad", "288", "OK"},
-		{"B", "The Ugly", "120", "FAIL"},
-		{"B", "The Ugly", "200", "FAIL"},
-		{"B", "The Ugly", "300", "OK"},
-	}
-
-	// Use the new fluent builder to configure column-specific merging.
-	b := tablewriter.NewConfigBuilder()
-	b.Row().Merging().
-		WithMode(tw.MergeVertical). // Enable Vertical Merging
-		ByColumnIndex([]int{0, 3}). // ONLY apply it to column 0 and 3
-		Build()
-
-	table := tablewriter.NewTable(&buf,
-		tablewriter.WithConfig(b.Build()),
-		tablewriter.WithRenderer(renderer.NewBlueprint(tw.Rendition{
-			Settings: tw.Settings{
-				Separators: tw.Separators{
-					BetweenRows: tw.On,
-				},
+	table := tablewriter.NewTable(&buf, tablewriter.WithConfig(tablewriter.Config{
+		Row: tw.CellConfig{
+			Merging: tw.CellMerging{
+				Mode: tw.MergeVertical,
 			},
-		})))
-
-	table.Header([]string{"Name", "Sign", "Rating", "Status"})
-	table.Bulk(data)
+			Alignment: tw.CellAlignment{PerColumn: []tw.Align{tw.Skip, tw.Skip, tw.AlignRight, tw.AlignRight}},
+		},
+	}), tablewriter.WithRenderer(renderer.NewBlueprint(tw.Rendition{
+		// Symbols: tw.NewSymbols(tw.StyleMerger),
+		Settings: tw.Settings{
+			Separators: tw.Separators{
+				BetweenRows: tw.On,
+			},
+		},
+	})))
+	table.Header([]string{"Name", "Sign", "Rating"})
+	table.Append([]string{"A", "The Good", "500"})
+	table.Append([]string{"A", "The Very very Bad Man", "288"})
+	table.Append([]string{"B", "C", "120"})
+	table.Append([]string{"B", "C", "200"})
 	table.Render()
 
-	// EXPECTED:
-	// - Column 0 ("Name") SHOULD be merged.
-	// - Column 1 ("Sign") should NOT be merged, even though "The Ugly" repeats.
-	// - Column 3 ("Status") SHOULD be merged.
 	expected := `
-			┌──────┬──────────┬────────┬────────┐
-			│ NAME │   SIGN   │ RATING │ STATUS │
-			├──────┼──────────┼────────┼────────┤
-			│ A    │ The Good │ 500    │ OK     │
-			│      ├──────────┼────────┤        │
-			│      │ The Bad  │ 288    │        │
-			├──────┼──────────┼────────┼────────┤
-			│ B    │ The Ugly │ 120    │ FAIL   │
-			│      ├──────────┼────────┤        │
-			│      │ The Ugly │ 200    │        │
-			│      ├──────────┼────────┼────────┤
-			│      │ The Ugly │ 300    │ OK     │
-			└──────┴──────────┴────────┴────────┘
+       ┌──────┬───────────────────────┬────────┐
+       │ NAME │         SIGN          │ RATING │
+       ├──────┼───────────────────────┼────────┤
+       │ A    │ The Good              │    500 │
+       │      ├───────────────────────┼────────┤
+       │      │ The Very very Bad Man │    288 │
+       ├──────┼───────────────────────┼────────┤
+       │ B    │ C                     │    120 │
+       │      │                       ├────────┤
+       │      │                       │    200 │
+       └──────┴───────────────────────┴────────┘
 `
 
-	if !visualCheck(t, "MergeVerticalByColumnIndex", buf.String(), expected) {
+	if !visualCheck(t, "VerticalMergeLines", buf.String(), expected) {
 		t.Error(table.Debug())
-	}
-}
-
-// TestMergeHierarchicalByColumnIndex verifies that hierarchical merging
-// correctly respects the column index filter.
-func TestMergeHierarchicalByColumnIndex(t *testing.T) {
-	var buf bytes.Buffer
-
-	data := [][]string{
-		{"Engineering", "Backend", "API Team", "Alice"},
-		{"Engineering", "Backend", "Database Team", "Bob"},
-		{"Engineering", "Frontend", "UI Team", "Charlie"},
-		{"Marketing", "Digital", "SEO Team", "Dave"},
-		{"Marketing", "Digital", "Content Team", "Eve"},
-		{"Marketing", "Brand", "PR Team", "Frank"},
-	}
-
-	// Use the new fluent builder to enable hierarchical merging for columns 0 and 1 only.
-	b := tablewriter.NewConfigBuilder()
-	b.Row().Merging().
-		WithMode(tw.MergeHierarchical).
-		ByColumnIndex([]int{0, 1}).
-		Build()
-
-	table := tablewriter.NewTable(&buf,
-		tablewriter.WithConfig(b.Build()),
-		tablewriter.WithRenderer(renderer.NewBlueprint(tw.Rendition{
-			Settings: tw.Settings{
-				Separators: tw.Separators{
-					BetweenRows: tw.On,
-				},
-			},
-		})))
-
-	table.Header([]string{"Department", "Division", "Team", "Lead"})
-	table.Bulk(data)
-	table.Render()
-
-	// EXPECTED:
-	// - Column 0 ("Department") SHOULD merge.
-	// - Column 1 ("Division") SHOULD merge hierarchically (e.g., "Backend" and "Digital").
-	// - Column 2 ("Team") should NOT merge because it's not in the index list.
-	//   This will break the hierarchical chain for column 3.
-	// - Column 3 ("Lead") should NOT merge.
-	expected := `
-		┌─────────────┬──────────┬───────────────┬─────────┐
-		│ DEPARTMENT  │ DIVISION │     TEAM      │  LEAD   │
-		├─────────────┼──────────┼───────────────┼─────────┤
-		│ Engineering │ Backend  │ API Team      │ Alice   │
-		│             │          ├───────────────┼─────────┤
-		│             │          │ Database Team │ Bob     │
-		│             ├──────────┼───────────────┼─────────┤
-		│             │ Frontend │ UI Team       │ Charlie │
-		├─────────────┼──────────┼───────────────┼─────────┤
-		│ Marketing   │ Digital  │ SEO Team      │ Dave    │
-		│             │          ├───────────────┼─────────┤
-		│             │          │ Content Team  │ Eve     │
-		│             ├──────────┼───────────────┼─────────┤
-		│             │ Brand    │ PR Team       │ Frank   │
-		└─────────────┴──────────┴───────────────┴─────────┘
-`
-	if !visualCheck(t, "MergeHierarchicalByColumnIndex", buf.String(), expected) {
-		t.Error(table.Debug())
-	}
-}
-
-// Cells whose lines differ only in where they break must not be merged.
-func TestMergeMultiLineCellsWithDifferentBreaks(t *testing.T) {
-	tests := []struct {
-		name     string
-		mode     int
-		rows     [][]string
-		expected string
-	}{
-		{
-			name: "Horizontal",
-			mode: tw.MergeHorizontal,
-			rows: [][]string{{"ab\nc", "a\nbc"}},
-			expected: `
-	┌────┬────┐
-	│ A  │ B  │
-	├────┼────┤
-	│ ab │ a  │
-	│ c  │ bc │
-	└────┴────┘
-`,
-		},
-		{
-			name: "Vertical",
-			mode: tw.MergeVertical,
-			rows: [][]string{{"ab\nc", "1"}, {"a\nbc", "2"}},
-			expected: `
-	┌────┬───┐
-	│ A  │ B │
-	├────┼───┤
-	│ ab │ 1 │
-	│ c  │   │
-	│ a  │ 2 │
-	│ bc │   │
-	└────┴───┘
-`,
-		},
-		{
-			name: "Hierarchical",
-			mode: tw.MergeHierarchical,
-			rows: [][]string{{"ab\nc", "1"}, {"a\nbc", "2"}},
-			expected: `
-	┌────┬───┐
-	│ A  │ B │
-	├────┼───┤
-	│ ab │ 1 │
-	│ c  │   │
-	│ a  │ 2 │
-	│ bc │   │
-	└────┴───┘
-`,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			var buf bytes.Buffer
-			table := tablewriter.NewTable(&buf, tablewriter.WithConfig(tablewriter.Config{
-				Row: tw.CellConfig{
-					Merging: tw.CellMerging{Mode: tt.mode},
-				},
-			}))
-			table.Header([]string{"A", "B"})
-			table.Bulk(tt.rows)
-			table.Render()
-
-			if !visualCheck(t, "MergeMultiLineCellsWithDifferentBreaks"+tt.name, buf.String(), tt.expected) {
-				t.Error(table.Debug())
-			}
-		})
 	}
 }

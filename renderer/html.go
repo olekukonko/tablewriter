@@ -30,7 +30,6 @@ type HTML struct {
 	config       HTMLConfig  // Renderer configuration
 	w            io.Writer   // Output w
 	trace        []string    // Debug trace messages
-	debug        bool        // Enables debug logging
 	tableStarted bool        // Tracks if <table> tag is open
 	theadStarted bool        // Tracks if <thead> tag is open
 	tbodyStarted bool        // Tracks if <tbody> tag is open
@@ -69,8 +68,25 @@ func NewHTML(configs ...HTMLConfig) *HTML {
 	}
 }
 
-func (h *HTML) Logger(logger *ll.Logger) {
-	h.logger = logger
+// Close ensures all open HTML tags (<table>, <thead>, <tbody>, <tfoot>) are properly closed.
+func (h *HTML) Close() error {
+	if h.w == nil {
+		return errors.New("HTML Renderer Close called on nil internal w")
+	}
+
+	if h.tableStarted {
+		h.logger.Debug("HTML.Close() called.")
+		h.closePreviousSection()
+		h.logger.Debug("Closing <table> tag.")
+		_, err := fmt.Fprintln(h.w, "</table>")
+		h.tableStarted = false
+		h.tbodyStarted = false
+		h.tfootStarted = false
+		h.vMergeTrack = make(map[int]int)
+		return err
+	}
+	h.logger.Debug("HTML.Close() called, but table was not started (no-op).")
+	return nil
 }
 
 // Config returns a Rendition representation of the current configuration.
@@ -96,42 +112,72 @@ func (h *HTML) Debug() []string {
 	return h.trace
 }
 
-// Start begins the HTML table rendering by opening the <table> tag.
-func (h *HTML) Start(w io.Writer) error {
-	h.w = w
-	h.Reset()
-	h.logger.Debug("HTML.Start() called.")
+// Footer renders the <tfoot> section with footer rows, supporting horizontal merges.
+func (h *HTML) Footer(footers [][]string, ctx tw.Formatting) {
+	if !h.tableStarted {
+		h.logger.Debug("WARN: Footer called before Start")
+		return
+	}
+	if len(footers) == 0 || len(footers[0]) == 0 {
+		h.logger.Debug("Footer: No footers")
+		return
+	}
 
-	classAttr := tw.Empty
-	if h.config.TableClass != tw.Empty {
-		classAttr = fmt.Sprintf(` class="%s"`, html.EscapeString(h.config.TableClass))
+	// Each line of a multi-line footer arrives as its own call; keep them in one <tfoot>.
+	if !h.tfootStarted {
+		h.closePreviousSection()
+		classAttr := tw.Empty
+		if h.config.FooterClass != tw.Empty {
+			classAttr = fmt.Sprintf(` class="%s"`, html.EscapeString(h.config.FooterClass))
+		}
+		fmt.Fprintf(h.w, "<tfoot%s>\n", classAttr)
+		h.tfootStarted = true
 	}
-	h.logger.Debugf("Writing opening <table%s> tag", classAttr)
-	_, err := fmt.Fprintf(h.w, "<table%s>\n", classAttr)
-	if err != nil {
-		return err
-	}
-	h.tableStarted = true
-	return nil
-}
 
-// closePreviousSection closes any open <thead>, <tbody> or <tfoot> sections.
-func (h *HTML) closePreviousSection() {
-	if h.theadStarted {
-		h.logger.Debug("Closing <thead> tag")
-		fmt.Fprintln(h.w, "</thead>")
-		h.theadStarted = false
+	footerRow := footers[0]
+	numCols := columnCountFromCells(ctx.Row.Current, len(footerRow))
+
+	indent := "  "
+	rowClassAttr := tw.Empty
+	if h.config.FooterRowClass != tw.Empty {
+		rowClassAttr = fmt.Sprintf(` class="%s"`, html.EscapeString(h.config.FooterRowClass))
 	}
-	if h.tbodyStarted {
-		h.logger.Debug("Closing <tbody> tag")
-		fmt.Fprintln(h.w, "</tbody>")
-		h.tbodyStarted = false
+	fmt.Fprintf(h.w, "%s<tr%s>", indent, rowClassAttr)
+
+	renderedCols := 0
+	for colIdx := 0; renderedCols < numCols && colIdx < numCols; {
+		// Skip columns consumed by vertical merges
+		if remainingSpan, merging := h.vMergeTrack[colIdx]; merging && remainingSpan > 1 {
+			h.logger.Debugf("Footer: Skipping col %d due to vmerge", colIdx)
+			h.vMergeTrack[colIdx]--
+			if h.vMergeTrack[colIdx] <= 1 {
+				delete(h.vMergeTrack, colIdx)
+			}
+			colIdx++
+			continue
+		}
+
+		cellCtx, ok := ctx.Row.Current[colIdx]
+		if !ok {
+			cellCtx = tw.CellContext{Align: tw.AlignRight}
+		}
+		originalContent := tw.Empty
+		if colIdx < len(footerRow) {
+			originalContent = footerRow[colIdx]
+		}
+
+		tag, attributes, processedContent := h.renderRowCell(originalContent, cellCtx, false, colIdx)
+		fmt.Fprintf(h.w, "<%s%s>%s</%s>", tag, attributes, processedContent, tag)
+		renderedCols++
+
+		hSpan := 1
+		if cellCtx.Merge.Horizontal.Present && cellCtx.Merge.Horizontal.Start {
+			hSpan = cellCtx.Merge.Horizontal.Span
+			renderedCols += (hSpan - 1)
+		}
+		colIdx += hSpan
 	}
-	if h.tfootStarted {
-		h.logger.Debug("Closing <tfoot> tag")
-		fmt.Fprintln(h.w, "</tfoot>")
-		h.tfootStarted = false
-	}
+	fmt.Fprintf(h.w, "</tr>\n")
 }
 
 // Header renders the <thead> section with header rows, supporting horizontal merges.
@@ -157,18 +203,7 @@ func (h *HTML) Header(headers [][]string, ctx tw.Formatting) {
 	}
 
 	headerRow := headers[0]
-	numCols := 0
-	if len(ctx.Row.Current) > 0 {
-		maxKey := -1
-		for k := range ctx.Row.Current {
-			if k > maxKey {
-				maxKey = k
-			}
-		}
-		numCols = maxKey + 1
-	} else if len(headerRow) > 0 {
-		numCols = len(headerRow)
-	}
+	numCols := columnCountFromCells(ctx.Row.Current, len(headerRow))
 
 	indent := "  "
 	rowClassAttr := tw.Empty
@@ -215,6 +250,24 @@ func (h *HTML) Header(headers [][]string, ctx tw.Formatting) {
 	fmt.Fprintf(h.w, "</tr>\n")
 }
 
+// Line is a no-op for HTML rendering, as structural lines are handled by tags.
+func (h *HTML) Line(ctx tw.Formatting) {}
+
+func (h *HTML) Logger(logger *ll.Logger) {
+	h.logger = logger
+}
+
+// Reset clears the renderer's internal state, including debug traces and merge tracking.
+func (h *HTML) Reset() {
+	h.logger.Debug("HTML.Reset() called.")
+	h.tableStarted = false
+	h.theadStarted = false
+	h.tbodyStarted = false
+	h.tfootStarted = false
+	h.vMergeTrack = make(map[int]int)
+	h.trace = nil
+}
+
 // Row renders a <tr> element within <tbody>, supporting horizontal and vertical merges.
 func (h *HTML) Row(row []string, ctx tw.Formatting) {
 	if !h.tableStarted {
@@ -234,18 +287,7 @@ func (h *HTML) Row(row []string, ctx tw.Formatting) {
 	}
 
 	h.logger.Debugf("Rendering row data: %v", row)
-	numCols := 0
-	if len(ctx.Row.Current) > 0 {
-		maxKey := -1
-		for k := range ctx.Row.Current {
-			if k > maxKey {
-				maxKey = k
-			}
-		}
-		numCols = maxKey + 1
-	} else if len(row) > 0 {
-		numCols = len(row)
-	}
+	numCols := columnCountFromCells(ctx.Row.Current, len(row))
 
 	indent := "  "
 	rowClassAttr := tw.Empty
@@ -292,72 +334,42 @@ func (h *HTML) Row(row []string, ctx tw.Formatting) {
 	fmt.Fprintf(h.w, "</tr>\n")
 }
 
-// Footer renders the <tfoot> section with footer rows, supporting horizontal merges.
-func (h *HTML) Footer(footers [][]string, ctx tw.Formatting) {
-	if !h.tableStarted {
-		h.logger.Debug("WARN: Footer called before Start")
-		return
-	}
-	if len(footers) == 0 || len(footers[0]) == 0 {
-		h.logger.Debug("Footer: No footers")
-		return
-	}
+// Start begins the HTML table rendering by opening the <table> tag.
+func (h *HTML) Start(w io.Writer) error {
+	h.w = w
+	h.Reset()
+	h.logger.Debug("HTML.Start() called.")
 
-	// Each line of a multi-line footer arrives as its own call; keep them in one <tfoot>.
-	if !h.tfootStarted {
-		h.closePreviousSection()
-		classAttr := tw.Empty
-		if h.config.FooterClass != tw.Empty {
-			classAttr = fmt.Sprintf(` class="%s"`, html.EscapeString(h.config.FooterClass))
-		}
-		fmt.Fprintf(h.w, "<tfoot%s>\n", classAttr)
-		h.tfootStarted = true
+	classAttr := tw.Empty
+	if h.config.TableClass != tw.Empty {
+		classAttr = fmt.Sprintf(` class="%s"`, html.EscapeString(h.config.TableClass))
 	}
-
-	footerRow := footers[0]
-	numCols := 0
-	if len(ctx.Row.Current) > 0 {
-		maxKey := -1
-		for k := range ctx.Row.Current {
-			if k > maxKey {
-				maxKey = k
-			}
-		}
-		numCols = maxKey + 1
-	} else if len(footerRow) > 0 {
-		numCols = len(footerRow)
+	h.logger.Debugf("Writing opening <table%s> tag", classAttr)
+	_, err := fmt.Fprintf(h.w, "<table%s>\n", classAttr)
+	if err != nil {
+		return err
 	}
+	h.tableStarted = true
+	return nil
+}
 
-	indent := "  "
-	rowClassAttr := tw.Empty
-	if h.config.FooterRowClass != tw.Empty {
-		rowClassAttr = fmt.Sprintf(` class="%s"`, html.EscapeString(h.config.FooterRowClass))
+// closePreviousSection closes any open <thead>, <tbody> or <tfoot> sections.
+func (h *HTML) closePreviousSection() {
+	if h.theadStarted {
+		h.logger.Debug("Closing <thead> tag")
+		fmt.Fprintln(h.w, "</thead>")
+		h.theadStarted = false
 	}
-	fmt.Fprintf(h.w, "%s<tr%s>", indent, rowClassAttr)
-
-	renderedCols := 0
-	for colIdx := 0; renderedCols < numCols && colIdx < numCols; {
-		cellCtx, ok := ctx.Row.Current[colIdx]
-		if !ok {
-			cellCtx = tw.CellContext{Align: tw.AlignRight}
-		}
-		originalContent := tw.Empty
-		if colIdx < len(footerRow) {
-			originalContent = footerRow[colIdx]
-		}
-
-		tag, attributes, processedContent := h.renderRowCell(originalContent, cellCtx, false, colIdx)
-		fmt.Fprintf(h.w, "<%s%s>%s</%s>", tag, attributes, processedContent, tag)
-		renderedCols++
-
-		hSpan := 1
-		if cellCtx.Merge.Horizontal.Present && cellCtx.Merge.Horizontal.Start {
-			hSpan = cellCtx.Merge.Horizontal.Span
-			renderedCols += (hSpan - 1)
-		}
-		colIdx += hSpan
+	if h.tbodyStarted {
+		h.logger.Debug("Closing <tbody> tag")
+		fmt.Fprintln(h.w, "</tbody>")
+		h.tbodyStarted = false
 	}
-	fmt.Fprintf(h.w, "</tr>\n")
+	if h.tfootStarted {
+		h.logger.Debug("Closing <tfoot> tag")
+		fmt.Fprintln(h.w, "</tfoot>")
+		h.tfootStarted = false
+	}
 }
 
 // renderRowCell generates HTML for a single cell, handling content escaping, merges, and alignment.
@@ -424,37 +436,18 @@ func (h *HTML) renderRowCell(originalContent string, cellCtx tw.CellContext, isH
 	return
 }
 
-// Line is a no-op for HTML rendering, as structural lines are handled by tags.
-func (h *HTML) Line(ctx tw.Formatting) {}
-
-// Reset clears the renderer's internal state, including debug traces and merge tracking.
-func (h *HTML) Reset() {
-	h.logger.Debug("HTML.Reset() called.")
-	h.tableStarted = false
-	h.theadStarted = false
-	h.tbodyStarted = false
-	h.tfootStarted = false
-	h.vMergeTrack = make(map[int]int)
-	h.trace = nil
-}
-
-// Close ensures all open HTML tags (<table>, <thead>, <tbody>, <tfoot>) are properly closed.
-func (h *HTML) Close() error {
-	if h.w == nil {
-		return errors.New("HTML Renderer Close called on nil internal w")
+func getHTMLStyle(align tw.Align) string {
+	styleContent := tw.Empty
+	switch align {
+	case tw.AlignRight:
+		styleContent = "text-align: right;"
+	case tw.AlignCenter:
+		styleContent = "text-align: center;"
+	case tw.AlignLeft:
+		styleContent = "text-align: left;"
 	}
-
-	if h.tableStarted {
-		h.logger.Debug("HTML.Close() called.")
-		h.closePreviousSection()
-		h.logger.Debug("Closing <table> tag.")
-		_, err := fmt.Fprintln(h.w, "</table>")
-		h.tableStarted = false
-		h.tbodyStarted = false
-		h.tfootStarted = false
-		h.vMergeTrack = make(map[int]int)
-		return err
+	if styleContent != tw.Empty {
+		return fmt.Sprintf(` style="%s"`, styleContent)
 	}
-	h.logger.Debug("HTML.Close() called, but table was not started (no-op).")
-	return nil
+	return tw.Empty
 }

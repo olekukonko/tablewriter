@@ -2,11 +2,11 @@ package tw
 
 // BorderNone defines a border configuration with all sides disabled.
 var (
+	BorderNone = Border{Left: Off, Right: Off, Top: Off, Bottom: Off}
+	LinesNone  = Lines{ShowTop: Off, ShowBottom: Off, ShowHeaderLine: Off, ShowFooterLine: Off}
 	// PaddingNone represents explicitly empty padding (no spacing on any side)
 	// Equivalent to Padding{Overwrite: true}
 	PaddingNone    = Padding{Left: Empty, Right: Empty, Top: Empty, Bottom: Empty, Overwrite: true}
-	BorderNone     = Border{Left: Off, Right: Off, Top: Off, Bottom: Off}
-	LinesNone      = Lines{ShowTop: Off, ShowBottom: Off, ShowHeaderLine: Off, ShowFooterLine: Off}
 	SeparatorsNone = Separators{ShowHeader: Off, ShowFooter: Off, BetweenRows: Off, BetweenColumns: Off}
 )
 

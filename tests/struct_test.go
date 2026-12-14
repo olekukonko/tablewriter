@@ -48,94 +48,6 @@ func employeeStringer(e interface{}) []string {
 	}
 }
 
-// TestStructTableWithDB tests rendering a table from struct data fetched from a dummy database.
-func TestStructTableWithDB(t *testing.T) {
-	// Initialize dummy database with sample data
-	db := &dummyDatabase{
-		records: []Employee{
-			{ID: 1, Name: "Alice Smith", Age: 28, Department: "Engineering", Salary: 75000.50},
-			{ID: 2, Name: "Bob Johnson", Age: 34, Department: "Marketing", Salary: 62000.00},
-			{ID: 3, Name: "Charlie Brown", Age: 45, Department: "HR", Salary: 80000.75},
-		},
-	}
-
-	// Configure table with custom settings
-	config := tablewriter.Config{
-		Header: tw.CellConfig{
-			Formatting: tw.CellFormatting{
-				AutoFormat: tw.On,
-			},
-			Alignment: tw.CellAlignment{Global: tw.AlignCenter},
-		},
-		Row: tw.CellConfig{
-			Alignment: tw.CellAlignment{Global: tw.AlignLeft},
-		},
-		Footer: tw.CellConfig{
-			Alignment: tw.CellAlignment{Global: tw.AlignRight},
-		},
-	}
-
-	// Create table with buffer and custom renderer
-	var buf bytes.Buffer
-	table := tablewriter.NewTable(&buf,
-		tablewriter.WithConfig(config),
-		tablewriter.WithRenderer(renderer.NewBlueprint(tw.Rendition{
-			Symbols: tw.NewSymbols(tw.StyleRounded), // Use rounded Unicode style
-			Settings: tw.Settings{
-				Separators: tw.Separators{
-					BetweenColumns: tw.On,
-					BetweenRows:    tw.Off,
-				},
-				Lines: tw.Lines{
-					ShowHeaderLine: tw.On,
-				},
-			},
-		})),
-		tablewriter.WithStringer(employeeStringer),
-	)
-
-	// Set header
-	table.Header([]string{"ID", "Name", "Age", "Department", "Salary"})
-
-	// Fetch data from "database" and append to table
-	employees := db.fetchEmployees()
-	for _, emp := range employees {
-		if err := table.Append(emp); err != nil {
-			t.Fatalf("Failed to append employee: %v", err)
-		}
-	}
-
-	// Add a footer with a total salary
-	totalSalary := 0.0
-	for _, emp := range employees {
-		totalSalary += emp.Salary
-	}
-	table.Footer([]string{"", "", "", "Total", fmt.Sprintf("%.2f", totalSalary)})
-
-	// Render the table
-	if err := table.Render(); err != nil {
-		t.Fatalf("Failed to render table: %v", err)
-	}
-
-	// Expected output
-	expected := `
-        ╭────┬───────────────┬─────┬─────────────┬───────────╮
-        │ ID │     NAME      │ AGE │ DEPARTMENT  │  SALARY   │
-        ├────┼───────────────┼─────┼─────────────┼───────────┤
-        │ 1  │ Alice Smith   │ 28  │ Engineering │ 75000.50  │
-        │ 2  │ Bob Johnson   │ 34  │ Marketing   │ 62000.00  │
-        │ 3  │ Charlie Brown │ 45  │ HR          │ 80000.75  │
-        ├────┼───────────────┼─────┼─────────────┼───────────┤
-        │    │               │     │       Total │ 217001.25 │
-        ╰────┴───────────────┴─────┴─────────────┴───────────╯
-`
-
-	// Visual check
-	if !visualCheck(t, "StructTableWithDB", buf.String(), expected) {
-		t.Log(table.Debug())
-	}
-}
-
 func TestAutoHeaderScenarios(t *testing.T) {
 	// Legacy/Standard Structs
 	type Basic struct {
@@ -449,52 +361,6 @@ func TestAutoHeaderScenarios(t *testing.T) {
 	}
 }
 
-func TestTwTagMaxWidthAppliesOnFreshTable(t *testing.T) {
-	type Row struct {
-		Col string `tw:"max_width=5"`
-	}
-
-	var buf bytes.Buffer
-	table := tablewriter.NewTable(&buf)
-	table.Configure(func(cfg *tablewriter.Config) {
-		cfg.Behavior.Structs.AutoHeader = tw.On
-	})
-
-	if err := table.Bulk([]Row{{"abcdefgh"}}); err != nil {
-		t.Fatalf("Bulk failed: %v", err)
-	}
-
-	cfg := table.Config()
-	width, ok := cfg.Row.ColMaxWidths.PerColumn.OK(0)
-	if !ok || width != 5 {
-		t.Fatalf("expected Row.ColMaxWidths.PerColumn[0] == 5, got ok=%v width=%v (max_width tag did not apply)", ok, width)
-	}
-}
-
-func TestTwTagSkipDoesNotLeakConfigToNextColumn(t *testing.T) {
-	type Row struct {
-		Hidden string `tw:"align=right,-"`
-		Kept   string
-	}
-
-	var buf bytes.Buffer
-	table := tablewriter.NewTable(&buf)
-	table.Configure(func(cfg *tablewriter.Config) {
-		cfg.Behavior.Structs.AutoHeader = tw.On
-	})
-
-	if err := table.Bulk([]Row{{"x", "y"}}); err != nil {
-		t.Fatalf("Bulk failed: %v", err)
-	}
-
-	cfg := table.Config()
-	for i, a := range cfg.Row.Alignment.PerColumn {
-		if a == tw.AlignRight {
-			t.Fatalf("column %d unexpectedly inherited the skipped field's right alignment: %#v", i, cfg.Row.Alignment.PerColumn)
-		}
-	}
-}
-
 func TestStructEmbeddedScalar(t *testing.T) {
 	type AccountID string
 	accountID := AccountID("acct123")
@@ -528,106 +394,6 @@ func TestStructEmbeddedScalar(t *testing.T) {
 				t.Fatalf("embedded scalar must render as a column:\ngot:\n%swant:\n%s", got, want)
 			}
 		})
-	}
-}
-
-func TestStructUnexportedEmbedded(t *testing.T) {
-	type base struct {
-		ID     int
-		secret string
-	}
-	row := struct {
-		base
-		Name string
-	}{base: base{ID: 7, secret: "x"}, Name: "a"}
-
-	var buf bytes.Buffer
-	table := tablewriter.NewTable(&buf)
-	table.Configure(func(cfg *tablewriter.Config) {
-		cfg.Behavior.Structs.AutoHeader = tw.On
-	})
-	if err := table.Append(row); err != nil {
-		t.Fatal(err)
-	}
-	if err := table.Render(); err != nil {
-		t.Fatal(err)
-	}
-	want := "┌────┬──────┐\n│ ID │ NAME │\n├────┼──────┤\n│ 7  │ a    │\n└────┴──────┘\n"
-	if got := buf.String(); got != want {
-		t.Fatalf("exported fields promoted from an unexported embedded struct must render:\ngot:\n%swant:\n%s", got, want)
-	}
-}
-
-func TestStructSkipsTaggedEmbeddedFields(t *testing.T) {
-	type Hidden struct {
-		Secret string
-	}
-	for _, tc := range []struct {
-		name string
-		row  interface{}
-	}{
-		{"tw", struct {
-			Hidden `tw:"-"`
-			Kept   string
-		}{Hidden{"secret"}, "visible"}},
-		{"tw composite", struct {
-			Hidden `tw:"align=right,-"`
-			Kept   string
-		}{Hidden{"secret"}, "visible"}},
-		{"json", struct {
-			Hidden `json:"-"`
-			Kept   string
-		}{Hidden{"secret"}, "visible"}},
-		{"db pointer", struct {
-			*Hidden `db:"-"`
-			Kept    string
-		}{&Hidden{"secret"}, "visible"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var buf bytes.Buffer
-			table := tablewriter.NewTable(&buf)
-			table.Configure(func(cfg *tablewriter.Config) {
-				cfg.Behavior.Structs.AutoHeader = tw.On
-			})
-			if err := table.Append(tc.row); err != nil {
-				t.Fatal(err)
-			}
-			table.Render()
-			want := "┌─────────┐\n│  KEPT   │\n├─────────┤\n│ visible │\n└─────────┘\n"
-			if got := buf.String(); got != want {
-				t.Fatalf("skipped embedded field must not add a column:\ngot:\n%swant:\n%s", got, want)
-			}
-		})
-	}
-}
-
-func TestStructTagWithoutNameUsesFieldName(t *testing.T) {
-	type Row struct {
-		Name  string `json:",omitempty"`
-		Email string `json:"email,omitempty"`
-		Age   int    `json:",omitempty"`
-	}
-
-	var buf bytes.Buffer
-	table := tablewriter.NewTable(&buf)
-	table.Configure(func(cfg *tablewriter.Config) {
-		cfg.Behavior.Structs.AutoHeader = tw.On
-	})
-	if err := table.Bulk([]Row{{"Alice", "alice@example.com", 30}, {"Bob", "", 0}}); err != nil {
-		t.Fatalf("Bulk failed: %v", err)
-	}
-	table.Render()
-
-	expected := `
-	┌───────┬───────────────────┬─────┐
-	│ NAME  │       EMAIL       │ AGE │
-	├───────┼───────────────────┼─────┤
-	│ Alice │ alice@example.com │ 30  │
-	│ Bob   │                   │     │
-	└───────┴───────────────────┴─────┘
-`
-	if !visualCheck(t, "StructTagWithoutName", buf.String(), expected) {
-		t.Log(table.Debug())
 	}
 }
 
@@ -701,6 +467,49 @@ func TestStructPointerSQLNullString(t *testing.T) {
 	}
 }
 
+func TestStructSkipsTaggedEmbeddedFields(t *testing.T) {
+	type Hidden struct {
+		Secret string
+	}
+	for _, tc := range []struct {
+		name string
+		row  interface{}
+	}{
+		{"tw", struct {
+			Hidden `tw:"-"`
+			Kept   string
+		}{Hidden{"secret"}, "visible"}},
+		{"tw composite", struct {
+			Hidden `tw:"align=right,-"`
+			Kept   string
+		}{Hidden{"secret"}, "visible"}},
+		{"json", struct {
+			Hidden `json:"-"`
+			Kept   string
+		}{Hidden{"secret"}, "visible"}},
+		{"db pointer", struct {
+			*Hidden `db:"-"`
+			Kept    string
+		}{&Hidden{"secret"}, "visible"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			table := tablewriter.NewTable(&buf)
+			table.Configure(func(cfg *tablewriter.Config) {
+				cfg.Behavior.Structs.AutoHeader = tw.On
+			})
+			if err := table.Append(tc.row); err != nil {
+				t.Fatal(err)
+			}
+			table.Render()
+			want := "┌─────────┐\n│  KEPT   │\n├─────────┤\n│ visible │\n└─────────┘\n"
+			if got := buf.String(); got != want {
+				t.Fatalf("skipped embedded field must not add a column:\ngot:\n%swant:\n%s", got, want)
+			}
+		})
+	}
+}
+
 func TestStructSQLNullNumericTypes(t *testing.T) {
 	type Row struct {
 		Name  string
@@ -741,6 +550,94 @@ func TestStructSQLNullNumericTypes(t *testing.T) {
 	}
 }
 
+// TestStructTableWithDB tests rendering a table from struct data fetched from a dummy database.
+func TestStructTableWithDB(t *testing.T) {
+	// Initialize dummy database with sample data
+	db := &dummyDatabase{
+		records: []Employee{
+			{ID: 1, Name: "Alice Smith", Age: 28, Department: "Engineering", Salary: 75000.50},
+			{ID: 2, Name: "Bob Johnson", Age: 34, Department: "Marketing", Salary: 62000.00},
+			{ID: 3, Name: "Charlie Brown", Age: 45, Department: "HR", Salary: 80000.75},
+		},
+	}
+
+	// Configure table with custom settings
+	config := tablewriter.Config{
+		Header: tw.CellConfig{
+			Formatting: tw.CellFormatting{
+				AutoFormat: tw.On,
+			},
+			Alignment: tw.CellAlignment{Global: tw.AlignCenter},
+		},
+		Row: tw.CellConfig{
+			Alignment: tw.CellAlignment{Global: tw.AlignLeft},
+		},
+		Footer: tw.CellConfig{
+			Alignment: tw.CellAlignment{Global: tw.AlignRight},
+		},
+	}
+
+	// Create table with buffer and custom renderer
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf,
+		tablewriter.WithConfig(config),
+		tablewriter.WithRenderer(renderer.NewBlueprint(tw.Rendition{
+			Symbols: tw.NewSymbols(tw.StyleRounded), // Use rounded Unicode style
+			Settings: tw.Settings{
+				Separators: tw.Separators{
+					BetweenColumns: tw.On,
+					BetweenRows:    tw.Off,
+				},
+				Lines: tw.Lines{
+					ShowHeaderLine: tw.On,
+				},
+			},
+		})),
+		tablewriter.WithStringer(employeeStringer),
+	)
+
+	// Set header
+	table.Header([]string{"ID", "Name", "Age", "Department", "Salary"})
+
+	// Fetch data from "database" and append to table
+	employees := db.fetchEmployees()
+	for _, emp := range employees {
+		if err := table.Append(emp); err != nil {
+			t.Fatalf("Failed to append employee: %v", err)
+		}
+	}
+
+	// Add a footer with a total salary
+	totalSalary := 0.0
+	for _, emp := range employees {
+		totalSalary += emp.Salary
+	}
+	table.Footer([]string{"", "", "", "Total", fmt.Sprintf("%.2f", totalSalary)})
+
+	// Render the table
+	if err := table.Render(); err != nil {
+		t.Fatalf("Failed to render table: %v", err)
+	}
+
+	// Expected output
+	expected := `
+        ╭────┬───────────────┬─────┬─────────────┬───────────╮
+        │ ID │     NAME      │ AGE │ DEPARTMENT  │  SALARY   │
+        ├────┼───────────────┼─────┼─────────────┼───────────┤
+        │ 1  │ Alice Smith   │ 28  │ Engineering │ 75000.50  │
+        │ 2  │ Bob Johnson   │ 34  │ Marketing   │ 62000.00  │
+        │ 3  │ Charlie Brown │ 45  │ HR          │ 80000.75  │
+        ├────┼───────────────┼─────┼─────────────┼───────────┤
+        │    │               │     │       Total │ 217001.25 │
+        ╰────┴───────────────┴─────┴─────────────┴───────────╯
+`
+
+	// Visual check
+	if !visualCheck(t, "StructTableWithDB", buf.String(), expected) {
+		t.Log(table.Debug())
+	}
+}
+
 func TestStructTagPaddingOneSideKeepsOtherSide(t *testing.T) {
 	type Row struct {
 		Left  string `tw:"pad_left=>"`
@@ -757,6 +654,109 @@ func TestStructTagPaddingOneSideKeepsOtherSide(t *testing.T) {
 	for _, want := range []string{"│>aaaa │", "│ bbbb<│"} {
 		if !strings.Contains(buf.String(), want) {
 			t.Errorf("missing %q in output:\n%s", want, buf.String())
+		}
+	}
+}
+
+func TestStructTagWithoutNameUsesFieldName(t *testing.T) {
+	type Row struct {
+		Name  string `json:",omitempty"`
+		Email string `json:"email,omitempty"`
+		Age   int    `json:",omitempty"`
+	}
+
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf)
+	table.Configure(func(cfg *tablewriter.Config) {
+		cfg.Behavior.Structs.AutoHeader = tw.On
+	})
+	if err := table.Bulk([]Row{{"Alice", "alice@example.com", 30}, {"Bob", "", 0}}); err != nil {
+		t.Fatalf("Bulk failed: %v", err)
+	}
+	table.Render()
+
+	expected := `
+	┌───────┬───────────────────┬─────┐
+	│ NAME  │       EMAIL       │ AGE │
+	├───────┼───────────────────┼─────┤
+	│ Alice │ alice@example.com │ 30  │
+	│ Bob   │                   │     │
+	└───────┴───────────────────┴─────┘
+`
+	if !visualCheck(t, "StructTagWithoutName", buf.String(), expected) {
+		t.Log(table.Debug())
+	}
+}
+
+func TestStructUnexportedEmbedded(t *testing.T) {
+	type base struct {
+		ID     int
+		secret string
+	}
+	row := struct {
+		base
+		Name string
+	}{base: base{ID: 7, secret: "x"}, Name: "a"}
+
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf)
+	table.Configure(func(cfg *tablewriter.Config) {
+		cfg.Behavior.Structs.AutoHeader = tw.On
+	})
+	if err := table.Append(row); err != nil {
+		t.Fatal(err)
+	}
+	if err := table.Render(); err != nil {
+		t.Fatal(err)
+	}
+	want := "┌────┬──────┐\n│ ID │ NAME │\n├────┼──────┤\n│ 7  │ a    │\n└────┴──────┘\n"
+	if got := buf.String(); got != want {
+		t.Fatalf("exported fields promoted from an unexported embedded struct must render:\ngot:\n%swant:\n%s", got, want)
+	}
+}
+
+func TestTwTagMaxWidthAppliesOnFreshTable(t *testing.T) {
+	type Row struct {
+		Col string `tw:"max_width=5"`
+	}
+
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf)
+	table.Configure(func(cfg *tablewriter.Config) {
+		cfg.Behavior.Structs.AutoHeader = tw.On
+	})
+
+	if err := table.Bulk([]Row{{"abcdefgh"}}); err != nil {
+		t.Fatalf("Bulk failed: %v", err)
+	}
+
+	cfg := table.Config()
+	width, ok := cfg.Row.ColMaxWidths.PerColumn.OK(0)
+	if !ok || width != 5 {
+		t.Fatalf("expected Row.ColMaxWidths.PerColumn[0] == 5, got ok=%v width=%v (max_width tag did not apply)", ok, width)
+	}
+}
+
+func TestTwTagSkipDoesNotLeakConfigToNextColumn(t *testing.T) {
+	type Row struct {
+		Hidden string `tw:"align=right,-"`
+		Kept   string
+	}
+
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf)
+	table.Configure(func(cfg *tablewriter.Config) {
+		cfg.Behavior.Structs.AutoHeader = tw.On
+	})
+
+	if err := table.Bulk([]Row{{"x", "y"}}); err != nil {
+		t.Fatalf("Bulk failed: %v", err)
+	}
+
+	cfg := table.Config()
+	for i, a := range cfg.Row.Alignment.PerColumn {
+		if a == tw.AlignRight {
+			t.Fatalf("column %d unexpectedly inherited the skipped field's right alignment: %#v", i, cfg.Row.Alignment.PerColumn)
 		}
 	}
 }

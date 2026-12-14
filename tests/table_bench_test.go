@@ -24,8 +24,8 @@ func BenchmarkBlueprint(b *testing.B) {
 	}
 }
 
-func BenchmarkOcean(b *testing.B) {
-	table := tablewriter.NewTable(io.Discard, tablewriter.WithRenderer(renderer.NewOcean()))
+func BenchmarkColorized(b *testing.B) {
+	table := tablewriter.NewTable(io.Discard, tablewriter.WithRenderer(renderer.NewColorized()))
 	table.Header([]string{"Name", "Age", "City"})
 	for i := 0; i < b.N; i++ {
 		table.Append([]any{"Alice", Age(25), Country("New York")})
@@ -44,8 +44,8 @@ func BenchmarkMarkdown(b *testing.B) {
 	}
 }
 
-func BenchmarkColorized(b *testing.B) {
-	table := tablewriter.NewTable(io.Discard, tablewriter.WithRenderer(renderer.NewColorized()))
+func BenchmarkOcean(b *testing.B) {
+	table := tablewriter.NewTable(io.Discard, tablewriter.WithRenderer(renderer.NewOcean()))
 	table.Header([]string{"Name", "Age", "City"})
 	for i := 0; i < b.N; i++ {
 		table.Append([]any{"Alice", Age(25), Country("New York")})

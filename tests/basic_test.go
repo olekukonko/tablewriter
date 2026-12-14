@@ -10,6 +10,161 @@ import (
 	"github.com/olekukonko/tablewriter/tw"
 )
 
+func TestAlignmentMigration(t *testing.T) {
+	// Test new CellAlignment
+	buf := &bytes.Buffer{}
+
+	t.Run("NewCellAlignment", func(t *testing.T) {
+		table := tablewriter.NewTable(buf)
+		table.Configure(func(cfg *tablewriter.Config) {
+			cfg.Header.Alignment.Global = tw.AlignCenter
+			cfg.Row.Alignment.PerColumn = []tw.Align{tw.AlignLeft, tw.AlignRight}
+		})
+		table.Header([]string{"Name", "Age Of User"})
+		table.Append([]string{"Alice Samsung", "30"})
+		table.Render()
+
+		expected := `
+        ┌───────────────┬─────────────┐
+        │     NAME      │ AGE OF USER │
+        ├───────────────┼─────────────┤
+        │ Alice Samsung │          30 │
+        └───────────────┴─────────────┘
+`
+		if !visualCheck(t, "New CellAlignment", buf.String(), expected) {
+			t.Fatal("New CellAlignment rendering failed")
+		}
+	})
+
+	t.Run("DeprecatedAlignment", func(t *testing.T) {
+		buf.Reset()
+
+		table := tablewriter.NewTable(buf)
+		table.Configure(func(cfg *tablewriter.Config) {
+			cfg.Header.Formatting.Alignment = tw.AlignCenter
+			cfg.Row.ColumnAligns = []tw.Align{tw.AlignLeft, tw.AlignRight}
+		})
+		table.Header([]string{"Name", "Age Of User"})
+		table.Append([]string{"Alice Samsung", "30"})
+		table.Render()
+
+		expected := `
+        ┌───────────────┬─────────────┐
+        │     NAME      │ AGE OF USER │
+        ├───────────────┼─────────────┤
+        │ Alice Samsung │          30 │
+        └───────────────┴─────────────┘
+`
+
+		if !visualCheck(t, "Deprecated Alignment Fields", buf.String(), expected) {
+			t.Fatal("Deprecated ColumnAligns and Formatting.Alignment rendering failed")
+		}
+	})
+
+	t.Run("TableConfigureBasic", func(t *testing.T) {
+		buf.Reset()
+		table := tablewriter.NewTable(buf)
+		table.Configure(func(cfg *tablewriter.Config) {
+			cfg.Header.Formatting.Alignment = tw.AlignLeft
+			cfg.Row.Formatting.Alignment = tw.AlignRight
+		})
+		table.Header([]string{"NAME", "DEPARTMENT", "SALARY"})
+		table.Append([]string{"Alice", "Engineering", "120000"})
+		table.Append([]string{"Bob", "Marketing", "85000"})
+		table.Render()
+
+		expectedConfigure := `
+        ┌───────┬─────────────┬────────┐
+        │ NAME  │ DEPARTMENT  │ SALARY │
+        ├───────┼─────────────┼────────┤
+        │ Alice │ Engineering │ 120000 │
+        │   Bob │   Marketing │  85000 │
+        └───────┴─────────────┴────────┘
+
+`
+		if !visualCheck(t, "Table_Configure_Basic", buf.String(), expectedConfigure) {
+			t.Fatal("Table_Configure_Basic rendering failed")
+		}
+	})
+
+	t.Run("HorizontalMergeEachLineCenter", func(t *testing.T) {
+		// Test HorizontalMergeEachLineCenter scenario
+		buf.Reset()
+		table := tablewriter.NewTable(buf)
+		table.Configure(func(cfg *tablewriter.Config) {
+			cfg.Row.Alignment.Global = tw.AlignCenter
+			cfg.Row.Merging.Mode = tw.MergeHorizontal
+		})
+		table.Header([]string{"DATE", "SECTION A", "SECTION B", "SECTION C", "SECTION D", "SECTION E"})
+		table.Append([]string{"1/1/2014", "apple", "boy", "cat", "dog", "elephant"})
+		table.Render()
+
+		expectedMerge := `
+┌──────────┬───────────┬───────────┬───────────┬───────────┬───────────┐
+│   DATE   │ SECTION A │ SECTION B │ SECTION C │ SECTION D │ SECTION E │
+├──────────┼───────────┼───────────┼───────────┼───────────┼───────────┤
+│ 1/1/2014 │   apple   │    boy    │    cat    │    dog    │ elephant  │
+└──────────┴───────────┴───────────┴───────────┴───────────┴───────────┘
+`
+		if !visualCheck(t, "HorizontalMergeEachLineCenter", buf.String(), expectedMerge) {
+			t.Fatal("HorizontalMergeEachLineCenter rendering failed")
+		}
+	})
+
+	t.Run("StreamBasic", func(t *testing.T) {
+		buf.Reset()
+		table := tablewriter.NewTable(buf)
+		table.Configure(func(cfg *tablewriter.Config) {
+			cfg.Footer.Alignment.Global = tw.AlignRight
+			cfg.Stream.Enable = true
+		})
+		table.Start()
+		table.Header([]string{"NAME", "AGE", "CITY"})
+		table.Append([]string{"Alice", "25", "New York"})
+		table.Append([]string{"Bob", "30", "Boston"})
+		table.Footer([]string{"Total", "55", "*"})
+		table.Close()
+
+		expectedStream := `
+            ┌────────┬────────┬────────┐
+            │  NAME  │  AGE   │  CITY  │
+            ├────────┼────────┼────────┤
+            │ Alice  │ 25     │ New    │
+            │        │        │ York   │
+            │ Bob    │ 30     │ Boston │
+            ├────────┼────────┼────────┤
+            │  Total │     55 │      * │
+            └────────┴────────┴────────┘
+`
+		if !visualCheck(t, "StreamBasic", buf.String(), expectedStream) {
+			t.Fatal("StreamBasic rendering failed")
+		}
+	})
+}
+
+func TestBasicTableASCII(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf,
+		tablewriter.WithRenderer(renderer.NewBlueprint(tw.Rendition{
+			Symbols: tw.NewSymbols(tw.StyleASCII),
+		})),
+	)
+	table.Header([]string{"Name", "Age", "City"})
+	table.Append([]string{"Alice", "25", "New York"})
+	table.Append([]string{"Bob", "30", "Boston"})
+	table.Render()
+
+	expected := `
+	+-------+-----+----------+
+	| NAME  | AGE |   CITY   |
+	+-------+-----+----------+
+	| Alice | 25  | New York |
+	| Bob   | 30  | Boston   |
+	+-------+-----+----------+
+`
+	visualCheck(t, "BasicTableASCII", buf.String(), expected)
+}
+
 func TestBasicTableDefault(t *testing.T) {
 	var buf bytes.Buffer
 
@@ -110,80 +265,6 @@ func TestBasicTableDefaultBorder(t *testing.T) {
 	})
 }
 
-func TestUnicodeWithoutHeader(t *testing.T) {
-	data := [][]string{
-		{"Regular", "regular line", "1"},
-		{"Thick", "particularly thick line", "2"},
-		{"Double", "double line", "3"},
-	}
-
-	var buf bytes.Buffer
-	table := tablewriter.NewTable(&buf,
-		tablewriter.WithRenderer(renderer.NewBlueprint(tw.Rendition{
-			Borders: tw.Border{Left: tw.On, Right: tw.On, Top: tw.Off, Bottom: tw.Off},
-		})),
-	)
-	table.Header([]string{"Name", "Age", "City"})
-	table.Bulk(data)
-
-	table.Render()
-
-	expected := `
-	│  NAME   │           AGE           │ CITY │
-	├─────────┼─────────────────────────┼──────┤
-	│ Regular │ regular line            │ 1    │
-	│ Thick   │ particularly thick line │ 2    │
-	│ Double  │ double line             │ 3    │
-`
-	visualCheck(t, "UnicodeWithoutHeader", buf.String(), expected)
-}
-
-func TestBasicTableASCII(t *testing.T) {
-	var buf bytes.Buffer
-	table := tablewriter.NewTable(&buf,
-		tablewriter.WithRenderer(renderer.NewBlueprint(tw.Rendition{
-			Symbols: tw.NewSymbols(tw.StyleASCII),
-		})),
-	)
-	table.Header([]string{"Name", "Age", "City"})
-	table.Append([]string{"Alice", "25", "New York"})
-	table.Append([]string{"Bob", "30", "Boston"})
-	table.Render()
-
-	expected := `
-	+-------+-----+----------+
-	| NAME  | AGE |   CITY   |
-	+-------+-----+----------+
-	| Alice | 25  | New York |
-	| Bob   | 30  | Boston   |
-	+-------+-----+----------+
-`
-	visualCheck(t, "BasicTableASCII", buf.String(), expected)
-}
-
-func TestBasicTableUnicodeRounded(t *testing.T) {
-	var buf bytes.Buffer
-	table := tablewriter.NewTable(&buf,
-		tablewriter.WithRenderer(renderer.NewBlueprint(tw.Rendition{
-			Symbols: tw.NewSymbols(tw.StyleRounded),
-		})),
-	)
-	table.Header([]string{"Name", "Age", "City"})
-	table.Append([]string{"Alice", "25", "New York"})
-	table.Append([]string{"Bob", "30", "Boston"})
-	table.Render()
-
-	expected := `
-	╭───────┬─────┬──────────╮
-	│ NAME  │ AGE │   CITY   │
-	├───────┼─────┼──────────┤
-	│ Alice │ 25  │ New York │
-	│ Bob   │ 30  │ Boston   │
-	╰───────┴─────┴──────────╯
-`
-	visualCheck(t, "BasicTableUnicodeRounded", buf.String(), expected)
-}
-
 func TestBasicTableUnicodeDouble(t *testing.T) {
 	var buf bytes.Buffer
 	table := tablewriter.NewTable(&buf,
@@ -207,138 +288,27 @@ func TestBasicTableUnicodeDouble(t *testing.T) {
 	visualCheck(t, "TableUnicodeDouble", buf.String(), expected)
 }
 
-func TestSeparator(t *testing.T) {
-	data := [][]string{
-		{"Regular", "regular line", "1"},
-		{"Thick", "particularly thick line", "2"},
-		{"Double", "double line", "3"},
-	}
+func TestBasicTableUnicodeRounded(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf,
+		tablewriter.WithRenderer(renderer.NewBlueprint(tw.Rendition{
+			Symbols: tw.NewSymbols(tw.StyleRounded),
+		})),
+	)
+	table.Header([]string{"Name", "Age", "City"})
+	table.Append([]string{"Alice", "25", "New York"})
+	table.Append([]string{"Bob", "30", "Boston"})
+	table.Render()
 
-	t.Run("horizontal - enabled", func(t *testing.T) {
-		var buf bytes.Buffer
-		table := tablewriter.NewTable(&buf,
-			tablewriter.WithRenderer(renderer.NewBlueprint(tw.Rendition{
-				Settings: tw.Settings{
-					Separators: tw.Separators{
-						BetweenColumns: tw.On,
-						BetweenRows:    tw.On,
-					},
-					Lines: tw.Lines{
-						ShowHeaderLine: tw.On,
-					},
-				},
-			})),
-		)
-		table.Header([]string{"Name", "Age", "City"})
-		table.Bulk(data)
-		table.Render()
-
-		expected := `
-        ┌─────────┬─────────────────────────┬──────┐
-        │  NAME   │           AGE           │ CITY │
-        ├─────────┼─────────────────────────┼──────┤
-        │ Regular │ regular line            │ 1    │
-        ├─────────┼─────────────────────────┼──────┤
-        │ Thick   │ particularly thick line │ 2    │
-        ├─────────┼─────────────────────────┼──────┤
-        │ Double  │ double line             │ 3    │
-        └─────────┴─────────────────────────┴──────┘
-    `
-		visualCheck(t, "HorizontalEnabled", buf.String(), expected)
-	})
-
-	t.Run("horizontal - disabled", func(t *testing.T) {
-		var buf bytes.Buffer
-		table := tablewriter.NewTable(&buf,
-			tablewriter.WithRenderer(renderer.NewBlueprint(tw.Rendition{
-				Settings: tw.Settings{
-					Separators: tw.Separators{
-						BetweenColumns: tw.On,
-						BetweenRows:    tw.Off,
-					},
-					Lines: tw.Lines{
-						ShowHeaderLine: tw.On,
-					},
-				},
-			})),
-		)
-		table.Header([]string{"Name", "Age", "City"})
-		table.Bulk(data)
-		table.Render()
-
-		expected := `
-		┌─────────┬─────────────────────────┬──────┐
-		│  NAME   │           AGE           │ CITY │
-		├─────────┼─────────────────────────┼──────┤
-		│ Regular │ regular line            │ 1    │
-		│ Thick   │ particularly thick line │ 2    │
-		│ Double  │ double line             │ 3    │
-		└─────────┴─────────────────────────┴──────┘
-    `
-		visualCheck(t, "Separator", buf.String(), expected)
-	})
-
-	t.Run("vertical - enabled", func(t *testing.T) {
-		var buf bytes.Buffer
-		table := tablewriter.NewTable(&buf,
-			tablewriter.WithRenderer(renderer.NewBlueprint(tw.Rendition{
-				Settings: tw.Settings{
-					Separators: tw.Separators{
-						BetweenColumns: tw.On,
-						BetweenRows:    tw.Off,
-					},
-					Lines: tw.Lines{
-						ShowHeaderLine: tw.On,
-					},
-				},
-			})),
-		)
-		table.Header([]string{"Name", "Age", "City"})
-		table.Bulk(data)
-		table.Render()
-
-		expected := `
-        ┌─────────┬─────────────────────────┬──────┐
-        │  NAME   │           AGE           │ CITY │
-        ├─────────┼─────────────────────────┼──────┤
-        │ Regular │ regular line            │ 1    │
-        │ Thick   │ particularly thick line │ 2    │
-        │ Double  │ double line             │ 3    │
-        └─────────┴─────────────────────────┴──────┘
-    `
-		visualCheck(t, "VerticalEnabled", buf.String(), expected)
-	})
-
-	t.Run("vertical - disabled", func(t *testing.T) {
-		var buf bytes.Buffer
-		table := tablewriter.NewTable(&buf,
-			tablewriter.WithRenderer(renderer.NewBlueprint(tw.Rendition{
-				Settings: tw.Settings{
-					Separators: tw.Separators{
-						BetweenColumns: tw.Off,
-						BetweenRows:    tw.Off,
-					},
-					Lines: tw.Lines{
-						ShowHeaderLine: tw.On,
-					},
-				},
-			})),
-		)
-		table.Header([]string{"Name", "Age", "City"})
-		table.Bulk(data)
-		table.Render()
-
-		expected := `
-        ┌────────────────────────────────────────┐
-        │  NAME              AGE            CITY │
-        ├────────────────────────────────────────┤
-        │ Regular  regular line             1    │
-        │ Thick    particularly thick line  2    │
-        │ Double   double line              3    │
-        └────────────────────────────────────────┘
-    `
-		visualCheck(t, "VerticalDisabled", buf.String(), expected)
-	})
+	expected := `
+	╭───────┬─────┬──────────╮
+	│ NAME  │ AGE │   CITY   │
+	├───────┼─────┼──────────┤
+	│ Alice │ 25  │ New York │
+	│ Bob   │ 30  │ Boston   │
+	╰───────┴─────┴──────────╯
+`
+	visualCheck(t, "BasicTableUnicodeRounded", buf.String(), expected)
 }
 
 func TestLongHeaders(t *testing.T) {
@@ -476,112 +446,138 @@ func TestLongValues(t *testing.T) {
 	}
 }
 
-func TestWrapping(t *testing.T) {
-	data := [][]string{
-		{"1", "https://github.com/olekukonko/ruta", "routing websocket"},
-		{"2", "https://github.com/olekukonko/error", "better error"},
-		{"3", "https://github.com/olekukonko/tablewriter", "terminal\ntable"},
-	}
-
-	c := tablewriter.Config{
-		Header: tw.CellConfig{
-			Formatting: tw.CellFormatting{
-				AutoFormat: tw.On,
-			},
-			Alignment: tw.CellAlignment{Global: tw.AlignCenter},
-		},
-		Row: tw.CellConfig{
-			Formatting: tw.CellFormatting{
-				AutoWrap: tw.WrapBreak,
-			},
-			Alignment:    tw.CellAlignment{Global: tw.AlignLeft},
-			ColMaxWidths: tw.CellWidth{Global: 33},
-		},
-		Footer: tw.CellConfig{
-			Alignment:    tw.CellAlignment{Global: tw.AlignRight},
-			ColMaxWidths: tw.CellWidth{Global: 30},
-		},
-	}
-
-	var buf bytes.Buffer
-	table := tablewriter.NewTable(&buf, tablewriter.WithConfig(c))
-	table.Header([]string{"No", "Package", "Comments"})
-	table.Bulk(data)
-	table.Render()
-
-	expected := `
-        ┌────┬─────────────────────────────────┬───────────────────┐
-        │ NO │             PACKAGE             │     COMMENTS      │
-        ├────┼─────────────────────────────────┼───────────────────┤
-        │ 1  │ https://github.com/olekukonko/↩ │ routing websocket │
-        │    │ ruta                            │                   │
-        │ 2  │ https://github.com/olekukonko/↩ │ better error      │
-        │    │ error                           │                   │
-        │ 3  │ https://github.com/olekukonko/↩ │ terminal          │
-        │    │ tablewriter                     │ table             │
-        └────┴─────────────────────────────────┴───────────────────┘
-`
-	visualCheck(t, "Wrapping", buf.String(), expected)
-}
-
-func TestTableWithCustomPadding(t *testing.T) {
+func TestSeparator(t *testing.T) {
 	data := [][]string{
 		{"Regular", "regular line", "1"},
 		{"Thick", "particularly thick line", "2"},
 		{"Double", "double line", "3"},
 	}
 
-	c := tablewriter.Config{
-		Header: tw.CellConfig{
-			Formatting: tw.CellFormatting{
-				AutoFormat: tw.On,
-			},
-			Alignment: tw.CellAlignment{Global: tw.AlignCenter},
-			Padding: tw.CellPadding{
-				Global: tw.Padding{Left: " ", Right: " ", Top: "^", Bottom: "^"},
-			},
-		},
-		Row: tw.CellConfig{
-			Alignment: tw.CellAlignment{Global: tw.AlignCenter},
-			Padding: tw.CellPadding{
-				Global: tw.Padding{Left: "L", Right: "R", Top: "T", Bottom: "B"},
-			},
-		},
-		Footer: tw.CellConfig{
-			Formatting: tw.CellFormatting{
-				AutoFormat: tw.On,
-			},
-			Alignment: tw.CellAlignment{Global: tw.AlignCenter},
-			Padding: tw.CellPadding{
-				Global: tw.Padding{Left: "*", Right: "*", Top: "", Bottom: ""},
-			},
-		},
-	}
+	t.Run("horizontal - enabled", func(t *testing.T) {
+		var buf bytes.Buffer
+		table := tablewriter.NewTable(&buf,
+			tablewriter.WithRenderer(renderer.NewBlueprint(tw.Rendition{
+				Settings: tw.Settings{
+					Separators: tw.Separators{
+						BetweenColumns: tw.On,
+						BetweenRows:    tw.On,
+					},
+					Lines: tw.Lines{
+						ShowHeaderLine: tw.On,
+					},
+				},
+			})),
+		)
+		table.Header([]string{"Name", "Age", "City"})
+		table.Bulk(data)
+		table.Render()
 
-	var buf bytes.Buffer
-	table := tablewriter.NewTable(&buf, tablewriter.WithConfig(c))
-	table.Header([]string{"Name", "Age", "City"})
-	table.Bulk(data)
-	table.Render()
-
-	expected := `
+		expected := `
         ┌─────────┬─────────────────────────┬──────┐
-        │ ^^^^^^^ │ ^^^^^^^^^^^^^^^^^^^^^^^ │ ^^^^ │
         │  NAME   │           AGE           │ CITY │
-        │ ^^^^^^^ │ ^^^^^^^^^^^^^^^^^^^^^^^ │ ^^^^ │
         ├─────────┼─────────────────────────┼──────┤
-        │LTTTTTTTR│LTTTTTTTTTTTTTTTTTTTTTTTR│LTTTTR│
-        │LRegularR│LLLLLLregular lineRRRRRRR│LL1RRR│
-        │LBBBBBBBR│LBBBBBBBBBBBBBBBBBBBBBBBR│LBBBBR│
-        │LTTTTTTTR│LTTTTTTTTTTTTTTTTTTTTTTTR│LTTTTR│
-        │LLThickRR│Lparticularly thick lineR│LL2RRR│
-        │LBBBBBBBR│LBBBBBBBBBBBBBBBBBBBBBBBR│LBBBBR│
-        │LTTTTTTTR│LTTTTTTTTTTTTTTTTTTTTTTTR│LTTTTR│
-        │LDoubleRR│LLLLLLLdouble lineRRRRRRR│LL3RRR│
-        │LBBBBBBBR│LBBBBBBBBBBBBBBBBBBBBBBBR│LBBBBR│
+        │ Regular │ regular line            │ 1    │
+        ├─────────┼─────────────────────────┼──────┤
+        │ Thick   │ particularly thick line │ 2    │
+        ├─────────┼─────────────────────────┼──────┤
+        │ Double  │ double line             │ 3    │
         └─────────┴─────────────────────────┴──────┘
-`
-	visualCheck(t, "TableWithCustomPadding", buf.String(), expected)
+    `
+		visualCheck(t, "HorizontalEnabled", buf.String(), expected)
+	})
+
+	t.Run("horizontal - disabled", func(t *testing.T) {
+		var buf bytes.Buffer
+		table := tablewriter.NewTable(&buf,
+			tablewriter.WithRenderer(renderer.NewBlueprint(tw.Rendition{
+				Settings: tw.Settings{
+					Separators: tw.Separators{
+						BetweenColumns: tw.On,
+						BetweenRows:    tw.Off,
+					},
+					Lines: tw.Lines{
+						ShowHeaderLine: tw.On,
+					},
+				},
+			})),
+		)
+		table.Header([]string{"Name", "Age", "City"})
+		table.Bulk(data)
+		table.Render()
+
+		expected := `
+		┌─────────┬─────────────────────────┬──────┐
+		│  NAME   │           AGE           │ CITY │
+		├─────────┼─────────────────────────┼──────┤
+		│ Regular │ regular line            │ 1    │
+		│ Thick   │ particularly thick line │ 2    │
+		│ Double  │ double line             │ 3    │
+		└─────────┴─────────────────────────┴──────┘
+    `
+		visualCheck(t, "Separator", buf.String(), expected)
+	})
+
+	t.Run("vertical - enabled", func(t *testing.T) {
+		var buf bytes.Buffer
+		table := tablewriter.NewTable(&buf,
+			tablewriter.WithRenderer(renderer.NewBlueprint(tw.Rendition{
+				Settings: tw.Settings{
+					Separators: tw.Separators{
+						BetweenColumns: tw.On,
+						BetweenRows:    tw.Off,
+					},
+					Lines: tw.Lines{
+						ShowHeaderLine: tw.On,
+					},
+				},
+			})),
+		)
+		table.Header([]string{"Name", "Age", "City"})
+		table.Bulk(data)
+		table.Render()
+
+		expected := `
+        ┌─────────┬─────────────────────────┬──────┐
+        │  NAME   │           AGE           │ CITY │
+        ├─────────┼─────────────────────────┼──────┤
+        │ Regular │ regular line            │ 1    │
+        │ Thick   │ particularly thick line │ 2    │
+        │ Double  │ double line             │ 3    │
+        └─────────┴─────────────────────────┴──────┘
+    `
+		visualCheck(t, "VerticalEnabled", buf.String(), expected)
+	})
+
+	t.Run("vertical - disabled", func(t *testing.T) {
+		var buf bytes.Buffer
+		table := tablewriter.NewTable(&buf,
+			tablewriter.WithRenderer(renderer.NewBlueprint(tw.Rendition{
+				Settings: tw.Settings{
+					Separators: tw.Separators{
+						BetweenColumns: tw.Off,
+						BetweenRows:    tw.Off,
+					},
+					Lines: tw.Lines{
+						ShowHeaderLine: tw.On,
+					},
+				},
+			})),
+		)
+		table.Header([]string{"Name", "Age", "City"})
+		table.Bulk(data)
+		table.Render()
+
+		expected := `
+        ┌────────────────────────────────────────┐
+        │  NAME              AGE            CITY │
+        ├────────────────────────────────────────┤
+        │ Regular  regular line             1    │
+        │ Thick    particularly thick line  2    │
+        │ Double   double line              3    │
+        └────────────────────────────────────────┘
+    `
+		visualCheck(t, "VerticalDisabled", buf.String(), expected)
+	})
 }
 
 func TestStreamBorders(t *testing.T) {
@@ -678,134 +674,138 @@ C │ D
 	}
 }
 
-func TestAlignmentMigration(t *testing.T) {
-	// Test new CellAlignment
-	buf := &bytes.Buffer{}
+func TestTableWithCustomPadding(t *testing.T) {
+	data := [][]string{
+		{"Regular", "regular line", "1"},
+		{"Thick", "particularly thick line", "2"},
+		{"Double", "double line", "3"},
+	}
 
-	t.Run("NewCellAlignment", func(t *testing.T) {
-		table := tablewriter.NewTable(buf)
-		table.Configure(func(cfg *tablewriter.Config) {
-			cfg.Header.Alignment.Global = tw.AlignCenter
-			cfg.Row.Alignment.PerColumn = []tw.Align{tw.AlignLeft, tw.AlignRight}
-		})
-		table.Header([]string{"Name", "Age Of User"})
-		table.Append([]string{"Alice Samsung", "30"})
-		table.Render()
+	c := tablewriter.Config{
+		Header: tw.CellConfig{
+			Formatting: tw.CellFormatting{
+				AutoFormat: tw.On,
+			},
+			Alignment: tw.CellAlignment{Global: tw.AlignCenter},
+			Padding: tw.CellPadding{
+				Global: tw.Padding{Left: " ", Right: " ", Top: "^", Bottom: "^"},
+			},
+		},
+		Row: tw.CellConfig{
+			Alignment: tw.CellAlignment{Global: tw.AlignCenter},
+			Padding: tw.CellPadding{
+				Global: tw.Padding{Left: "L", Right: "R", Top: "T", Bottom: "B"},
+			},
+		},
+		Footer: tw.CellConfig{
+			Formatting: tw.CellFormatting{
+				AutoFormat: tw.On,
+			},
+			Alignment: tw.CellAlignment{Global: tw.AlignCenter},
+			Padding: tw.CellPadding{
+				Global: tw.Padding{Left: "*", Right: "*", Top: "", Bottom: ""},
+			},
+		},
+	}
 
-		expected := `
-        ┌───────────────┬─────────────┐
-        │     NAME      │ AGE OF USER │
-        ├───────────────┼─────────────┤
-        │ Alice Samsung │          30 │
-        └───────────────┴─────────────┘
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf, tablewriter.WithConfig(c))
+	table.Header([]string{"Name", "Age", "City"})
+	table.Bulk(data)
+	table.Render()
+
+	expected := `
+        ┌─────────┬─────────────────────────┬──────┐
+        │ ^^^^^^^ │ ^^^^^^^^^^^^^^^^^^^^^^^ │ ^^^^ │
+        │  NAME   │           AGE           │ CITY │
+        │ ^^^^^^^ │ ^^^^^^^^^^^^^^^^^^^^^^^ │ ^^^^ │
+        ├─────────┼─────────────────────────┼──────┤
+        │LTTTTTTTR│LTTTTTTTTTTTTTTTTTTTTTTTR│LTTTTR│
+        │LRegularR│LLLLLLregular lineRRRRRRR│LL1RRR│
+        │LBBBBBBBR│LBBBBBBBBBBBBBBBBBBBBBBBR│LBBBBR│
+        │LTTTTTTTR│LTTTTTTTTTTTTTTTTTTTTTTTR│LTTTTR│
+        │LLThickRR│Lparticularly thick lineR│LL2RRR│
+        │LBBBBBBBR│LBBBBBBBBBBBBBBBBBBBBBBBR│LBBBBR│
+        │LTTTTTTTR│LTTTTTTTTTTTTTTTTTTTTTTTR│LTTTTR│
+        │LDoubleRR│LLLLLLLdouble lineRRRRRRR│LL3RRR│
+        │LBBBBBBBR│LBBBBBBBBBBBBBBBBBBBBBBBR│LBBBBR│
+        └─────────┴─────────────────────────┴──────┘
 `
-		if !visualCheck(t, "New CellAlignment", buf.String(), expected) {
-			t.Fatal("New CellAlignment rendering failed")
-		}
-	})
+	visualCheck(t, "TableWithCustomPadding", buf.String(), expected)
+}
 
-	t.Run("DeprecatedAlignment", func(t *testing.T) {
-		buf.Reset()
+func TestUnicodeWithoutHeader(t *testing.T) {
+	data := [][]string{
+		{"Regular", "regular line", "1"},
+		{"Thick", "particularly thick line", "2"},
+		{"Double", "double line", "3"},
+	}
 
-		table := tablewriter.NewTable(buf)
-		table.Configure(func(cfg *tablewriter.Config) {
-			cfg.Header.Formatting.Alignment = tw.AlignCenter
-			cfg.Row.ColumnAligns = []tw.Align{tw.AlignLeft, tw.AlignRight}
-		})
-		table.Header([]string{"Name", "Age Of User"})
-		table.Append([]string{"Alice Samsung", "30"})
-		table.Render()
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf,
+		tablewriter.WithRenderer(renderer.NewBlueprint(tw.Rendition{
+			Borders: tw.Border{Left: tw.On, Right: tw.On, Top: tw.Off, Bottom: tw.Off},
+		})),
+	)
+	table.Header([]string{"Name", "Age", "City"})
+	table.Bulk(data)
 
-		expected := `
-        ┌───────────────┬─────────────┐
-        │     NAME      │ AGE OF USER │
-        ├───────────────┼─────────────┤
-        │ Alice Samsung │          30 │
-        └───────────────┴─────────────┘
+	table.Render()
+
+	expected := `
+	│  NAME   │           AGE           │ CITY │
+	├─────────┼─────────────────────────┼──────┤
+	│ Regular │ regular line            │ 1    │
+	│ Thick   │ particularly thick line │ 2    │
+	│ Double  │ double line             │ 3    │
 `
+	visualCheck(t, "UnicodeWithoutHeader", buf.String(), expected)
+}
 
-		if !visualCheck(t, "Deprecated Alignment Fields", buf.String(), expected) {
-			t.Fatal("Deprecated ColumnAligns and Formatting.Alignment rendering failed")
-		}
-	})
+func TestWrapping(t *testing.T) {
+	data := [][]string{
+		{"1", "https://github.com/olekukonko/ruta", "routing websocket"},
+		{"2", "https://github.com/olekukonko/error", "better error"},
+		{"3", "https://github.com/olekukonko/tablewriter", "terminal\ntable"},
+	}
 
-	t.Run("TableConfigureBasic", func(t *testing.T) {
-		buf.Reset()
-		table := tablewriter.NewTable(buf)
-		table.Configure(func(cfg *tablewriter.Config) {
-			cfg.Header.Formatting.Alignment = tw.AlignLeft
-			cfg.Row.Formatting.Alignment = tw.AlignRight
-		})
-		table.Header([]string{"NAME", "DEPARTMENT", "SALARY"})
-		table.Append([]string{"Alice", "Engineering", "120000"})
-		table.Append([]string{"Bob", "Marketing", "85000"})
-		table.Render()
+	c := tablewriter.Config{
+		Header: tw.CellConfig{
+			Formatting: tw.CellFormatting{
+				AutoFormat: tw.On,
+			},
+			Alignment: tw.CellAlignment{Global: tw.AlignCenter},
+		},
+		Row: tw.CellConfig{
+			Formatting: tw.CellFormatting{
+				AutoWrap: tw.WrapBreak,
+			},
+			Alignment:    tw.CellAlignment{Global: tw.AlignLeft},
+			ColMaxWidths: tw.CellWidth{Global: 33},
+		},
+		Footer: tw.CellConfig{
+			Alignment:    tw.CellAlignment{Global: tw.AlignRight},
+			ColMaxWidths: tw.CellWidth{Global: 30},
+		},
+	}
 
-		expectedConfigure := `
-        ┌───────┬─────────────┬────────┐
-        │ NAME  │ DEPARTMENT  │ SALARY │
-        ├───────┼─────────────┼────────┤
-        │ Alice │ Engineering │ 120000 │
-        │   Bob │   Marketing │  85000 │
-        └───────┴─────────────┴────────┘
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf, tablewriter.WithConfig(c))
+	table.Header([]string{"No", "Package", "Comments"})
+	table.Bulk(data)
+	table.Render()
 
+	expected := `
+        ┌────┬─────────────────────────────────┬───────────────────┐
+        │ NO │             PACKAGE             │     COMMENTS      │
+        ├────┼─────────────────────────────────┼───────────────────┤
+        │ 1  │ https://github.com/olekukonko/↩ │ routing websocket │
+        │    │ ruta                            │                   │
+        │ 2  │ https://github.com/olekukonko/↩ │ better error      │
+        │    │ error                           │                   │
+        │ 3  │ https://github.com/olekukonko/↩ │ terminal          │
+        │    │ tablewriter                     │ table             │
+        └────┴─────────────────────────────────┴───────────────────┘
 `
-		if !visualCheck(t, "Table_Configure_Basic", buf.String(), expectedConfigure) {
-			t.Fatal("Table_Configure_Basic rendering failed")
-		}
-	})
-
-	t.Run("HorizontalMergeEachLineCenter", func(t *testing.T) {
-		// Test HorizontalMergeEachLineCenter scenario
-		buf.Reset()
-		table := tablewriter.NewTable(buf)
-		table.Configure(func(cfg *tablewriter.Config) {
-			cfg.Row.Alignment.Global = tw.AlignCenter
-			cfg.Row.Merging.Mode = tw.MergeHorizontal
-		})
-		table.Header([]string{"DATE", "SECTION A", "SECTION B", "SECTION C", "SECTION D", "SECTION E"})
-		table.Append([]string{"1/1/2014", "apple", "boy", "cat", "dog", "elephant"})
-		table.Render()
-
-		expectedMerge := `
-┌──────────┬───────────┬───────────┬───────────┬───────────┬───────────┐
-│   DATE   │ SECTION A │ SECTION B │ SECTION C │ SECTION D │ SECTION E │
-├──────────┼───────────┼───────────┼───────────┼───────────┼───────────┤
-│ 1/1/2014 │   apple   │    boy    │    cat    │    dog    │ elephant  │
-└──────────┴───────────┴───────────┴───────────┴───────────┴───────────┘
-`
-		if !visualCheck(t, "HorizontalMergeEachLineCenter", buf.String(), expectedMerge) {
-			t.Fatal("HorizontalMergeEachLineCenter rendering failed")
-		}
-	})
-
-	t.Run("StreamBasic", func(t *testing.T) {
-		buf.Reset()
-		table := tablewriter.NewTable(buf)
-		table.Configure(func(cfg *tablewriter.Config) {
-			cfg.Footer.Alignment.Global = tw.AlignRight
-			cfg.Stream.Enable = true
-		})
-		table.Start()
-		table.Header([]string{"NAME", "AGE", "CITY"})
-		table.Append([]string{"Alice", "25", "New York"})
-		table.Append([]string{"Bob", "30", "Boston"})
-		table.Footer([]string{"Total", "55", "*"})
-		table.Close()
-
-		expectedStream := `
-            ┌────────┬────────┬────────┐
-            │  NAME  │  AGE   │  CITY  │
-            ├────────┼────────┼────────┤
-            │ Alice  │ 25     │ New    │
-            │        │        │ York   │
-            │ Bob    │ 30     │ Boston │
-            ├────────┼────────┼────────┤
-            │  Total │     55 │      * │
-            └────────┴────────┴────────┘
-`
-		if !visualCheck(t, "StreamBasic", buf.String(), expectedStream) {
-			t.Fatal("StreamBasic rendering failed")
-		}
-	})
+	visualCheck(t, "Wrapping", buf.String(), expected)
 }

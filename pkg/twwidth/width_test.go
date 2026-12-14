@@ -10,6 +10,7 @@ import (
 
 	"github.com/clipperhouse/displaywidth"
 	"github.com/mattn/go-runewidth"
+
 	"github.com/olekukonko/tablewriter/pkg/twcache"
 )
 
@@ -27,138 +28,166 @@ func resetGlobalCache() {
 	mu.Unlock()
 }
 
-func TestMain(m *testing.M) {
-	if os.Getenv("GO_TEST_SUBPROCESS") == "1" {
-		helperProcess()
-		return
+func TestBug_ForceNarrow_MultiChar(t *testing.T) {
+	// Setup the specific condition causing the bug:
+	// EastAsianWidth is ON (simulating RUNEWIDTH_EASTASIAN=1)
+	// ForceNarrowBorders is ON (simulating Modern Terminal detection)
+	buggyOptions := Options{
+		EastAsianWidth:     true,
+		ForceNarrowBorders: true,
 	}
-	os.Exit(m.Run())
+	SetOptions(buggyOptions)
+
+	// Define a border string commonly used by the renderer (length > 1)
+	// The current bug fails because it only checks len(r) == 1
+	input := "─────" // 5 chars
+	want := 5        // Should be 5 width (1 per char)
+
+	// 3. Measure
+	got := Width(input)
+
+	// 4. Assert
+	if got != want {
+		t.Fatalf("Regression found: ForceNarrowBorders failed on multi-char string.\nInput: %q\nGot Width: %d (Likely Double Width)\nWant Width: %d", input, got, want)
+	}
 }
 
-func TestInitRespectsEnvironment(t *testing.T) {
-	testCases := []struct {
-		name       string
-		envVar     string
-		wantOutput string
-	}{
-		{"RUNEWIDTH_EASTASIAN=1", "1", "true"},
-		{"RUNEWIDTH_EASTASIAN=0", "0", "false"},
+// The printable ASCII shortcut in calculateWidth must agree with the grapheme
+// walk in every mode, and must not catch tabs or control characters.
+func TestCalculateWidthASCIIFastPath(t *testing.T) {
+	var all strings.Builder
+	for b := byte(0x20); b <= 0x7e; b++ {
+		all.WriteByte(b)
 	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			cmd := exec.Command(os.Args[0], "-test.run=^TestHelperProcess$")
-
-			cmd.Env = append(os.Environ(), "GO_TEST_SUBPROCESS=1", "RUNEWIDTH_EASTASIAN="+tc.envVar)
-
-			output, err := cmd.CombinedOutput()
-			if err != nil {
-				t.Fatalf("command failed: %v\nOutput: %s", err, output)
+	inputs := []string{"", "a", "hello world", all.String(), "a\tb", "a\x00b", "a\x7fb", "line\r\nnext", "café"}
+	for _, ea := range []bool{false, true} {
+		for _, narrow := range []bool{false, true} {
+			opts := Options{EastAsianWidth: ea, ForceNarrowBorders: narrow}
+			for _, input := range inputs {
+				want := 0
+				graphemes := displaywidth.Options{EastAsianWidth: ea}.StringGraphemes(input)
+				for graphemes.Next() {
+					if graphemes.Value() == "\t" {
+						want += TabWidth()
+					} else {
+						want += graphemes.Width()
+					}
+				}
+				if got := calculateWidth(input, opts); got != want {
+					t.Errorf("calculateWidth(%q, %+v) = %d, want %d", input, opts, got, want)
+				}
 			}
-
-			got := strings.TrimSpace(string(output))
-			if got != tc.wantOutput {
-				t.Errorf("with RUNEWIDTH_EASTASIAN=%s, IsEastAsian() was %s, want %s", tc.envVar, got, tc.wantOutput)
-			}
-		})
-	}
-}
-
-func TestFilter(t *testing.T) {
-	ansi := Filter()
-	tests := []struct {
-		input    string
-		expected bool
-	}{
-		{"\033[31m", true},
-		{"\033]8;;http://example.com\007", true},
-		{"hello", false},
-		{"\033[m", true},
-		{"\033[1;34;40m", true},
-		{"\033invalid", false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.input, func(t *testing.T) {
-			if got := ansi.MatchString(tt.input); got != tt.expected {
-				t.Errorf("Filter().MatchString(%q) = %v, want %v", tt.input, got, tt.expected)
-			}
-		})
-	}
-}
-
-func TestSetEastAsian(t *testing.T) {
-	original := IsEastAsian()
-	t.Cleanup(func() {
-		SetEastAsian(original)
-	})
-
-	SetEastAsian(true)
-	if !IsEastAsian() {
-		t.Errorf("SetEastAsian(true): IsEastAsian() = false, want true")
-	}
-	SetEastAsian(false)
-	if IsEastAsian() {
-		t.Errorf("SetEastAsian(false): IsEastAsian() = true, want false")
-	}
-}
-
-func TestWidth(t *testing.T) {
-	tests := []struct {
-		name          string
-		input         string
-		eastAsian     bool
-		expectedWidth int
-	}{
-		{
-			name:          "ASCII",
-			input:         "hello",
-			eastAsian:     false,
-			expectedWidth: 5,
-		},
-		{
-			name:          "Unicode with ANSI",
-			input:         "\033[31m☆あ\033[0m",
-			eastAsian:     false,
-			expectedWidth: 3,
-		},
-		{
-			name:          "Unicode with EastAsian",
-			input:         "\033[31m☆あ\033[0m",
-			eastAsian:     true,
-			expectedWidth: 4,
-		},
-		{
-			name:          "Empty string",
-			input:         "",
-			eastAsian:     false,
-			expectedWidth: 0,
-		},
-		{
-			name:          "Only ANSI",
-			input:         "\033[31m\033[0m",
-			eastAsian:     false,
-			expectedWidth: 0,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			SetEastAsian(tt.eastAsian)
-			got := Width(tt.input)
-			if got != tt.expectedWidth {
-				t.Errorf("Width(%q) = %d, want %d (EastAsian=%v)", tt.input, got, tt.expectedWidth, tt.eastAsian)
-			}
-		})
-	}
-}
-
-func TestWidthControlCharMatchesNoCache(t *testing.T) {
-	for _, s := range []string{"\x00", "\x07", "\x1f", "\x7f"} {
-		if got, want := Width(s), WidthNoCache(s); got != want {
-			t.Errorf("Width(%q) = %d, WidthNoCache(%q) = %d; fast path must match", s, got, s, want)
 		}
 	}
+}
+
+func TestConcurrentSetEastAsian(t *testing.T) {
+	var wg sync.WaitGroup
+	numGoroutines := 10
+	iterations := 100
+
+	for i := 0; i < numGoroutines; i++ {
+		wg.Add(1)
+		go func(enable bool) {
+			defer wg.Done()
+			for j := 0; j < iterations; j++ {
+				SetEastAsian(enable)
+			}
+		}(i%2 == 0)
+	}
+
+	wg.Wait()
+}
+
+func TestCoverageWidth(t *testing.T) {
+	t.Run("Direct Width Functions", func(t *testing.T) {
+		w := WidthNoCache("abc")
+		if w != 3 {
+			t.Errorf("WidthNoCache('abc') = %d, want 3", w)
+		}
+
+		opts := Options{EastAsianWidth: true}
+		w2 := WidthWithOptions("abc", opts)
+		if w2 != 3 {
+			t.Errorf("WidthWithOptions result wrong")
+		}
+	})
+
+	t.Run("SetCondition", func(t *testing.T) {
+		original := IsEastAsian()
+		defer SetEastAsian(original)
+
+		cond := &runewidth.Condition{EastAsianWidth: !original}
+		SetCondition(cond)
+
+		if IsEastAsian() == original {
+			t.Error("SetCondition failed to update global state")
+		}
+
+		// Nil condition should not panic
+		SetCondition(nil)
+		if got := Display(nil, "hello"); got != 5 {
+			t.Errorf("Display(nil, \"hello\") = %d, want 5", got)
+		}
+	})
+
+	t.Run("Truncate ANSI Reset", func(t *testing.T) {
+		input := "\x1b[31mHello World"
+		got := Truncate(input, 5)
+
+		if !strings.HasPrefix(got, "\x1b[31m") {
+			t.Error("Lost initial color code")
+		}
+		if !strings.HasSuffix(got, "\x1b[0m") {
+			t.Errorf("Expected ANSI reset at end, got: %q", got)
+		}
+
+		got = Truncate("\x1b[31mHi", 2)
+		if !strings.HasSuffix(got, "\x1b[0m") {
+			t.Error("Should append reset even on exact fit if color was active")
+		}
+	})
+
+	t.Run("Truncate Suffix Logic", func(t *testing.T) {
+		got := Truncate("Hello", 2, "...")
+		if got != "" {
+			t.Errorf("Expected empty string when suffix doesn't fit, got %q", got)
+		}
+
+		got = Truncate("Hello", 3, "...")
+		if got != "..." {
+			t.Errorf("Expected only suffix, got %q", got)
+		}
+	})
+
+	t.Run("Global Cache Management", func(t *testing.T) {
+		mu.Lock()
+		origCache := widthCache
+		mu.Unlock()
+		defer func() {
+			mu.Lock()
+			widthCache = origCache
+			mu.Unlock()
+		}()
+
+		SetCacheCapacity(0)
+		size, cap, _ := GetCacheStats()
+		if size != 0 || cap != 0 {
+			t.Error("Cache should be disabled (stats 0,0)")
+		}
+
+		if w := Width("abc"); w != 3 {
+			t.Errorf("Width('abc') = %d, want 3", w)
+		}
+
+		SetCacheCapacity(10)
+		Width("ab")
+		size, cap, _ = GetCacheStats()
+		if size != 1 || cap != 10 {
+			t.Errorf("Stats mismatch: size=%d, cap=%d", size, cap)
+		}
+	})
+
 }
 
 func TestDisplay(t *testing.T) {
@@ -210,6 +239,82 @@ func TestDisplay(t *testing.T) {
 				t.Errorf("Display(%q, options) = %d, want %d (EastAsian=%v)", tt.input, got, tt.expectedWidth, tt.eastAsian)
 			}
 		})
+	}
+}
+
+func TestFilter(t *testing.T) {
+	ansi := Filter()
+	tests := []struct {
+		input    string
+		expected bool
+	}{
+		{"\033[31m", true},
+		{"\033]8;;http://example.com\007", true},
+		{"hello", false},
+		{"\033[m", true},
+		{"\033[1;34;40m", true},
+		{"\033invalid", false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.input, func(t *testing.T) {
+			if got := ansi.MatchString(tt.input); got != tt.expected {
+				t.Errorf("Filter().MatchString(%q) = %v, want %v", tt.input, got, tt.expected)
+			}
+		})
+	}
+}
+
+func TestInitRespectsEnvironment(t *testing.T) {
+	testCases := []struct {
+		name       string
+		envVar     string
+		wantOutput string
+	}{
+		{"RUNEWIDTH_EASTASIAN=1", "1", "true"},
+		{"RUNEWIDTH_EASTASIAN=0", "0", "false"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := exec.Command(os.Args[0], "-test.run=^TestHelperProcess$")
+
+			cmd.Env = append(os.Environ(), "GO_TEST_SUBPROCESS=1", "RUNEWIDTH_EASTASIAN="+tc.envVar)
+
+			output, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("command failed: %v\nOutput: %s", err, output)
+			}
+
+			got := strings.TrimSpace(string(output))
+			if got != tc.wantOutput {
+				t.Errorf("with RUNEWIDTH_EASTASIAN=%s, IsEastAsian() was %s, want %s", tc.envVar, got, tc.wantOutput)
+			}
+		})
+	}
+}
+
+func TestMain(m *testing.M) {
+	if os.Getenv("GO_TEST_SUBPROCESS") == "1" {
+		helperProcess()
+		return
+	}
+	os.Exit(m.Run())
+}
+
+func TestSetEastAsian(t *testing.T) {
+	original := IsEastAsian()
+	t.Cleanup(func() {
+		SetEastAsian(original)
+	})
+
+	SetEastAsian(true)
+	if !IsEastAsian() {
+		t.Errorf("SetEastAsian(true): IsEastAsian() = false, want true")
+	}
+	SetEastAsian(false)
+	if IsEastAsian() {
+		t.Errorf("SetEastAsian(false): IsEastAsian() = true, want false")
 	}
 }
 
@@ -315,22 +420,62 @@ func TestTruncate(t *testing.T) {
 	}
 }
 
-func TestConcurrentSetEastAsian(t *testing.T) {
-	var wg sync.WaitGroup
-	numGoroutines := 10
-	iterations := 100
-
-	for i := 0; i < numGoroutines; i++ {
-		wg.Add(1)
-		go func(enable bool) {
-			defer wg.Done()
-			for j := 0; j < iterations; j++ {
-				SetEastAsian(enable)
-			}
-		}(i%2 == 0)
+func TestWidth(t *testing.T) {
+	tests := []struct {
+		name          string
+		input         string
+		eastAsian     bool
+		expectedWidth int
+	}{
+		{
+			name:          "ASCII",
+			input:         "hello",
+			eastAsian:     false,
+			expectedWidth: 5,
+		},
+		{
+			name:          "Unicode with ANSI",
+			input:         "\033[31m☆あ\033[0m",
+			eastAsian:     false,
+			expectedWidth: 3,
+		},
+		{
+			name:          "Unicode with EastAsian",
+			input:         "\033[31m☆あ\033[0m",
+			eastAsian:     true,
+			expectedWidth: 4,
+		},
+		{
+			name:          "Empty string",
+			input:         "",
+			eastAsian:     false,
+			expectedWidth: 0,
+		},
+		{
+			name:          "Only ANSI",
+			input:         "\033[31m\033[0m",
+			eastAsian:     false,
+			expectedWidth: 0,
+		},
 	}
 
-	wg.Wait()
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			SetEastAsian(tt.eastAsian)
+			got := Width(tt.input)
+			if got != tt.expectedWidth {
+				t.Errorf("Width(%q) = %d, want %d (EastAsian=%v)", tt.input, got, tt.expectedWidth, tt.eastAsian)
+			}
+		})
+	}
+}
+
+func TestWidthControlCharMatchesNoCache(t *testing.T) {
+	for _, s := range []string{"\x00", "\x07", "\x1f", "\x7f"} {
+		if got, want := Width(s), WidthNoCache(s); got != want {
+			t.Errorf("Width(%q) = %d, WidthNoCache(%q) = %d; fast path must match", s, got, s, want)
+		}
+	}
 }
 
 func TestWidthDuringCacheResize(t *testing.T) {
@@ -360,144 +505,6 @@ func TestWidthDuringCacheResize(t *testing.T) {
 		if got := Width(input); got != 3 {
 			t.Fatalf("Width(%q) during cache resize = %d, want 3", input, got)
 		}
-	}
-}
-
-func TestWidthWithEnvironment(t *testing.T) {
-	original := os.Getenv("RUNEWIDTH_EASTASIAN")
-	defer func() {
-		if original == "" {
-			os.Unsetenv("RUNEWIDTH_EASTASIAN")
-		} else {
-			os.Setenv("RUNEWIDTH_EASTASIAN", original)
-		}
-	}()
-
-	os.Setenv("RUNEWIDTH_EASTASIAN", "0")
-	SetEastAsian(false)
-	if got := Width("☆あ"); got != 3 {
-		t.Errorf("Width(☆あ) with RUNEWIDTH_EASTASIAN=0 = %d, want 3", got)
-	}
-
-	os.Setenv("RUNEWIDTH_EASTASIAN", "1")
-	SetEastAsian(true)
-	if got := Width("☆あ"); got != 4 {
-		t.Errorf("Width(☆あ) with RUNEWIDTH_EASTASIAN=1 = %d, want 4", got)
-	}
-}
-
-func TestCoverageWidth(t *testing.T) {
-	t.Run("Direct Width Functions", func(t *testing.T) {
-		w := WidthNoCache("abc")
-		if w != 3 {
-			t.Errorf("WidthNoCache('abc') = %d, want 3", w)
-		}
-
-		opts := Options{EastAsianWidth: true}
-		w2 := WidthWithOptions("abc", opts)
-		if w2 != 3 {
-			t.Errorf("WidthWithOptions result wrong")
-		}
-	})
-
-	t.Run("SetCondition", func(t *testing.T) {
-		original := IsEastAsian()
-		defer SetEastAsian(original)
-
-		cond := &runewidth.Condition{EastAsianWidth: !original}
-		SetCondition(cond)
-
-		if IsEastAsian() == original {
-			t.Error("SetCondition failed to update global state")
-		}
-
-		// Nil condition should not panic
-		SetCondition(nil)
-		if got := Display(nil, "hello"); got != 5 {
-			t.Errorf("Display(nil, \"hello\") = %d, want 5", got)
-		}
-	})
-
-	t.Run("Truncate ANSI Reset", func(t *testing.T) {
-		input := "\x1b[31mHello World"
-		got := Truncate(input, 5)
-
-		if !strings.HasPrefix(got, "\x1b[31m") {
-			t.Error("Lost initial color code")
-		}
-		if !strings.HasSuffix(got, "\x1b[0m") {
-			t.Errorf("Expected ANSI reset at end, got: %q", got)
-		}
-
-		got = Truncate("\x1b[31mHi", 2)
-		if !strings.HasSuffix(got, "\x1b[0m") {
-			t.Error("Should append reset even on exact fit if color was active")
-		}
-	})
-
-	t.Run("Truncate Suffix Logic", func(t *testing.T) {
-		got := Truncate("Hello", 2, "...")
-		if got != "" {
-			t.Errorf("Expected empty string when suffix doesn't fit, got %q", got)
-		}
-
-		got = Truncate("Hello", 3, "...")
-		if got != "..." {
-			t.Errorf("Expected only suffix, got %q", got)
-		}
-	})
-
-	t.Run("Global Cache Management", func(t *testing.T) {
-		mu.Lock()
-		origCache := widthCache
-		mu.Unlock()
-		defer func() {
-			mu.Lock()
-			widthCache = origCache
-			mu.Unlock()
-		}()
-
-		SetCacheCapacity(0)
-		size, cap, _ := GetCacheStats()
-		if size != 0 || cap != 0 {
-			t.Error("Cache should be disabled (stats 0,0)")
-		}
-
-		if w := Width("abc"); w != 3 {
-			t.Errorf("Width('abc') = %d, want 3", w)
-		}
-
-		SetCacheCapacity(10)
-		Width("ab")
-		size, cap, _ = GetCacheStats()
-		if size != 1 || cap != 10 {
-			t.Errorf("Stats mismatch: size=%d, cap=%d", size, cap)
-		}
-	})
-
-}
-
-func TestBug_ForceNarrow_MultiChar(t *testing.T) {
-	// Setup the specific condition causing the bug:
-	// EastAsianWidth is ON (simulating RUNEWIDTH_EASTASIAN=1)
-	// ForceNarrowBorders is ON (simulating Modern Terminal detection)
-	buggyOptions := Options{
-		EastAsianWidth:     true,
-		ForceNarrowBorders: true,
-	}
-	SetOptions(buggyOptions)
-
-	// Define a border string commonly used by the renderer (length > 1)
-	// The current bug fails because it only checks len(r) == 1
-	input := "─────" // 5 chars
-	want := 5        // Should be 5 width (1 per char)
-
-	// 3. Measure
-	got := Width(input)
-
-	// 4. Assert
-	if got != want {
-		t.Fatalf("Regression found: ForceNarrowBorders failed on multi-char string.\nInput: %q\nGot Width: %d (Likely Double Width)\nWant Width: %d", input, got, want)
 	}
 }
 
@@ -536,31 +543,25 @@ func TestWidthMeasuresGraphemeClusters(t *testing.T) {
 	}
 }
 
-// The printable ASCII shortcut in calculateWidth must agree with the grapheme
-// walk in every mode, and must not catch tabs or control characters.
-func TestCalculateWidthASCIIFastPath(t *testing.T) {
-	var all strings.Builder
-	for b := byte(0x20); b <= 0x7e; b++ {
-		all.WriteByte(b)
-	}
-	inputs := []string{"", "a", "hello world", all.String(), "a\tb", "a\x00b", "a\x7fb", "line\r\nnext", "café"}
-	for _, ea := range []bool{false, true} {
-		for _, narrow := range []bool{false, true} {
-			opts := Options{EastAsianWidth: ea, ForceNarrowBorders: narrow}
-			for _, input := range inputs {
-				want := 0
-				graphemes := displaywidth.Options{EastAsianWidth: ea}.StringGraphemes(input)
-				for graphemes.Next() {
-					if graphemes.Value() == "\t" {
-						want += TabWidth()
-					} else {
-						want += graphemes.Width()
-					}
-				}
-				if got := calculateWidth(input, opts); got != want {
-					t.Errorf("calculateWidth(%q, %+v) = %d, want %d", input, opts, got, want)
-				}
-			}
+func TestWidthWithEnvironment(t *testing.T) {
+	original := os.Getenv("RUNEWIDTH_EASTASIAN")
+	defer func() {
+		if original == "" {
+			os.Unsetenv("RUNEWIDTH_EASTASIAN")
+		} else {
+			os.Setenv("RUNEWIDTH_EASTASIAN", original)
 		}
+	}()
+
+	os.Setenv("RUNEWIDTH_EASTASIAN", "0")
+	SetEastAsian(false)
+	if got := Width("☆あ"); got != 3 {
+		t.Errorf("Width(☆あ) with RUNEWIDTH_EASTASIAN=0 = %d, want 3", got)
+	}
+
+	os.Setenv("RUNEWIDTH_EASTASIAN", "1")
+	SetEastAsian(true)
+	if got := Width("☆あ"); got != 4 {
+		t.Errorf("Width(☆あ) with RUNEWIDTH_EASTASIAN=1 = %d, want 4", got)
 	}
 }

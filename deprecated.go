@@ -2,103 +2,10 @@ package tablewriter
 
 import (
 	"github.com/mattn/go-runewidth"
+
 	"github.com/olekukonko/tablewriter/pkg/twwidth"
 	"github.com/olekukonko/tablewriter/tw"
 )
-
-// WithBorders configures the table's border settings by updating the renderer's border configuration.
-// This function is deprecated and will be removed in a future version.
-//
-// Deprecated: Use [WithRendition] to configure border settings for renderers that support
-// [tw.Renditioning], or update the renderer's [tw.RenderConfig] directly via its Config() method.
-// This function has no effect if no renderer is set on the table.
-//
-// Example migration:
-//
-//	// Old (deprecated)
-//	table.Options(WithBorders(tw.Border{Top: true, Bottom: true}))
-//	// New (recommended)
-//	table.Options(WithRendition(tw.Rendition{Borders: tw.Border{Top: true, Bottom: true}}))
-//
-// Parameters:
-//   - borders: The [tw.Border] configuration to apply to the renderer's borders.
-//
-// Returns:
-//
-//	An [Option] that updates the renderer's border settings if a renderer is set.
-//	Logs a debug message if debugging is enabled and a renderer is present.
-func WithBorders(borders tw.Border) Option {
-	return func(target *Table) {
-		if target.renderer != nil {
-			cfg := target.renderer.Config()
-			cfg.Borders = borders
-			if target.logger != nil {
-				target.logger.Debugf("Option: WithBorders applied to Table: %+v", borders)
-			}
-		}
-	}
-}
-
-// Behavior is an alias for [tw.Behavior] to configure table behavior settings.
-// This type is deprecated and will be removed in a future version.
-//
-// Deprecated: Use [tw.Behavior] directly to configure settings such as auto-hiding empty
-// columns, trimming spaces, or controlling header/footer visibility.
-//
-// Example migration:
-//
-//	// Old (deprecated)
-//	var b tablewriter.Behavior = tablewriter.Behavior{AutoHide: tw.On}
-//	// New (recommended)
-//	var b tw.Behavior = tw.Behavior{AutoHide: tw.On}
-type Behavior tw.Behavior
-
-// Settings is an alias for [tw.Settings] to configure renderer settings.
-// This type is deprecated and will be removed in a future version.
-//
-// Deprecated: Use [tw.Settings] directly to configure renderer settings, such as
-// separators and line styles.
-//
-// Example migration:
-//
-//	// Old (deprecated)
-//	var s tablewriter.Settings = tablewriter.Settings{Separator: "|"}
-//	// New (recommended)
-//	var s tw.Settings = tw.Settings{Separator: "|"}
-type Settings tw.Settings
-
-// WithRendererSettings updates the renderer's settings, such as separators and line styles.
-// This function is deprecated and will be removed in a future version.
-//
-// Deprecated: Use [WithRendition] to update renderer settings for renderers that implement
-// [tw.Renditioning], or configure the renderer's [tw.Settings] directly via its
-// [tw.Renderer.Config] method. This function has no effect if no renderer is set.
-//
-// Example migration:
-//
-//	// Old (deprecated)
-//	table.Options(WithRendererSettings(tw.Settings{Separator: "|"}))
-//	// New (recommended)
-//	table.Options(WithRendition(tw.Rendition{Settings: tw.Settings{Separator: "|"}}))
-//
-// Parameters:
-//   - settings: The [tw.Settings] configuration to apply to the renderer.
-//
-// Returns:
-//
-//	An [Option] that updates the renderer's settings if a renderer is set.
-//	Logs a debug message if debugging is enabled and a renderer is present.
-func WithRendererSettings(settings tw.Settings) Option {
-	return func(target *Table) {
-		if target.renderer != nil {
-			cfg := target.renderer.Config()
-			cfg.Settings = settings
-			if target.logger != nil {
-				target.logger.Debugf("Option: WithRendererSettings applied to Table: %+v", settings)
-			}
-		}
-	}
-}
 
 // WithAlignment sets the text alignment for footer cells within the formatting configuration.
 // This method is deprecated and will be removed in the next version.
@@ -199,6 +106,97 @@ func (rf *RowFormattingBuilder) WithAlignment(align tw.Align) *RowFormattingBuil
 	return rf
 }
 
+// Behavior is an alias for [tw.Behavior] to configure table behavior settings.
+// This type is deprecated and will be removed in a future version.
+//
+// Deprecated: Use [tw.Behavior] directly to configure settings such as auto-hiding empty
+// columns, trimming spaces, or controlling header/footer visibility.
+//
+// Example migration:
+//
+//	// Old (deprecated)
+//	var b tablewriter.Behavior = tablewriter.Behavior{AutoHide: tw.On}
+//	// New (recommended)
+//	var b tw.Behavior = tw.Behavior{AutoHide: tw.On}
+type Behavior tw.Behavior
+
+// Settings is an alias for [tw.Settings] to configure renderer settings.
+// This type is deprecated and will be removed in a future version.
+//
+// Deprecated: Use [tw.Settings] directly to configure renderer settings, such as
+// separators and line styles.
+//
+// Example migration:
+//
+//	// Old (deprecated)
+//	var s tablewriter.Settings = tablewriter.Settings{Separator: "|"}
+//	// New (recommended)
+//	var s tw.Settings = tw.Settings{Separator: "|"}
+type Settings tw.Settings
+
+// WithBorders configures the table's border settings by updating the renderer's border configuration.
+// This function is deprecated and will be removed in a future version.
+//
+// Deprecated: Use [WithRendition] to configure border settings for renderers that support
+// [tw.Renditioning], or update the renderer's [tw.RenderConfig] directly via its Config() method.
+// This function has no effect if no renderer is set on the table.
+//
+// Example migration:
+//
+//	// Old (deprecated)
+//	table.Options(WithBorders(tw.Border{Top: true, Bottom: true}))
+//	// New (recommended)
+//	table.Options(WithRendition(tw.Rendition{Borders: tw.Border{Top: true, Bottom: true}}))
+//
+// Parameters:
+//   - borders: The [tw.Border] configuration to apply to the renderer's borders.
+//
+// Returns:
+//
+//	An [Option] that updates the renderer's border settings if a renderer is set.
+//	Logs a debug message if debugging is enabled and a renderer is present.
+func WithBorders(borders tw.Border) Option {
+	return WithRendition(tw.Rendition{Borders: borders})
+}
+
+// Deprecated: use WithEastAsian instead.
+// WithCondition provides a way to set a custom global runewidth.Condition
+// that will be used for all subsequent display width calculations by the twwidth (twdw) package.
+//
+// The runewidth.Condition object allows for more fine-grained control over how rune widths
+// are determined, beyond just toggling EastAsianWidth. This could include settings for
+// ambiguous width characters or other future properties of runewidth.Condition.
+func WithCondition(cond *runewidth.Condition) Option {
+	return func(target *Table) {
+		twwidth.SetCondition(cond)
+	}
+}
+
+// WithRendererSettings updates the renderer's settings, such as separators and line styles.
+// This function is deprecated and will be removed in a future version.
+//
+// Deprecated: Use [WithRendition] to update renderer settings for renderers that implement
+// [tw.Renditioning], or configure the renderer's [tw.Settings] directly via its
+// [tw.Renderer.Config] method. This function has no effect if no renderer is set.
+//
+// Example migration:
+//
+//	// Old (deprecated)
+//	table.Options(WithRendererSettings(tw.Settings{Separator: "|"}))
+//	// New (recommended)
+//	table.Options(WithRendition(tw.Rendition{Settings: tw.Settings{Separator: "|"}}))
+//
+// Parameters:
+//   - settings: The [tw.Settings] configuration to apply to the renderer.
+//
+// Returns:
+//
+//	An [Option] that updates the renderer's settings if a renderer is set.
+//	Logs a debug message if debugging is enabled and a renderer is present.
+func WithRendererSettings(settings tw.Settings) Option {
+	return WithRendition(tw.Rendition{Settings: settings})
+}
+
 // WithTableMax sets the maximum width of the entire table in characters.
 // Negative values are ignored, and the change is logged if debugging is enabled.
 // The width constrains the table's rendering, potentially causing text wrapping or truncation
@@ -218,18 +216,5 @@ func WithTableMax(width int) Option {
 		if target.logger != nil {
 			target.logger.Debugf("Option: WithTableMax applied to Table: %v", width)
 		}
-	}
-}
-
-// Deprecated: use WithEastAsian instead.
-// WithCondition provides a way to set a custom global runewidth.Condition
-// that will be used for all subsequent display width calculations by the twwidth (twdw) package.
-//
-// The runewidth.Condition object allows for more fine-grained control over how rune widths
-// are determined, beyond just toggling EastAsianWidth. This could include settings for
-// ambiguous width characters or other future properties of runewidth.Condition.
-func WithCondition(cond *runewidth.Condition) Option {
-	return func(target *Table) {
-		twwidth.SetCondition(cond)
 	}
 }

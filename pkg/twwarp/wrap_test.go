@@ -22,8 +22,8 @@ import (
 )
 
 var (
-	text    = "The quick brown fox jumps over the lazy dog."
 	testDir = "./_data"
+	text    = "The quick brown fox jumps over the lazy dog."
 )
 
 // checkEqual compares two values and fails the test if they are not equal
@@ -37,6 +37,63 @@ func checkEqual(t *testing.T, got, want interface{}, msgs ...interface{}) {
 		}
 		t.Error(buf.String())
 	}
+}
+
+func TestDisplayWidth(t *testing.T) {
+	input := "Česká řeřicha"
+	want := 13
+	if twwidth.IsEastAsian() {
+		want = 14
+	}
+	if n := twwidth.Width(input); n != want {
+		t.Errorf("Wants: %d Got: %d", want, n)
+	}
+	input = "\033[43;30m" + input + "\033[00m"
+	checkEqual(t, twwidth.Width(input), want)
+
+	input = "\033]8;;idea://open/?file=/path/somefile.php&line=12\033\\some URL\033]8;;\033\\"
+	checkEqual(t, twwidth.Width(input), 8)
+}
+
+func TestSplitWords(t *testing.T) {
+	for _, tt := range []struct {
+		in  string
+		out []string
+	}{{
+		in:  "",
+		out: []string{},
+	}, {
+		in:  "a",
+		out: []string{"a"},
+	}, {
+		in:  "a b",
+		out: []string{"a", "b"},
+	}, {
+		in:  "   a   b   ",
+		out: []string{"a", "b"},
+	}, {
+		in:  "\r\na\t\t \r\t b\r\n  ",
+		out: []string{"a", "b"},
+	}} {
+		t.Run(tt.in, func(t *testing.T) {
+			got := SplitWords(tt.in)
+			if !reflect.DeepEqual(tt.out, got) {
+				t.Errorf("want=%s, got=%s", tt.out, got)
+			}
+		})
+	}
+}
+
+func TestUnicode(t *testing.T) {
+	input := "Česká řeřicha"
+	var wordsUnicode []string
+	if twwidth.IsEastAsian() {
+		wordsUnicode, _ = WrapString(input, 14)
+	} else {
+		wordsUnicode, _ = WrapString(input, 13)
+	}
+	// input contains 13 (or 14 for CJK) runes, so it fits on one line.
+	checkEqual(t, len(wordsUnicode), 1)
 }
 
 func TestWrap(t *testing.T) {
@@ -55,32 +112,10 @@ func TestWrapOneLine(t *testing.T) {
 	checkEqual(t, strings.Join(words, string(tw.Space)), exp)
 }
 
-func TestUnicode(t *testing.T) {
-	input := "Česká řeřicha"
-	var wordsUnicode []string
-	if twwidth.IsEastAsian() {
-		wordsUnicode, _ = WrapString(input, 14)
-	} else {
-		wordsUnicode, _ = WrapString(input, 13)
-	}
-	// input contains 13 (or 14 for CJK) runes, so it fits on one line.
-	checkEqual(t, len(wordsUnicode), 1)
-}
-
-func TestDisplayWidth(t *testing.T) {
-	input := "Česká řeřicha"
-	want := 13
-	if twwidth.IsEastAsian() {
-		want = 14
-	}
-	if n := twwidth.Width(input); n != want {
-		t.Errorf("Wants: %d Got: %d", want, n)
-	}
-	input = "\033[43;30m" + input + "\033[00m"
-	checkEqual(t, twwidth.Width(input), want)
-
-	input = "\033]8;;idea://open/?file=/path/somefile.php&line=12\033\\some URL\033]8;;\033\\"
-	checkEqual(t, twwidth.Width(input), 8)
+func TestWrapString(t *testing.T) {
+	want := []string{"ああああああああああああああああああああああああ", "あああああああ"}
+	got, _ := WrapString("ああああああああああああああああああああああああ あああああああ", 55)
+	checkEqual(t, got, want)
 }
 
 // WrapString was extremely memory greedy, it performed insane number of
@@ -124,69 +159,35 @@ func TestWrapStringAllocation(t *testing.T) {
 	}
 }
 
-// Before optimization:
-// BenchmarkWrapString-16    	       1	2490331031 ns/op	2535184104 B/op	50905550 allocs/op
-// After optimization:
-// BenchmarkWrapString-16    	    1652	    658098 ns/op	    230223 B/op	    5176 allocs/op
-func BenchmarkWrapString(b *testing.B) {
-	d, err := os.ReadFile(testDir + "/long-text.txt")
-	s := string(d)
-	b.SetBytes(int64(len(s)))
-	b.ResetTimer()
-	if err != nil {
-		b.Fatal(err)
-	}
-	for i := 0; i < b.N; i++ {
-		WrapString(s, 128)
-	}
-}
-
-func BenchmarkWrapStringWithSpaces(b *testing.B) {
-	d, err := os.ReadFile(testDir + "/long-text.txt")
-	s := string(d)
-	b.SetBytes(int64(len(s)))
-	b.ResetTimer()
-	if err != nil {
-		b.Fatal(err)
-	}
-	for i := 0; i < b.N; i++ {
-		WrapStringWithSpaces(s, 128)
-	}
-}
-
-func TestSplitWords(t *testing.T) {
-	for _, tt := range []struct {
-		in  string
-		out []string
-	}{{
-		in:  "",
-		out: []string{},
-	}, {
-		in:  "a",
-		out: []string{"a"},
-	}, {
-		in:  "a b",
-		out: []string{"a", "b"},
-	}, {
-		in:  "   a   b   ",
-		out: []string{"a", "b"},
-	}, {
-		in:  "\r\na\t\t \r\t b\r\n  ",
-		out: []string{"a", "b"},
-	}} {
-		t.Run(tt.in, func(t *testing.T) {
-			got := SplitWords(tt.in)
-			if !reflect.DeepEqual(tt.out, got) {
-				t.Errorf("want=%s, got=%s", tt.out, got)
+// A no-break space binds a number to its unit: "١٠٠ كم" (Arabic-Indic digits),
+// "50 €" with U+202F, "1 000" with U+2007. It is not a place to end a line, and
+// it is kept as it was written instead of turning into an ordinary space.
+func TestWrapStringKeepsNoBreakSpaces(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		in   string
+		lim  int
+		want []string
+	}{
+		{"arabic digits and unit", "المسافة ١٠٠\u00a0كم", 10, []string{"المسافة", "١٠٠\u00a0كم"}},
+		{"narrow no-break space before a currency", "الثمن 50\u202f€ نقدا", 8, []string{"الثمن", "50\u202f€", "نقدا"}},
+		{"figure space in a number", "a 1\u2007000", 4, []string{"a", "1\u2007000"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, _ := WrapString(tc.in, tc.lim)
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("WrapString(%q, %d) = %q, want %q", tc.in, tc.lim, got, tc.want)
+			}
+			got, _ = WrapStringWithSpaces(tc.in, tc.lim)
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("WrapStringWithSpaces(%q, %d) = %q, want %q", tc.in, tc.lim, got, tc.want)
 			}
 		})
 	}
-}
 
-func TestWrapString(t *testing.T) {
-	want := []string{"ああああああああああああああああああああああああ", "あああああああ"}
-	got, _ := WrapString("ああああああああああああああああああああああああ あああああああ", 55)
-	checkEqual(t, got, want)
+	if got, want := SplitWords("a\u00a0b c"), []string{"a\u00a0b", "c"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("SplitWords = %q, want %q", got, want)
+	}
 }
 
 func TestWrapStringWithSpacesMultiByteLastWord(t *testing.T) {
@@ -231,37 +232,6 @@ func TestWrapStringWithSpacesMultiByteLastWord(t *testing.T) {
 	}
 }
 
-// A no-break space binds a number to its unit: "١٠٠ كم" (Arabic-Indic digits),
-// "50 €" with U+202F, "1 000" with U+2007. It is not a place to end a line, and
-// it is kept as it was written instead of turning into an ordinary space.
-func TestWrapStringKeepsNoBreakSpaces(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		in   string
-		lim  int
-		want []string
-	}{
-		{"arabic digits and unit", "المسافة ١٠٠\u00a0كم", 10, []string{"المسافة", "١٠٠\u00a0كم"}},
-		{"narrow no-break space before a currency", "الثمن 50\u202f€ نقدا", 8, []string{"الثمن", "50\u202f€", "نقدا"}},
-		{"figure space in a number", "a 1\u2007000", 4, []string{"a", "1\u2007000"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got, _ := WrapString(tc.in, tc.lim)
-			if !reflect.DeepEqual(got, tc.want) {
-				t.Errorf("WrapString(%q, %d) = %q, want %q", tc.in, tc.lim, got, tc.want)
-			}
-			got, _ = WrapStringWithSpaces(tc.in, tc.lim)
-			if !reflect.DeepEqual(got, tc.want) {
-				t.Errorf("WrapStringWithSpaces(%q, %d) = %q, want %q", tc.in, tc.lim, got, tc.want)
-			}
-		})
-	}
-
-	if got, want := SplitWords("a\u00a0b c"), []string{"a\u00a0b", "c"}; !reflect.DeepEqual(got, want) {
-		t.Errorf("SplitWords = %q, want %q", got, want)
-	}
-}
-
 func TestWrapWords(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -298,5 +268,35 @@ func TestWrapWords(t *testing.T) {
 				t.Fatalf("WrapWords(%q, %d, %d) did not return", tc.words, tc.spc, tc.lim)
 			}
 		})
+	}
+}
+
+// Before optimization:
+// BenchmarkWrapString-16    	       1	2490331031 ns/op	2535184104 B/op	50905550 allocs/op
+// After optimization:
+// BenchmarkWrapString-16    	    1652	    658098 ns/op	    230223 B/op	    5176 allocs/op
+func BenchmarkWrapString(b *testing.B) {
+	d, err := os.ReadFile(testDir + "/long-text.txt")
+	s := string(d)
+	b.SetBytes(int64(len(s)))
+	b.ResetTimer()
+	if err != nil {
+		b.Fatal(err)
+	}
+	for i := 0; i < b.N; i++ {
+		WrapString(s, 128)
+	}
+}
+
+func BenchmarkWrapStringWithSpaces(b *testing.B) {
+	d, err := os.ReadFile(testDir + "/long-text.txt")
+	s := string(d)
+	b.SetBytes(int64(len(s)))
+	b.ResetTimer()
+	if err != nil {
+		b.Fatal(err)
+	}
+	for i := 0; i < b.N; i++ {
+		WrapStringWithSpaces(s, 128)
 	}
 }

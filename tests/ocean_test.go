@@ -9,6 +9,79 @@ import (
 	"github.com/olekukonko/tablewriter/tw"
 )
 
+// TestOceanHorizontalMergeAcrossThreeColumns checks that no column separator
+// is written inside a horizontal merge that spans more than two columns.
+func TestOceanHorizontalMergeAcrossThreeColumns(t *testing.T) {
+	header := []string{"Region", "Q1", "Q2", "Q3"}
+	data := [][]string{
+		{"North", "100", "120", "90"},
+		{"South", "closed", "closed", "closed"},
+		{"East", "80", "95", "110"},
+	}
+
+	t.Run("batch", func(t *testing.T) {
+		var buf bytes.Buffer
+		tbl := tablewriter.NewTable(&buf,
+			tablewriter.WithRenderer(renderer.NewOcean()),
+			tablewriter.WithRowMergeMode(tw.MergeHorizontal),
+		)
+		tbl.Header(header)
+		tbl.Bulk(data)
+		tbl.Render()
+
+		expected := `
+        ┌────────┬────────┬────────┬────────┐
+        │ REGION │  Q 1   │  Q 2   │  Q 3   │
+        ├────────┼────────┼────────┼────────┤
+        │ North  │ 100    │ 120    │ 90     │
+        │ South  │ closed                   │
+        │ East   │ 80     │ 95     │ 110    │
+        └────────┴────────┴────────┴────────┘
+`
+		if !visualCheck(t, "OceanHorizontalMergeAcrossThreeColumns_Batch", buf.String(), expected) {
+			t.Error(tbl.Debug().String())
+		}
+	})
+
+	t.Run("streaming", func(t *testing.T) {
+		var buf bytes.Buffer
+		widths := tw.NewMapper[int, int]()
+		widths.Set(0, 10)
+		widths.Set(1, 9)
+		widths.Set(2, 9)
+		widths.Set(3, 9)
+		tbl := tablewriter.NewTable(&buf,
+			tablewriter.WithRenderer(renderer.NewOcean()),
+			tablewriter.WithRowMergeMode(tw.MergeHorizontal),
+			tablewriter.WithStreaming(tw.StreamConfig{Enable: true}),
+			tablewriter.WithColumnWidths(widths),
+		)
+		if err := tbl.Start(); err != nil {
+			t.Fatalf("Start failed: %v", err)
+		}
+		tbl.Header(header)
+		for _, row := range data {
+			tbl.Append(row)
+		}
+		if err := tbl.Close(); err != nil {
+			t.Fatalf("Close failed: %v", err)
+		}
+
+		expected := `
+        ┌──────────┬─────────┬─────────┬─────────┐
+        │  REGION  │   Q 1   │   Q 2   │   Q 3   │
+        ├──────────┼─────────┼─────────┼─────────┤
+        │ North    │ 100     │ 120     │ 90      │
+        │ South    │ closed                      │
+        │ East     │ 80      │ 95      │ 110     │
+        └──────────┴─────────┴─────────┴─────────┘
+`
+		if !visualCheck(t, "OceanHorizontalMergeAcrossThreeColumns_Streaming", buf.String(), expected) {
+			t.Error(tbl.Debug().String())
+		}
+	})
+}
+
 func TestOceanTableDefault(t *testing.T) { // You already have this, keep it
 	var buf bytes.Buffer
 
@@ -32,19 +105,20 @@ func TestOceanTableDefault(t *testing.T) { // You already have this, keep it
 	}
 }
 
-func TestOceanTableStreaming_Simple(t *testing.T) {
+func TestOceanTableStreaming_HorizontalMerge(t *testing.T) {
 	var buf bytes.Buffer
+	header := []string{"Category", "Value 1", "Value 2"}
 	data := [][]string{
-		{"Name", "Age", "City"},
-		{"Alice", "25", "New York"},
-		{"Bob", "30", "Boston"},
+		{"Fruit", "Apple", "Red"},
+		{"Color", "Blue (spans next)", ""}, // "Blue" will span, "" will be ignored for content
+		{"Shape", "Circle", "Round"},
 	}
-	// Define fixed widths for streaming. Ocean relies on these.
-	// Content + 2 spaces for padding
+	footer := []string{"Summary", "Total 3 items", ""}
+
 	widths := tw.NewMapper[int, int]()
-	widths.Set(0, 4+2) // NAME
-	widths.Set(1, 3+2) // AGE
-	widths.Set(2, 8+2) // New York
+	widths.Set(0, 8+2)  // Category/Fruit/Color/Shape/Summary
+	widths.Set(1, 15+2) // Value 1 / Apple / Blue / Circle / Total 3 items
+	widths.Set(2, 5+2)  // Value 2 / Red / "" / Round / ""
 
 	tbl := tablewriter.NewTable(&buf,
 		tablewriter.WithRenderer(renderer.NewOcean()),
@@ -55,29 +129,79 @@ func TestOceanTableStreaming_Simple(t *testing.T) {
 
 	err := tbl.Start()
 	if err != nil {
-		t.Fatalf("tbl.Start() failed: %v", err)
+		t.Fatalf("Start failed: %v", err)
 	}
-	tbl.Header(data[0])
-	tbl.Append(data[1])
-	tbl.Append(data[2])
+	tbl.Header(header)
+	for _, row := range data {
+		tbl.Append(row)
+	}
+	tbl.Footer(footer)
 	err = tbl.Close()
 	if err != nil {
-		t.Fatalf("tbl.Close() failed: %v", err)
+		t.Fatalf("Close failed: %v", err)
+	}
+
+	// For "Blue (spans next)", Value 1 (width 17) + Value 2 (width 7) + Sep (1) = 25
+	// For "Total 3 items",  Value 1 (width 17) + Value 2 (width 7) + Sep (1) = 25
+	expected := `
+        ┌──────────┬─────────────────┬───────┐
+        │ CATEGORY │     VALUE 1     │ VAL…  │
+        ├──────────┼─────────────────┼───────┤
+        │ Fruit    │ Apple           │ Red   │
+        │ Color    │ Blue (spans     │       │
+        │          │ next)           │       │
+        │ Shape    │ Circle          │ Round │
+        │  Summary │   Total 3 items │       │
+        └──────────┴─────────────────┴───────┘
+`
+	if !visualCheck(t, "OceanTableStreaming_HorizontalMerge", buf.String(), expected) {
+		t.Error(tbl.Debug().String())
+	}
+}
+
+func TestOceanTableStreaming_MultiLineCells(t *testing.T) {
+	var buf bytes.Buffer
+	header := []string{"ID", "Description"}
+	data := [][]string{
+		{"1", "First item\nwith two lines."},
+		{"2", "Second item\nwhich also has\nthree lines."},
+	}
+	widths := tw.NewMapper[int, int]()
+	widths.Set(0, 2+2)  // ID
+	widths.Set(1, 15+2) // Description (max line "three lines.")
+
+	tbl := tablewriter.NewTable(&buf,
+		tablewriter.WithRenderer(renderer.NewOcean()),
+		tablewriter.WithDebug(false),
+		tablewriter.WithStreaming(tw.StreamConfig{Enable: true}),
+		tablewriter.WithColumnWidths(widths),
+	)
+
+	err := tbl.Start()
+	if err != nil {
+		t.Fatalf("Start failed: %v", err)
+	}
+	tbl.Header(header)
+	for _, row := range data {
+		tbl.Append(row)
+	}
+	err = tbl.Close()
+	if err != nil {
+		t.Fatalf("Close failed: %v", err)
 	}
 
 	expected := `
-        ┌──────┬─────┬──────────┐
-        │ NAME │ AGE │   CITY   │
-        ├──────┼─────┼──────────┤
-        │ Alic │ 25  │ New York │
-        │ e    │     │          │
-        │ Bob  │ 30  │ Boston   │
-        └──────┴─────┴──────────┘
+        ┌────┬─────────────────┐
+        │ ID │   DESCRIPTION   │
+        ├────┼─────────────────┤
+        │ 1  │ First item      │
+        │    │ with two lines. │
+        │ 2  │ Second item     │
+        │    │ which also has  │
+        │    │ three lines.    │
+        └────┴─────────────────┘
 `
-	// Note: Align differences might occur if streaming path doesn't pass full CellContext for alignment
-	// The expected output assumes default (left) alignment for rows, center for header.
-	// Ocean's formatCellContent will apply these based on ctx.Row.Position if no cellCtx.Align.
-	if !visualCheck(t, "OceanTableStreaming_Simple", buf.String(), expected) {
+	if !visualCheck(t, "OceanTableStreaming_MultiLineCells", buf.String(), expected) {
 		t.Error(tbl.Debug().String())
 	}
 }
@@ -155,31 +279,57 @@ func TestOceanTableStreaming_NoHeader(t *testing.T) {
 	}
 }
 
-func TestOceanTableStreaming_WithFooter(t *testing.T) {
+func TestOceanTableStreaming_OnlyHeader(t *testing.T) {
 	var buf bytes.Buffer
-	header := []string{"Item", "Qty"}
-	data := [][]string{
-		{"Apples", "5"},
-		{"Pears", "2"},
-	}
-	footer := []string{"Total", "7"}
-
+	header := []string{"Col A", "Col B"}
 	widths := tw.NewMapper[int, int]()
-	widths.Set(0, 6+2) // Apples
-	widths.Set(1, 3+2) // Qty / 7
-
-	// Ocean default: ShowFooterLine = Off
-	// Let's test with it ON for Ocean specifically to see if it renders a line before footer.
-	oceanR := renderer.NewOcean()
-	oceanCfg := oceanR.Config() // Get mutable copy
-	oceanCfg.Settings.Lines.ShowFooterLine = tw.On
-
-	// For this test, we'll rely on modifying the default or creating a new one if easy
-	// For now, we assume the test setup in tablewriter.go will pass the correct config.
-	// This test will use the default Ocean config for ShowFooterLine (Off).
+	widths.Set(0, 5+2)
+	widths.Set(1, 5+2)
 
 	tbl := tablewriter.NewTable(&buf,
-		tablewriter.WithRenderer(renderer.NewOcean()), // Uses default Ocean config initially
+		tablewriter.WithRenderer(renderer.NewOcean()),
+		tablewriter.WithDebug(false),
+		tablewriter.WithStreaming(tw.StreamConfig{Enable: true}),
+		tablewriter.WithColumnWidths(widths),
+	)
+
+	err := tbl.Start()
+	if err != nil {
+		t.Fatalf("Start failed: %v", err)
+	}
+	tbl.Header(header)
+	err = tbl.Close()
+	if err != nil {
+		t.Fatalf("Close failed: %v", err)
+	}
+
+	expected := `
+        ┌───────┬───────┐
+        │ COL A │ COL B │
+        └───────┴───────┘
+`
+	// Expect top border, header, header separator, and bottom border.
+	if !visualCheck(t, "OceanTableStreaming_OnlyHeader", buf.String(), expected) {
+		t.Error(tbl.Debug().String())
+	}
+}
+
+func TestOceanTableStreaming_Simple(t *testing.T) {
+	var buf bytes.Buffer
+	data := [][]string{
+		{"Name", "Age", "City"},
+		{"Alice", "25", "New York"},
+		{"Bob", "30", "Boston"},
+	}
+	// Define fixed widths for streaming. Ocean relies on these.
+	// Content + 2 spaces for padding
+	widths := tw.NewMapper[int, int]()
+	widths.Set(0, 4+2) // NAME
+	widths.Set(1, 3+2) // AGE
+	widths.Set(2, 8+2) // New York
+
+	tbl := tablewriter.NewTable(&buf,
+		tablewriter.WithRenderer(renderer.NewOcean()),
 		tablewriter.WithDebug(false),
 		tablewriter.WithStreaming(tw.StreamConfig{Enable: true}),
 		tablewriter.WithColumnWidths(widths),
@@ -189,26 +339,27 @@ func TestOceanTableStreaming_WithFooter(t *testing.T) {
 	if err != nil {
 		t.Fatalf("tbl.Start() failed: %v", err)
 	}
-	tbl.Header(header)
-	for _, row := range data {
-		tbl.Append(row)
-	}
-	tbl.Footer(footer) // This should store footer, Close() will trigger render
+	tbl.Header(data[0])
+	tbl.Append(data[1])
+	tbl.Append(data[2])
 	err = tbl.Close()
 	if err != nil {
 		t.Fatalf("tbl.Close() failed: %v", err)
 	}
 
 	expected := `
-        ┌────────┬─────┐
-        │  ITEM  │ QTY │
-        ├────────┼─────┤
-        │ Apples │ 5   │
-        │ Pears  │ 2   │
-        │  Total │   7 │
-        └────────┴─────┘
+        ┌──────┬─────┬──────────┐
+        │ NAME │ AGE │   CITY   │
+        ├──────┼─────┼──────────┤
+        │ Alic │ 25  │ New York │
+        │ e    │     │          │
+        │ Bob  │ 30  │ Boston   │
+        └──────┴─────┴──────────┘
 `
-	if !visualCheck(t, "OceanTableStreaming_WithFooter", buf.String(), expected) {
+	// Note: Align differences might occur if streaming path doesn't pass full CellContext for alignment
+	// The expected output assumes default (left) alignment for rows, center for header.
+	// Ocean's formatCellContent will apply these based on ctx.Row.Position if no cellCtx.Align.
+	if !visualCheck(t, "OceanTableStreaming_Simple", buf.String(), expected) {
 		t.Error(tbl.Debug().String())
 	}
 }
@@ -269,19 +420,31 @@ func TestOceanTableStreaming_VaryingWidthsFromConfig(t *testing.T) {
 	}
 }
 
-func TestOceanTableStreaming_MultiLineCells(t *testing.T) {
+func TestOceanTableStreaming_WithFooter(t *testing.T) {
 	var buf bytes.Buffer
-	header := []string{"ID", "Description"}
+	header := []string{"Item", "Qty"}
 	data := [][]string{
-		{"1", "First item\nwith two lines."},
-		{"2", "Second item\nwhich also has\nthree lines."},
+		{"Apples", "5"},
+		{"Pears", "2"},
 	}
+	footer := []string{"Total", "7"}
+
 	widths := tw.NewMapper[int, int]()
-	widths.Set(0, 2+2)  // ID
-	widths.Set(1, 15+2) // Description (max line "three lines.")
+	widths.Set(0, 6+2) // Apples
+	widths.Set(1, 3+2) // Qty / 7
+
+	// Ocean default: ShowFooterLine = Off
+	// Let's test with it ON for Ocean specifically to see if it renders a line before footer.
+	oceanR := renderer.NewOcean()
+	oceanCfg := oceanR.Config() // Get mutable copy
+	oceanCfg.Settings.Lines.ShowFooterLine = tw.On
+
+	// For this test, we'll rely on modifying the default or creating a new one if easy
+	// For now, we assume the test setup in tablewriter.go will pass the correct config.
+	// This test will use the default Ocean config for ShowFooterLine (Off).
 
 	tbl := tablewriter.NewTable(&buf,
-		tablewriter.WithRenderer(renderer.NewOcean()),
+		tablewriter.WithRenderer(renderer.NewOcean()), // Uses default Ocean config initially
 		tablewriter.WithDebug(false),
 		tablewriter.WithStreaming(tw.StreamConfig{Enable: true}),
 		tablewriter.WithColumnWidths(widths),
@@ -289,191 +452,28 @@ func TestOceanTableStreaming_MultiLineCells(t *testing.T) {
 
 	err := tbl.Start()
 	if err != nil {
-		t.Fatalf("Start failed: %v", err)
+		t.Fatalf("tbl.Start() failed: %v", err)
 	}
 	tbl.Header(header)
 	for _, row := range data {
 		tbl.Append(row)
 	}
+	tbl.Footer(footer) // This should store footer, Close() will trigger render
 	err = tbl.Close()
 	if err != nil {
-		t.Fatalf("Close failed: %v", err)
+		t.Fatalf("tbl.Close() failed: %v", err)
 	}
 
 	expected := `
-        ┌────┬─────────────────┐
-        │ ID │   DESCRIPTION   │
-        ├────┼─────────────────┤
-        │ 1  │ First item      │
-        │    │ with two lines. │
-        │ 2  │ Second item     │
-        │    │ which also has  │
-        │    │ three lines.    │
-        └────┴─────────────────┘
+        ┌────────┬─────┐
+        │  ITEM  │ QTY │
+        ├────────┼─────┤
+        │ Apples │ 5   │
+        │ Pears  │ 2   │
+        │  Total │   7 │
+        └────────┴─────┘
 `
-	if !visualCheck(t, "OceanTableStreaming_MultiLineCells", buf.String(), expected) {
+	if !visualCheck(t, "OceanTableStreaming_WithFooter", buf.String(), expected) {
 		t.Error(tbl.Debug().String())
 	}
-}
-
-func TestOceanTableStreaming_OnlyHeader(t *testing.T) {
-	var buf bytes.Buffer
-	header := []string{"Col A", "Col B"}
-	widths := tw.NewMapper[int, int]()
-	widths.Set(0, 5+2)
-	widths.Set(1, 5+2)
-
-	tbl := tablewriter.NewTable(&buf,
-		tablewriter.WithRenderer(renderer.NewOcean()),
-		tablewriter.WithDebug(false),
-		tablewriter.WithStreaming(tw.StreamConfig{Enable: true}),
-		tablewriter.WithColumnWidths(widths),
-	)
-
-	err := tbl.Start()
-	if err != nil {
-		t.Fatalf("Start failed: %v", err)
-	}
-	tbl.Header(header)
-	err = tbl.Close()
-	if err != nil {
-		t.Fatalf("Close failed: %v", err)
-	}
-
-	expected := `
-        ┌───────┬───────┐
-        │ COL A │ COL B │
-        └───────┴───────┘
-`
-	// Expect top border, header, header separator, and bottom border.
-	if !visualCheck(t, "OceanTableStreaming_OnlyHeader", buf.String(), expected) {
-		t.Error(tbl.Debug().String())
-	}
-}
-
-func TestOceanTableStreaming_HorizontalMerge(t *testing.T) {
-	var buf bytes.Buffer
-	header := []string{"Category", "Value 1", "Value 2"}
-	data := [][]string{
-		{"Fruit", "Apple", "Red"},
-		{"Color", "Blue (spans next)", ""}, // "Blue" will span, "" will be ignored for content
-		{"Shape", "Circle", "Round"},
-	}
-	footer := []string{"Summary", "Total 3 items", ""}
-
-	widths := tw.NewMapper[int, int]()
-	widths.Set(0, 8+2)  // Category/Fruit/Color/Shape/Summary
-	widths.Set(1, 15+2) // Value 1 / Apple / Blue / Circle / Total 3 items
-	widths.Set(2, 5+2)  // Value 2 / Red / "" / Round / ""
-
-	tbl := tablewriter.NewTable(&buf,
-		tablewriter.WithRenderer(renderer.NewOcean()),
-		tablewriter.WithDebug(false),
-		tablewriter.WithStreaming(tw.StreamConfig{Enable: true}),
-		tablewriter.WithColumnWidths(widths),
-	)
-
-	err := tbl.Start()
-	if err != nil {
-		t.Fatalf("Start failed: %v", err)
-	}
-	tbl.Header(header)
-	for _, row := range data {
-		tbl.Append(row)
-	}
-	tbl.Footer(footer)
-	err = tbl.Close()
-	if err != nil {
-		t.Fatalf("Close failed: %v", err)
-	}
-
-	// For "Blue (spans next)", Value 1 (width 17) + Value 2 (width 7) + Sep (1) = 25
-	// For "Total 3 items",  Value 1 (width 17) + Value 2 (width 7) + Sep (1) = 25
-	expected := `
-        ┌──────────┬─────────────────┬───────┐
-        │ CATEGORY │     VALUE 1     │ VAL…  │
-        ├──────────┼─────────────────┼───────┤
-        │ Fruit    │ Apple           │ Red   │
-        │ Color    │ Blue (spans     │       │
-        │          │ next)           │       │
-        │ Shape    │ Circle          │ Round │
-        │  Summary │   Total 3 items │       │
-        └──────────┴─────────────────┴───────┘
-`
-	if !visualCheck(t, "OceanTableStreaming_HorizontalMerge", buf.String(), expected) {
-		t.Error(tbl.Debug().String())
-	}
-}
-
-// TestOceanHorizontalMergeAcrossThreeColumns checks that no column separator
-// is written inside a horizontal merge that spans more than two columns.
-func TestOceanHorizontalMergeAcrossThreeColumns(t *testing.T) {
-	header := []string{"Region", "Q1", "Q2", "Q3"}
-	data := [][]string{
-		{"North", "100", "120", "90"},
-		{"South", "closed", "closed", "closed"},
-		{"East", "80", "95", "110"},
-	}
-
-	t.Run("batch", func(t *testing.T) {
-		var buf bytes.Buffer
-		tbl := tablewriter.NewTable(&buf,
-			tablewriter.WithRenderer(renderer.NewOcean()),
-			tablewriter.WithRowMergeMode(tw.MergeHorizontal),
-		)
-		tbl.Header(header)
-		tbl.Bulk(data)
-		tbl.Render()
-
-		expected := `
-        ┌────────┬────────┬────────┬────────┐
-        │ REGION │  Q 1   │  Q 2   │  Q 3   │
-        ├────────┼────────┼────────┼────────┤
-        │ North  │ 100    │ 120    │ 90     │
-        │ South  │ closed                   │
-        │ East   │ 80     │ 95     │ 110    │
-        └────────┴────────┴────────┴────────┘
-`
-		if !visualCheck(t, "OceanHorizontalMergeAcrossThreeColumns_Batch", buf.String(), expected) {
-			t.Error(tbl.Debug().String())
-		}
-	})
-
-	t.Run("streaming", func(t *testing.T) {
-		var buf bytes.Buffer
-		widths := tw.NewMapper[int, int]()
-		widths.Set(0, 10)
-		widths.Set(1, 9)
-		widths.Set(2, 9)
-		widths.Set(3, 9)
-		tbl := tablewriter.NewTable(&buf,
-			tablewriter.WithRenderer(renderer.NewOcean()),
-			tablewriter.WithRowMergeMode(tw.MergeHorizontal),
-			tablewriter.WithStreaming(tw.StreamConfig{Enable: true}),
-			tablewriter.WithColumnWidths(widths),
-		)
-		if err := tbl.Start(); err != nil {
-			t.Fatalf("Start failed: %v", err)
-		}
-		tbl.Header(header)
-		for _, row := range data {
-			tbl.Append(row)
-		}
-		if err := tbl.Close(); err != nil {
-			t.Fatalf("Close failed: %v", err)
-		}
-
-		expected := `
-        ┌──────────┬─────────┬─────────┬─────────┐
-        │  REGION  │   Q 1   │   Q 2   │   Q 3   │
-        ├──────────┼─────────┼─────────┼─────────┤
-        │ North    │ 100     │ 120     │ 90      │
-        │ South    │ closed                      │
-        │ East     │ 80      │ 95      │ 110     │
-        └──────────┴─────────┴─────────┴─────────┘
-`
-		if !visualCheck(t, "OceanHorizontalMergeAcrossThreeColumns_Streaming", buf.String(), expected) {
-			t.Error(tbl.Debug().String())
-		}
-	})
 }

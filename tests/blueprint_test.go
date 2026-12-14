@@ -1,11 +1,41 @@
 package tests
 
 import (
+	"bytes"
 	"testing"
 
+	"github.com/olekukonko/tablewriter"
 	"github.com/olekukonko/tablewriter/renderer"
 	"github.com/olekukonko/tablewriter/tw"
 )
+
+func TestBlueprintAlignNoneUsesSectionDefaults(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf, tablewriter.WithRenderer(renderer.NewBlueprint()))
+	table.Configure(func(cfg *tablewriter.Config) {
+		cfg.Header.Alignment.Global = tw.AlignNone
+		cfg.Footer.Alignment.Global = tw.AlignNone
+	})
+	table.Header([]string{"H"})
+	table.Append([]string{"xxxxx"})
+	table.Footer([]string{"F"})
+	if err := table.Render(); err != nil {
+		t.Fatalf("Render failed: %v", err)
+	}
+
+	expected := `
+┌───────┐
+│   H   │
+├───────┤
+│ xxxxx │
+├───────┤
+│     F │
+└───────┘
+`
+	if !visualCheck(t, "BlueprintAlignNoneUsesSectionDefaults", buf.String(), expected) {
+		t.Error(table.Debug())
+	}
+}
 
 func TestDefaultConfigMerging(t *testing.T) {
 	tests := []struct {

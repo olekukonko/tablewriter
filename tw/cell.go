@@ -24,9 +24,6 @@ type CellMerging struct {
 	// If the mapper is nil or empty, merging applies to all columns (if Mode is set).
 	// Otherwise, only columns with an index present as a key will be merged.
 	ByColumnIndex Mapper[int, bool]
-
-	// ByRowIndex is reserved for future features to specify merging on specific rows.
-	ByRowIndex Mapper[int, bool]
 }
 
 // CellPadding defines padding settings for table cells.
@@ -42,7 +39,8 @@ type CellFilter struct {
 }
 
 // CellCallbacks holds callback functions for cell processing.
-// Note: These are currently placeholders and not fully implemented.
+// Global runs once per rendered content line. PerColumn runs once per rendered
+// content line for each configured column.
 type CellCallbacks struct {
 	Global    func()   // Global callback applied to all cells
 	PerColumn []func() // Column-specific callbacks

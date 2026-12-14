@@ -8,7 +8,7 @@ exclude_dirs {
   ]
 }
 exclude_files {
- items  = ["README.md","README_LEGACY.md","MIGRATION.md","test.hcl","csv.go"]
+ items  = ["README.md","docs/README_LEGACY.md","docs/MIGRATION.md","docs/DOCS.md","test.hcl","csv.go"]
 }
 use_gitignore = true
 detailed = true

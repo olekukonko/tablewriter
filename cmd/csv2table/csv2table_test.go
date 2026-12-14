@@ -2,32 +2,164 @@ package main
 
 import (
 	"bytes"
-	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
 
-func TestCSVErrors(t *testing.T) {
-	if os.Getenv("CSV2TABLE_TEST_MAIN") == "1" {
-		os.Args = append([]string{"csv2table"}, os.Args[3:]...)
-		main()
-		return
+func buildCSV2Table(t *testing.T) string {
+	t.Helper()
+	binary := filepath.Join(t.TempDir(), "csv2table")
+	if runtime.GOOS == "windows" {
+		binary += ".exe"
 	}
-	for _, tc := range []struct{ name, arg, message string }{
-		{"missing input", filepath.Join(t.TempDir(), "missing.csv"), "missing.csv"},
-		{"ragged rows", "-infer=false", "wrong number of fields"},
+	build := exec.Command("go", "build", "-o", binary, ".")
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("go build csv2table: %v\n%s", err, output)
+	}
+	return binary
+}
+
+func TestCSVErrors(t *testing.T) {
+	binary := buildCSV2Table(t)
+	missing := filepath.Join(t.TempDir(), "missing.csv")
+	for _, tc := range []struct {
+		name    string
+		args    []string
+		stdin   string
+		wantErr []string
+	}{
+		{
+			name:    "missing input",
+			args:    []string{missing},
+			wantErr: []string{"failed to open file", missing},
+		},
+		{
+			name:    "ragged rows",
+			args:    []string{"-infer=false"},
+			stdin:   "a,b\n1\n",
+			wantErr: []string{"wrong number of fields"},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cmd := exec.Command(os.Args[0], "-test.run=^TestCSVErrors$", "--", tc.arg)
-			cmd.Env = append(os.Environ(), "CSV2TABLE_TEST_MAIN=1")
-			cmd.Stdin = strings.NewReader("a,b\n1\n")
-			var stderr bytes.Buffer
+			cmd := exec.Command(binary, tc.args...)
+			cmd.Stdin = strings.NewReader(tc.stdin)
+			var stdout, stderr bytes.Buffer
+			cmd.Stdout = &stdout
 			cmd.Stderr = &stderr
+
 			err := cmd.Run()
-			if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 1 || !strings.Contains(stderr.String(), tc.message) {
-				t.Fatalf("want exit 1 with %q on stderr, got %v, stderr=%q", tc.message, err, stderr.String())
+			exit, ok := err.(*exec.ExitError)
+			if !ok || exit.ExitCode() != 1 {
+				t.Fatalf("want exit status 1, got %v; stdout=%q stderr=%q", err, stdout.String(), stderr.String())
+			}
+			for _, want := range tc.wantErr {
+				if !strings.Contains(stderr.String(), want) {
+					t.Fatalf("stderr=%q, want %q", stderr.String(), want)
+				}
+			}
+			if strings.Contains(stdout.String(), tc.wantErr[0]) {
+				t.Fatalf("error message written to stdout: %q", stdout.String())
+			}
+		})
+	}
+}
+
+func TestCSVOutput(t *testing.T) {
+	binary := buildCSV2Table(t)
+	tests := []struct {
+		name  string
+		args  []string
+		stdin string
+		want  []string
+	}{
+		{
+			name:  "ascii symbols",
+			args:  []string{"-symbols", "ascii"},
+			stdin: "Name,Age\nAlice,30\nBob,24\n",
+			want: []string{
+				"+-------+-----+",
+				"| NAME  | AGE |",
+				"| Alice | 30  |",
+				"| Bob   | 24  |",
+			},
+		},
+		{
+			name:  "without header",
+			args:  []string{"-symbols", "ascii", "-h=false"},
+			stdin: "Alice,30\nBob,24\n",
+			want: []string{
+				"| Alice | 30 |",
+				"| Bob   | 24 |",
+			},
+		},
+		{
+			name:  "tab delimiter",
+			args:  []string{"-symbols", "ascii", "-d", "\\t"},
+			stdin: "Name\tAge\nAlice\t30\n",
+			want: []string{
+				"| NAME  | AGE |",
+				"| Alice | 30  |",
+			},
+		},
+		{
+			name:  "markdown renderer",
+			args:  []string{"-renderer", "markdown"},
+			stdin: "Name,Age\nAlice,30\nBob,24\n",
+			want: []string{
+				"| NAME  | AGE |",
+				"|:------|:----|",
+				"| Alice | 30  |",
+				"| Bob   | 24  |",
+			},
+		},
+		{
+			name:  "ragged rows are inferred",
+			args:  []string{"-symbols", "ascii"},
+			stdin: "Name,Age,City\nAlice,30\nBob,24,Paris\n",
+			want: []string{
+				"| Alice | 30  |       |",
+				"| Bob   | 24  | Paris |",
+			},
+		},
+		{
+			name:  "streaming without inference",
+			args:  []string{"-symbols", "ascii", "-s", "-infer=false"},
+			stdin: "Name,Age\nAlice,30\n",
+			want: []string{
+				"|  NAME  |  AGE   |",
+				"| Alice  | 30     |",
+			},
+		},
+		{
+			name:  "invalid symbol style falls back",
+			args:  []string{"-symbols", "nope"},
+			stdin: "Name,Age\nAlice,30\n",
+			want: []string{
+				"Default symbol style 'nope', using default (Light).",
+				"│ NAME  │ AGE │",
+				"│ Alice │ 30  │",
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := exec.Command(binary, tc.args...)
+			cmd.Stdin = strings.NewReader(tc.stdin)
+			var stdout, stderr bytes.Buffer
+			cmd.Stdout = &stdout
+			cmd.Stderr = &stderr
+
+			if err := cmd.Run(); err != nil {
+				t.Fatalf("csv2table failed: %v; stdout=%q stderr=%q", err, stdout.String(), stderr.String())
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(stdout.String(), want) {
+					t.Fatalf("stdout=%q, want %q", stdout.String(), want)
+				}
 			}
 		})
 	}

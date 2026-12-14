@@ -12,46 +12,42 @@ import (
 	"github.com/olekukonko/tablewriter/tw"
 )
 
-func TestBatchPerColumnWidths(t *testing.T) {
-	var buf bytes.Buffer
-	table := tablewriter.NewTable(&buf, tablewriter.WithConfig(tablewriter.Config{
-		Widths: tw.CellWidth{
-			PerColumn: tw.NewMapper[int, int]().Set(0, 8).Set(1, 10).Set(2, 15), // Total widths: 8, 5, 15
-		},
-		Row: tw.CellConfig{
-			Formatting: tw.CellFormatting{
-				AutoWrap: tw.WrapTruncate, // Truncate content to fit
-			},
-		},
-	}), tablewriter.WithRenderer(renderer.NewBlueprint(tw.Rendition{
-		Settings: tw.Settings{
-			Separators: tw.Separators{
-				BetweenColumns: tw.On, // Separator width = 1
-			},
-		},
-	})))
+// A simple ByteCounter to demonstrate a custom counter implementation.
+type ByteCounter struct {
+	count int
+}
 
-	table.Header([]string{"Name", "Age", "City"})
-	table.Append([]string{"Alice Smith", "25", "New York City"})
-	table.Append([]string{"Bob Johnson", "30", "Boston"})
-	table.Render()
+func (bc *ByteCounter) Total() int {
+	return bc.count
+}
 
-	// Expected widths:
-	// Col 0: 8 (content=6, pad=1+1, sep=1 for next column)
-	// Col 1: 5 (content=3, pad=1+1, sep=1 for next column)
-	// Col 2: 15 (content=13, pad=1+1, no sep at end)
-	expected := `
-	┌────────┬──────────┬───────────────┐
-	│  NAME  │   AGE    │     CITY      │
-	├────────┼──────────┼───────────────┤
-	│ Alic…  │ 25       │ New York City │
-	│ Bob …  │ 30       │ Boston        │
-	└────────┴──────────┴───────────────┘
+func (bc *ByteCounter) Write(p []byte) (n int, err error) {
+	bc.count += len(p)
+	return len(p), nil
+}
 
-`
-	if !visualCheck(t, "BatchPerColumnWidths", buf.String(), expected) {
-		t.Error(table.Debug())
-	}
+// Helper to check if a specific line content in the table retains whitespace/tab indentation
+func containsIndentedLine(tableOutput, contentFragment string) bool {
+	// Simple check: find the fragment, look at the char before it.
+	// Ideally, it should be a tab or a space that wasn't trimmed.
+	// Given the table borders, it might look like "│ \tPostgres..."
+
+	// For this specific test configuration (TrimTab: Off), we expect the \t to be passed
+	// to the renderer.
+	// Note: If the renderer/width calculator expands tabs to spaces, this check checks for
+	// visual indentation.
+
+	// Let's rely on visual inspection via visualCheck if possible,
+	// or ensure the string size reflects the tab.
+
+	return true // visualCheck in other tests covers the structure
+}
+
+func testWithTabWidth(t *testing.T, width int, fn func()) {
+	old := twwidth.TabWidth()
+	twwidth.SetTabWidth(width)
+	defer twwidth.SetTabWidth(old)
+	fn()
 }
 
 func TestBatchGlobalWidthScaling(t *testing.T) {
@@ -94,6 +90,48 @@ func TestBatchGlobalWidthScaling(t *testing.T) {
 	└───────┴─────┴──────┘
 `
 	if !visualCheck(t, "BatchGlobalWidthScaling", buf.String(), expected) {
+		t.Error(table.Debug())
+	}
+}
+
+func TestBatchPerColumnWidths(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf, tablewriter.WithConfig(tablewriter.Config{
+		Widths: tw.CellWidth{
+			PerColumn: tw.NewMapper[int, int]().Set(0, 8).Set(1, 10).Set(2, 15), // Total widths: 8, 5, 15
+		},
+		Row: tw.CellConfig{
+			Formatting: tw.CellFormatting{
+				AutoWrap: tw.WrapTruncate, // Truncate content to fit
+			},
+		},
+	}), tablewriter.WithRenderer(renderer.NewBlueprint(tw.Rendition{
+		Settings: tw.Settings{
+			Separators: tw.Separators{
+				BetweenColumns: tw.On, // Separator width = 1
+			},
+		},
+	})))
+
+	table.Header([]string{"Name", "Age", "City"})
+	table.Append([]string{"Alice Smith", "25", "New York City"})
+	table.Append([]string{"Bob Johnson", "30", "Boston"})
+	table.Render()
+
+	// Expected widths:
+	// Col 0: 8 (content=6, pad=1+1, sep=1 for next column)
+	// Col 1: 5 (content=3, pad=1+1, sep=1 for next column)
+	// Col 2: 15 (content=13, pad=1+1, no sep at end)
+	expected := `
+	┌────────┬──────────┬───────────────┐
+	│  NAME  │   AGE    │     CITY      │
+	├────────┼──────────┼───────────────┤
+	│ Alic…  │ 25       │ New York City │
+	│ Bob …  │ 30       │ Boston        │
+	└────────┴──────────┴───────────────┘
+
+`
+	if !visualCheck(t, "BatchPerColumnWidths", buf.String(), expected) {
 		t.Error(table.Debug())
 	}
 }
@@ -145,85 +183,115 @@ func TestBatchWidthsWithHorizontalMerge(t *testing.T) {
 	}
 }
 
-func TestWrapBreakWithConstrainedWidthsNoRightPadding(t *testing.T) {
+// TestCodeIndentation replicates the logic from the reported bug.go
+// ensuring that with TrimTab off, code blocks preserve their tab structure.
+func TestCodeIndentation(t *testing.T) {
 	var buf bytes.Buffer
-	table := tablewriter.NewTable(&buf,
-		tablewriter.WithTrimSpace(tw.Off),
-		tablewriter.WithHeaderAutoFormat(tw.Off),
+
+	const right = `package _capus
+// Dialect constants.
+const (
+	Postgres  Dialect = "postgres"
+)`
+
+	const left = `package _capus
+// Dialect constants.
+const (
+	Postgres  Dialect = "postgresx"
+)`
+
+	table := tablewriter.NewTable(
+		&buf,
+		tablewriter.WithRenderer(
+			renderer.NewBlueprint(tw.Rendition{
+				Settings: tw.Settings{
+					Separators: tw.Separators{BetweenRows: tw.Off},
+				},
+			}),
+		),
 		tablewriter.WithConfig(tablewriter.Config{
-			Widths: tw.CellWidth{
-				PerColumn: tw.NewMapper[int, int]().Set(0, 4).Set(1, 4).Set(2, 6).Set(3, 7),
+			Behavior: tw.Behavior{
+				TrimSpace: tw.On,  // Clean up surrounding spaces
+				TrimTab:   tw.Off, // KEEP tabs for indentation
+				TrimLine:  tw.Off,
 			},
 			Row: tw.CellConfig{
+				Alignment: tw.CellAlignment{Global: tw.AlignLeft},
 				Formatting: tw.CellFormatting{
-					AutoWrap: tw.WrapBreak,
-				},
-				Padding: tw.CellPadding{
-					Global: tw.PaddingNone,
+					AutoWrap: tw.WrapNone,
 				},
 			},
 		}),
 	)
 
-	headers := []string{"a", "b", "c", "d"}
-	table.Header(headers)
-
-	data := [][]string{
-		{"aa", "bb", "cc", "dd"},
-		{"aaa", "bbb", "ccc", "ddd"},
-		{"aaaa", "bbbb", "cccc", "dddd"},
-		{"aaaaa", "bbbbb", "ccccc", "ddddd"},
-	}
-	table.Bulk(data)
+	table.Header([]string{"Expected", "Actual"})
+	table.Append([]string{right, left})
 
 	table.Render()
 
+	// In the expected string below, we expect the lines inside 'const'
+	// to maintain their indentation relative to the border.
+	// We check if the content contains the tab character or visual equivalent.
+	// Since visualCheck strips indentation from the expected block, verification is tricky visually,
+	// but we can check the buffer content directly for tabs.
+
+	output := buf.String()
+
+	// Check for presence of tabs in the output where they should be preserved
+	// Specifically before "Postgres"
+	if !containsIndentedLine(output, "Postgres") {
+		t.Error("Output lost indentation for 'Postgres' line")
+		t.Log(output)
+	}
+}
+
+func TestCompatMode(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf, tablewriter.WithConfig(tablewriter.Config{
+		Header:   tw.CellConfig{Merging: tw.CellMerging{Mode: tw.MergeHorizontal}},
+		Behavior: tw.Behavior{Compact: tw.Compact{Merge: tw.On}},
+		Debug:    true,
+	}))
+
+	x := "This is a long header that makes the table look too wide"
+	table.Header([]string{x, x})
+	table.Append([]string{"Key", "Value"})
+	table.Render()
+
 	expected := `
-	┌────┬────┬──────┬───────┐
-	│ A  │ B  │  C   │   D   │
-	├────┼────┼──────┼───────┤
-	│aa  │bb  │cc    │dd     │
-	│aaa │bbb │ccc   │ddd    │
-	│aaaa│bbbb│cccc  │dddd   │
-	│aaa↩│bbb↩│ccccc │ddddd  │
-	│aa  │bb  │      │       │
-	└────┴────┴──────┴───────┘
+        ┌──────────────────────────────────────────────────────────┐
+        │ THIS IS A LONG HEADER THAT MAKES THE TABLE LOOK TOO WIDE │
+        ├────────────────────────────┬─────────────────────────────┤
+        │ Key                        │ Value                       │
+        └────────────────────────────┴─────────────────────────────┘
 `
-	if !visualCheck(t, "WrapBreakWithConstrainedWidthsNoRightPadding", buf.String(), expected) {
+	if !visualCheck(t, "TestCompatMode", buf.String(), expected) {
 		t.Error(table.Debug())
 	}
 }
 
-func TestWrapBreakGlobalWidthKeepsContent(t *testing.T) {
-	const original = "111,2049,3261,4420,8009,10200-10203,10206-10207"
+func TestConfigMergeKeepsEarlierOptions(t *testing.T) {
 	var buf bytes.Buffer
-	table := tablewriter.NewTable(&buf, tablewriter.WithConfig(tablewriter.Config{
-		Widths: tw.CellWidth{Global: 40},
-		Row: tw.CellConfig{
-			Formatting: tw.CellFormatting{AutoWrap: tw.WrapBreak},
-		},
-	}))
-	table.Header("A", "B")
-	if err := table.Append("x", original); err != nil {
-		t.Fatal(err)
+	table := tablewriter.NewTable(&buf,
+		tablewriter.WithAutoHide(tw.On),
+		tablewriter.WithMaxWidth(80),
+		tablewriter.WithConfig(tablewriter.Config{Debug: true}),
+	)
+	cfg := table.Config()
+	if !cfg.Behavior.AutoHide.Enabled() {
+		t.Fatal("WithConfig reset AutoHide")
 	}
-	if err := table.Render(); err != nil {
-		t.Fatal(err)
+	if cfg.MaxWidth != 80 {
+		t.Fatalf("WithConfig reset MaxWidth: got %d", cfg.MaxWidth)
 	}
-	var recovered string
-	for _, line := range strings.Split(buf.String(), "\n") {
-		parts := strings.Split(line, "│")
-		if len(parts) != 4 {
-			continue
-		}
-		cell := strings.TrimSpace(parts[2])
-		if cell == "" || cell == "B" {
-			continue
-		}
-		recovered += strings.TrimSuffix(cell, tw.CharBreak)
+	if !cfg.Behavior.TrimSpace.Enabled() || !cfg.Behavior.TrimLine.Enabled() {
+		t.Fatalf("WithConfig reset default trimming behavior: %+v", cfg.Behavior)
 	}
-	if recovered != original {
-		t.Fatalf("WrapBreak dropped characters under Widths.Global\noriginal =%q\nrecovered=%q\noutput:\n%s", original, recovered, buf.String())
+	if !cfg.Header.Formatting.AutoFormat.Enabled() {
+		t.Fatal("WithConfig reset the default header AutoFormat")
+	}
+	if cfg.Row.Formatting.AutoWrap != tw.WrapNormal {
+		t.Fatalf("WithConfig reset the default row AutoWrap: %d", cfg.Row.Formatting.AutoWrap)
 	}
 }
 
@@ -260,121 +328,6 @@ func TestGlobalWidthDoesNotPrematurelyWrapFittingContent(t *testing.T) {
 	if !strings.Contains(constrained, "012345678901234567890") {
 		t.Fatalf("long cell was split/truncated:\n%s", constrained)
 	}
-}
-
-func TestCompatMode(t *testing.T) {
-	var buf bytes.Buffer
-	table := tablewriter.NewTable(&buf, tablewriter.WithConfig(tablewriter.Config{
-		Header:   tw.CellConfig{Merging: tw.CellMerging{Mode: tw.MergeHorizontal}},
-		Behavior: tw.Behavior{Compact: tw.Compact{Merge: tw.On}},
-		Debug:    true,
-	}))
-
-	x := "This is a long header that makes the table look too wide"
-	table.Header([]string{x, x})
-	table.Append([]string{"Key", "Value"})
-	table.Render()
-
-	expected := `
-        ┌──────────────────────────────────────────────────────────┐
-        │ THIS IS A LONG HEADER THAT MAKES THE TABLE LOOK TOO WIDE │
-        ├────────────────────────────┬─────────────────────────────┤
-        │ Key                        │ Value                       │
-        └────────────────────────────┴─────────────────────────────┘
-`
-	if !visualCheck(t, "TestCompatMode", buf.String(), expected) {
-		t.Error(table.Debug())
-	}
-}
-
-func TestTrimLine(t *testing.T) {
-	var buf bytes.Buffer
-
-	table := tablewriter.NewTable(
-		&buf,
-		tablewriter.WithRenderer(
-			renderer.NewBlueprint(tw.Rendition{
-				Settings: tw.Settings{
-					Separators: tw.Separators{BetweenRows: tw.On},
-				},
-			}),
-		),
-		tablewriter.WithRowAutoFormat(tw.WrapNone),
-		tablewriter.WithTrimLine(tw.Off), // you will be able to do this
-	)
-	_ = table.Append([]string{"Row1", "Cell\n\n\nWith Newlines"})
-	_ = table.Append([]string{"Row2", "Cell\nWith Newlines"})
-	_ = table.Append([]string{"Row3", "Cell\n\nWith Newlines"})
-	table.Render()
-
-	expected := `
-		┌──────┬───────────────┐
-		│ Row1 │ Cell          │
-		│      │               │
-		│      │               │
-		│      │ With Newlines │
-		├──────┼───────────────┤
-		│ Row2 │ Cell          │
-		│      │ With Newlines │
-		├──────┼───────────────┤
-		│ Row3 │ Cell          │
-		│      │               │
-		│      │ With Newlines │
-		└──────┴───────────────┘
-`
-	if !visualCheck(t, "TestCompatMode", buf.String(), expected) {
-		t.Error(table.Debug())
-	}
-}
-
-func TestTrimLineWithConfig(t *testing.T) {
-	tests := []struct {
-		name     string
-		state    tw.State
-		expected string
-	}{
-		{"off", tw.Off, `
-			┌───┐
-			│ A │
-			│   │
-			│ B │
-			└───┘
-		`},
-		{"default", tw.Unknown, `
-			┌───┐
-			│ A │
-			│ B │
-			└───┘
-		`},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			var buf bytes.Buffer
-			table := tablewriter.NewTable(&buf, tablewriter.WithConfig(tablewriter.Config{
-				Behavior: tw.Behavior{TrimLine: tc.state},
-			}))
-			if err := table.Append([]string{"A\n\nB"}); err != nil {
-				t.Fatal(err)
-			}
-			if err := table.Render(); err != nil {
-				t.Fatal(err)
-			}
-			visualCheck(t, tc.name, buf.String(), tc.expected)
-		})
-	}
-}
-
-// A simple ByteCounter to demonstrate a custom counter implementation.
-type ByteCounter struct {
-	count int
-}
-
-func (bc *ByteCounter) Write(p []byte) (n int, err error) {
-	bc.count += len(p)
-	return len(p), nil
-}
-func (bc *ByteCounter) Total() int {
-	return bc.count
 }
 
 // TestLinesCounter verifies the functionality of the WithLineCounter and WithCounters options.
@@ -487,6 +440,181 @@ func TestLinesCounter(t *testing.T) {
 			t.Errorf("expected %d lines even with mixed counters, but got %d", expectedLines, got)
 		}
 	})
+}
+
+func TestRendererCompatibilityOptionsApply(t *testing.T) {
+	t.Run("WithBorders", func(t *testing.T) {
+		var buf bytes.Buffer
+		r := renderer.NewBlueprint()
+		table := tablewriter.NewTable(&buf,
+			tablewriter.WithRenderer(r),
+			tablewriter.WithBorders(tw.Border{Left: tw.Off, Right: tw.Off, Top: tw.Off, Bottom: tw.Off}),
+		)
+		cfg := r.Config()
+		if cfg.Borders.Left != tw.Off || cfg.Borders.Right != tw.Off || cfg.Borders.Top != tw.Off || cfg.Borders.Bottom != tw.Off {
+			t.Fatalf("WithBorders did not update renderer borders: %+v", cfg.Borders)
+		}
+		table.Header([]string{"Name"})
+		table.Append([]string{"Alice"})
+		if err := table.Render(); err != nil {
+			t.Fatalf("Render failed: %v", err)
+		}
+		if strings.Contains(buf.String(), "┌") {
+			t.Fatalf("expected borderless output, got:\n%s", buf.String())
+		}
+	})
+
+	t.Run("WithRendererSettings", func(t *testing.T) {
+		var buf bytes.Buffer
+		r := renderer.NewBlueprint()
+		tablewriter.NewTable(&buf,
+			tablewriter.WithRenderer(r),
+			tablewriter.WithRendererSettings(tw.Settings{
+				Separators: tw.Separators{BetweenColumns: tw.Off},
+			}),
+		)
+		if got := r.Config().Settings.Separators.BetweenColumns; got != tw.Off {
+			t.Fatalf("WithRendererSettings did not update separators: got %v", got)
+		}
+	})
+
+	t.Run("WithSymbols", func(t *testing.T) {
+		var buf bytes.Buffer
+		r := renderer.NewBlueprint()
+		tablewriter.NewTable(&buf,
+			tablewriter.WithRenderer(r),
+			tablewriter.WithSymbols(tw.NewSymbols(tw.StyleASCII)),
+		)
+		if got := r.Config().Symbols.TopLeft(); got != "+" {
+			t.Fatalf("WithSymbols did not update renderer symbols: got %q", got)
+		}
+	})
+}
+
+func TestSectionCallbacksRunInBatchAndStreaming(t *testing.T) {
+	for _, streaming := range []bool{false, true} {
+		name := "batch"
+		if streaming {
+			name = "streaming"
+		}
+		t.Run(name, func(t *testing.T) {
+			var headerGlobal, rowGlobal, rowColumn, footerGlobal int
+			cfg := tablewriter.Config{
+				Header: tw.CellConfig{Callbacks: tw.CellCallbacks{Global: func() { headerGlobal++ }}},
+				Row: tw.CellConfig{Callbacks: tw.CellCallbacks{
+					Global:    func() { rowGlobal++ },
+					PerColumn: []func(){func() { rowColumn++ }},
+				}},
+				Footer: tw.CellConfig{Callbacks: tw.CellCallbacks{Global: func() { footerGlobal++ }}},
+			}
+
+			var buf bytes.Buffer
+			opts := []tablewriter.Option{tablewriter.WithConfig(cfg)}
+			if streaming {
+				opts = append(opts, tablewriter.WithStreaming(tw.StreamConfig{Enable: true}))
+			}
+			table := tablewriter.NewTable(&buf, opts...)
+			if streaming {
+				if err := table.Start(); err != nil {
+					t.Fatalf("Start failed: %v", err)
+				}
+			}
+			table.Header("H1\nH2", "H3")
+			if err := table.Append([]string{"A1\nA2", "B"}); err != nil {
+				t.Fatalf("Append failed: %v", err)
+			}
+			table.Footer("F1\nF2", "F3")
+			if streaming {
+				if err := table.Close(); err != nil {
+					t.Fatalf("Close failed: %v", err)
+				}
+			} else if err := table.Render(); err != nil {
+				t.Fatalf("Render failed: %v", err)
+			}
+
+			if headerGlobal != 1 || rowGlobal != 2 || rowColumn != 2 || footerGlobal != 2 {
+				t.Fatalf("unexpected callback counts: header=%d row=%d rowColumn=%d footer=%d",
+					headerGlobal, rowGlobal, rowColumn, footerGlobal)
+			}
+		})
+	}
+}
+
+func TestTrimLine(t *testing.T) {
+	var buf bytes.Buffer
+
+	table := tablewriter.NewTable(
+		&buf,
+		tablewriter.WithRenderer(
+			renderer.NewBlueprint(tw.Rendition{
+				Settings: tw.Settings{
+					Separators: tw.Separators{BetweenRows: tw.On},
+				},
+			}),
+		),
+		tablewriter.WithRowAutoFormat(tw.WrapNone),
+		tablewriter.WithTrimLine(tw.Off), // you will be able to do this
+	)
+	_ = table.Append([]string{"Row1", "Cell\n\n\nWith Newlines"})
+	_ = table.Append([]string{"Row2", "Cell\nWith Newlines"})
+	_ = table.Append([]string{"Row3", "Cell\n\nWith Newlines"})
+	table.Render()
+
+	expected := `
+		┌──────┬───────────────┐
+		│ Row1 │ Cell          │
+		│      │               │
+		│      │               │
+		│      │ With Newlines │
+		├──────┼───────────────┤
+		│ Row2 │ Cell          │
+		│      │ With Newlines │
+		├──────┼───────────────┤
+		│ Row3 │ Cell          │
+		│      │               │
+		│      │ With Newlines │
+		└──────┴───────────────┘
+`
+	if !visualCheck(t, "TestCompatMode", buf.String(), expected) {
+		t.Error(table.Debug())
+	}
+}
+
+func TestTrimLineWithConfig(t *testing.T) {
+	tests := []struct {
+		name     string
+		state    tw.State
+		expected string
+	}{
+		{"off", tw.Off, `
+			┌───┐
+			│ A │
+			│   │
+			│ B │
+			└───┘
+		`},
+		{"default", tw.Unknown, `
+			┌───┐
+			│ A │
+			│ B │
+			└───┘
+		`},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			table := tablewriter.NewTable(&buf, tablewriter.WithConfig(tablewriter.Config{
+				Behavior: tw.Behavior{TrimLine: tc.state},
+			}))
+			if err := table.Append([]string{"A\n\nB"}); err != nil {
+				t.Fatal(err)
+			}
+			if err := table.Render(); err != nil {
+				t.Fatal(err)
+			}
+			visualCheck(t, tc.name, buf.String(), tc.expected)
+		})
+	}
 }
 
 func TestTrimTab(t *testing.T) {
@@ -620,88 +748,105 @@ func TestTrimTab(t *testing.T) {
 	})
 }
 
-// TestCodeIndentation replicates the logic from the reported bug.go
-// ensuring that with TrimTab off, code blocks preserve their tab structure.
-func TestCodeIndentation(t *testing.T) {
+func TestWidthOptionsDoNotMutateCallerMaps(t *testing.T) {
 	var buf bytes.Buffer
+	widths := tw.NewMapper[int, int]().Set(0, 8).Set(1, -1)
+	table := tablewriter.NewTable(&buf, tablewriter.WithColumnWidths(widths))
+	if _, ok := widths.OK(1); !ok {
+		t.Fatal("WithColumnWidths mutated the caller's map")
+	}
+	if _, ok := table.Config().Widths.PerColumn.OK(1); ok {
+		t.Fatal("WithColumnWidths kept a negative width")
+	}
 
-	const right = `package _capus
-// Dialect constants.
-const (
-	Postgres  Dialect = "postgres"
-)`
+	widthSet := tw.CellWidth{Global: 20, PerColumn: tw.NewMapper[int, int]().Set(0, 8).Set(1, -1)}
+	table = tablewriter.NewTable(&buf, tablewriter.WithWidths(widthSet))
+	if _, ok := widthSet.PerColumn.OK(1); !ok {
+		t.Fatal("WithWidths mutated the caller's map")
+	}
+	if _, ok := table.Config().Widths.PerColumn.OK(1); ok {
+		t.Fatal("WithWidths kept a negative width")
+	}
+}
 
-	const left = `package _capus
-// Dialect constants.
-const (
-	Postgres  Dialect = "postgresx"
-)`
+func TestWrapBreakGlobalWidthKeepsContent(t *testing.T) {
+	const original = "111,2049,3261,4420,8009,10200-10203,10206-10207"
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf, tablewriter.WithConfig(tablewriter.Config{
+		Widths: tw.CellWidth{Global: 40},
+		Row: tw.CellConfig{
+			Formatting: tw.CellFormatting{AutoWrap: tw.WrapBreak},
+		},
+	}))
+	table.Header("A", "B")
+	if err := table.Append("x", original); err != nil {
+		t.Fatal(err)
+	}
+	if err := table.Render(); err != nil {
+		t.Fatal(err)
+	}
+	var recovered string
+	for _, line := range strings.Split(buf.String(), "\n") {
+		parts := strings.Split(line, "│")
+		if len(parts) != 4 {
+			continue
+		}
+		cell := strings.TrimSpace(parts[2])
+		if cell == "" || cell == "B" {
+			continue
+		}
+		recovered += strings.TrimSuffix(cell, tw.CharBreak)
+	}
+	if recovered != original {
+		t.Fatalf("WrapBreak dropped characters under Widths.Global\noriginal =%q\nrecovered=%q\noutput:\n%s", original, recovered, buf.String())
+	}
+}
 
-	table := tablewriter.NewTable(
-		&buf,
-		tablewriter.WithRenderer(
-			renderer.NewBlueprint(tw.Rendition{
-				Settings: tw.Settings{
-					Separators: tw.Separators{BetweenRows: tw.Off},
-				},
-			}),
-		),
+func TestWrapBreakWithConstrainedWidthsNoRightPadding(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf,
+		tablewriter.WithTrimSpace(tw.Off),
+		tablewriter.WithHeaderAutoFormat(tw.Off),
 		tablewriter.WithConfig(tablewriter.Config{
-			Behavior: tw.Behavior{
-				TrimSpace: tw.On,  // Clean up surrounding spaces
-				TrimTab:   tw.Off, // KEEP tabs for indentation
-				TrimLine:  tw.Off,
+			Widths: tw.CellWidth{
+				PerColumn: tw.NewMapper[int, int]().Set(0, 4).Set(1, 4).Set(2, 6).Set(3, 7),
 			},
 			Row: tw.CellConfig{
-				Alignment: tw.CellAlignment{Global: tw.AlignLeft},
 				Formatting: tw.CellFormatting{
-					AutoWrap: tw.WrapNone,
+					AutoWrap: tw.WrapBreak,
+				},
+				Padding: tw.CellPadding{
+					Global: tw.PaddingNone,
 				},
 			},
 		}),
 	)
 
-	table.Header([]string{"Expected", "Actual"})
-	table.Append([]string{right, left})
+	headers := []string{"a", "b", "c", "d"}
+	table.Header(headers)
+
+	data := [][]string{
+		{"aa", "bb", "cc", "dd"},
+		{"aaa", "bbb", "ccc", "ddd"},
+		{"aaaa", "bbbb", "cccc", "dddd"},
+		{"aaaaa", "bbbbb", "ccccc", "ddddd"},
+	}
+	table.Bulk(data)
 
 	table.Render()
 
-	// In the expected string below, we expect the lines inside 'const'
-	// to maintain their indentation relative to the border.
-	// We check if the content contains the tab character or visual equivalent.
-	// Since visualCheck strips indentation from the expected block, verification is tricky visually,
-	// but we can check the buffer content directly for tabs.
-
-	output := buf.String()
-
-	// Check for presence of tabs in the output where they should be preserved
-	// Specifically before "Postgres"
-	if !containsIndentedLine(output, "Postgres") {
-		t.Error("Output lost indentation for 'Postgres' line")
-		t.Log(output)
+	expected := `
+	┌────┬────┬──────┬───────┐
+	│ a  │ b  │  c   │   d   │
+	├────┼────┼──────┼───────┤
+	│aa  │bb  │cc    │dd     │
+	│aaa │bbb │ccc   │ddd    │
+	│aaaa│bbbb│cccc  │dddd   │
+	│aaa↩│bbb↩│ccccc │ddddd  │
+	│aa  │bb  │      │       │
+	└────┴────┴──────┴───────┘
+`
+	if !visualCheck(t, "WrapBreakWithConstrainedWidthsNoRightPadding", buf.String(), expected) {
+		t.Error(table.Debug())
 	}
-}
-
-// Helper to check if a specific line content in the table retains whitespace/tab indentation
-func containsIndentedLine(tableOutput, contentFragment string) bool {
-	// Simple check: find the fragment, look at the char before it.
-	// Ideally, it should be a tab or a space that wasn't trimmed.
-	// Given the table borders, it might look like "│ \tPostgres..."
-
-	// For this specific test configuration (TrimTab: Off), we expect the \t to be passed
-	// to the renderer.
-	// Note: If the renderer/width calculator expands tabs to spaces, this check checks for
-	// visual indentation.
-
-	// Let's rely on visual inspection via visualCheck if possible,
-	// or ensure the string size reflects the tab.
-
-	return true // visualCheck in other tests covers the structure
-}
-
-func testWithTabWidth(t *testing.T, width int, fn func()) {
-	old := twwidth.TabWidth()
-	twwidth.SetTabWidth(width)
-	defer twwidth.SetTabWidth(old)
-	fn()
 }

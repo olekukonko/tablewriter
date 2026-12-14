@@ -37,7 +37,7 @@ go get github.com/olekukonko/tablewriter@v1.1.5
 > **Version Guidance**
 > - Legacy: Use `v0.0.5` (stable)
 > - New Features: Use `@latest` (includes generics, super fast streaming APIs)
-> - Legacy Docs: See [README_LEGACY.md](README_LEGACY.md)
+> - Legacy Docs: See [README_LEGACY.md](docs/README_LEGACY.md)
 
 ---
 
@@ -1099,9 +1099,11 @@ func (t Time) Format() string {
 ```
 
 
-## Changes 
+####  WASM Support
 
-- `AutoFormat` changes See [#261](https://github.com/olekukonko/tablewriter/issues/261)
+![Colorized Table with Long Values](_readme/wasm.jpg "WASM")
+
+
 
 ## What is new
 - `Counting` changes See [#294](https://github.com/olekukonko/tablewriter/issues/294)

@@ -2,35 +2,6 @@ package tw
 
 import "fmt"
 
-// Symbols defines the interface for table border symbols
-type Symbols interface {
-	// Name returns the style name
-	Name() string
-
-	// Basic component symbols
-	Center() string // Junction symbol (where lines cross)
-	Row() string    // Horizontal line symbol
-	Column() string // Vertical line symbol
-
-	// Corner and junction symbols
-	TopLeft() string     // LevelHeader-left corner
-	TopMid() string      // LevelHeader junction
-	TopRight() string    // LevelHeader-right corner
-	MidLeft() string     // Left junction
-	MidRight() string    // Right junction
-	BottomLeft() string  // LevelFooter-left corner
-	BottomMid() string   // LevelFooter junction
-	BottomRight() string // LevelFooter-right corner
-
-	// Optional header-specific symbols
-	HeaderLeft() string
-	HeaderMid() string
-	HeaderRight() string
-}
-
-// BorderStyle defines different border styling options
-type BorderStyle int
-
 // Border style constants
 const (
 	StyleNone BorderStyle = iota
@@ -80,58 +51,51 @@ const (
 	StyleHypno
 )
 
-// StyleName defines names for border styles
-type StyleName string
-
-func (s StyleName) String() string {
-	return string(s)
-}
-
 const (
-	StyleNameNothing     StyleName = "nothing"
-	StyleNameASCII       StyleName = "ascii"
-	StyleNameLight       StyleName = "light"
-	StyleNameHeavy       StyleName = "heavy"
-	StyleNameDouble      StyleName = "double"
-	StyleNameDoubleLong  StyleName = "doublelong"
-	StyleNameLightHeavy  StyleName = "lightheavy"
-	StyleNameHeavyLight  StyleName = "heavylight"
-	StyleNameLightDouble StyleName = "lightdouble"
-	StyleNameDoubleLight StyleName = "doublelight"
-	StyleNameRounded     StyleName = "rounded"
-	StyleNameMarkdown    StyleName = "markdown"
-	StyleNameGraphical   StyleName = "graphical"
-	StyleNameMerger      StyleName = "merger"
-	StyleNameDotted      StyleName = "dotted"
-	StyleNameArrow       StyleName = "arrow"
-	StyleNameStarry      StyleName = "starry"
-	StyleNameHearts      StyleName = "hearts"
-	StyleNameCircuit     StyleName = "circuit" // Renamed from Tech
-	StyleNameNature      StyleName = "nature"
-	StyleNameArtistic    StyleName = "artistic"
 	StyleName8Bit        StyleName = "8bit"
-	StyleNameChaos       StyleName = "chaos"
-	StyleNameDots        StyleName = "dots"
-	StyleNameBlocks      StyleName = "blocks"
-	StyleNameZen         StyleName = "zen"
-	StyleNameVintage     StyleName = "vintage"
-	StyleNameSketch      StyleName = "sketch"
+	StyleNameArcade      StyleName = "arcade"
+	StyleNameArrow       StyleName = "arrow"
 	StyleNameArrowDouble StyleName = "arrowdouble"
+	StyleNameArtistic    StyleName = "artistic"
+	StyleNameASCII       StyleName = "ascii"
+	StyleNameBlocks      StyleName = "blocks"
+	StyleNameBlossom     StyleName = "blossom"
 	StyleNameCelestial   StyleName = "celestial"
+	StyleNameChaos       StyleName = "chaos"
+	StyleNameCircuit     StyleName = "circuit" // Renamed from Tech
 	StyleNameCyber       StyleName = "cyber"
-	StyleNameRunic       StyleName = "runic"
+	StyleNameDots        StyleName = "dots"
+	StyleNameDotted      StyleName = "dotted"
+	StyleNameDouble      StyleName = "double"
+	StyleNameDoubleLight StyleName = "doublelight"
+	StyleNameDoubleLong  StyleName = "doublelong"
+	StyleNameFrosted     StyleName = "frosted"
+	StyleNameGalaxy      StyleName = "galaxy"
+	StyleNameGraphical   StyleName = "graphical"
+	StyleNameHearts      StyleName = "hearts"
+	StyleNameHeavy       StyleName = "heavy"
+	StyleNameHeavyLight  StyleName = "heavylight"
+	StyleNameHypno       StyleName = "hypno"
 	StyleNameIndustrial  StyleName = "industrial"
 	StyleNameInk         StyleName = "ink"
-	StyleNameArcade      StyleName = "arcade"
-	StyleNameBlossom     StyleName = "blossom"
-	StyleNameFrosted     StyleName = "frosted"
-	StyleNameMosaic      StyleName = "mosaic"
-	StyleNameUFO         StyleName = "ufo"
-	StyleNameSteampunk   StyleName = "steampunk"
-	StyleNameGalaxy      StyleName = "galaxy"
 	StyleNameJazz        StyleName = "jazz"
+	StyleNameLight       StyleName = "light"
+	StyleNameLightDouble StyleName = "lightdouble"
+	StyleNameLightHeavy  StyleName = "lightheavy"
+	StyleNameMarkdown    StyleName = "markdown"
+	StyleNameMerger      StyleName = "merger"
+	StyleNameMosaic      StyleName = "mosaic"
+	StyleNameNature      StyleName = "nature"
+	StyleNameNothing     StyleName = "nothing"
 	StyleNamePuzzle      StyleName = "puzzle"
-	StyleNameHypno       StyleName = "hypno"
+	StyleNameRounded     StyleName = "rounded"
+	StyleNameRunic       StyleName = "runic"
+	StyleNameSketch      StyleName = "sketch"
+	StyleNameStarry      StyleName = "starry"
+	StyleNameSteampunk   StyleName = "steampunk"
+	StyleNameUFO         StyleName = "ufo"
+	StyleNameVintage     StyleName = "vintage"
+	StyleNameZen         StyleName = "zen"
 )
 
 // Styles maps BorderStyle to StyleName
@@ -183,55 +147,30 @@ var Styles = map[BorderStyle]StyleName{
 	StyleHypno:       StyleNameHypno,
 }
 
-// String returns the string representation of a border style
-func (s BorderStyle) String() string {
-	return [...]string{
-		"None",
-		"ASCII",
-		"Light",
-		"Heavy",
-		"Double",
-		"DoubleLong",
-		"LightHeavy",
-		"HeavyLight",
-		"LightDouble",
-		"DoubleLight",
-		"Rounded",
-		"Markdown",
-		"Graphical",
-		"Merger",
-		"Default",
-		"Dotted",
-		"Arrow",
-		"Starry",
-		"Hearts",
-		"Circuit",
-		"Nature",
-		"Artistic",
-		"8Bit",
-		"Chaos",
-		"Dots",
-		"Blocks",
-		"Zen",
-		"Vintage",
-		"Sketch",
-		"ArrowDouble",
-		"Celestial",
-		"Cyber",
-		"Runic",
-		"Industrial",
-		"Ink",
-		"Arcade",
-		"Blossom",
-		"Frosted",
-		"Mosaic",
-		"UFO",
-		"Steampunk",
-		"Galaxy",
-		"Jazz",
-		"Puzzle",
-		"Hypno",
-	}[s]
+// Symbols defines the interface for table border symbols
+type Symbols interface {
+	BottomLeft() string // LevelFooter-left corner
+
+	BottomMid() string   // LevelFooter junction
+	BottomRight() string // LevelFooter-right corner
+	// Basic component symbols
+	Center() string // Junction symbol (where lines cross)
+
+	Column() string // Vertical line symbol
+	// Optional header-specific symbols
+	HeaderLeft() string
+	HeaderMid() string
+	HeaderRight() string
+	MidLeft() string  // Left junction
+	MidRight() string // Right junction
+	// Name returns the style name
+	Name() string
+	Row() string // Horizontal line symbol
+
+	// Corner and junction symbols
+	TopLeft() string  // LevelHeader-left corner
+	TopMid() string   // LevelHeader junction
+	TopRight() string // LevelHeader-right corner
 }
 
 // NewSymbols creates a new Symbols instance with the specified style
@@ -900,6 +839,67 @@ func NewSymbols(style BorderStyle) Symbols {
 	}
 }
 
+// BorderStyle defines different border styling options
+type BorderStyle int
+
+// String returns the string representation of a border style
+func (s BorderStyle) String() string {
+	return [...]string{
+		"None",
+		"ASCII",
+		"Light",
+		"Heavy",
+		"Double",
+		"DoubleLong",
+		"LightHeavy",
+		"HeavyLight",
+		"LightDouble",
+		"DoubleLight",
+		"Rounded",
+		"Markdown",
+		"Graphical",
+		"Merger",
+		"Default",
+		"Dotted",
+		"Arrow",
+		"Starry",
+		"Hearts",
+		"Circuit",
+		"Nature",
+		"Artistic",
+		"8Bit",
+		"Chaos",
+		"Dots",
+		"Blocks",
+		"Zen",
+		"Vintage",
+		"Sketch",
+		"ArrowDouble",
+		"Celestial",
+		"Cyber",
+		"Runic",
+		"Industrial",
+		"Ink",
+		"Arcade",
+		"Blossom",
+		"Frosted",
+		"Mosaic",
+		"UFO",
+		"Steampunk",
+		"Galaxy",
+		"Jazz",
+		"Puzzle",
+		"Hypno",
+	}[s]
+}
+
+// StyleName defines names for border styles
+type StyleName string
+
+func (s StyleName) String() string {
+	return string(s)
+}
+
 // SymbolCustom implements the Symbols interface with fully configurable symbols
 type SymbolCustom struct {
 	name        string
@@ -929,38 +929,28 @@ func NewSymbolCustom(name string) *SymbolCustom {
 	}
 }
 
-// Implement all Symbols interface methods
-func (c *SymbolCustom) Name() string        { return c.name }
-func (c *SymbolCustom) Center() string      { return c.center }
-func (c *SymbolCustom) Row() string         { return c.row }
-func (c *SymbolCustom) Column() string      { return c.column }
-func (c *SymbolCustom) TopLeft() string     { return c.topLeft }
-func (c *SymbolCustom) TopMid() string      { return c.topMid }
-func (c *SymbolCustom) TopRight() string    { return c.topRight }
-func (c *SymbolCustom) MidLeft() string     { return c.midLeft }
-func (c *SymbolCustom) MidRight() string    { return c.midRight }
-func (c *SymbolCustom) BottomLeft() string  { return c.bottomLeft }
-func (c *SymbolCustom) BottomMid() string   { return c.bottomMid }
+func (c *SymbolCustom) BottomLeft() string { return c.bottomLeft }
+
+func (c *SymbolCustom) BottomMid() string { return c.bottomMid }
+
 func (c *SymbolCustom) BottomRight() string { return c.bottomRight }
-func (c *SymbolCustom) HeaderLeft() string  { return c.headerLeft }
-func (c *SymbolCustom) HeaderMid() string   { return c.headerMid }
+
+func (c *SymbolCustom) Center() string { return c.center }
+
+func (c *SymbolCustom) Column() string { return c.column }
+
+func (c *SymbolCustom) HeaderLeft() string { return c.headerLeft }
+
+func (c *SymbolCustom) HeaderMid() string { return c.headerMid }
+
 func (c *SymbolCustom) HeaderRight() string { return c.headerRight }
 
-// Builder methods for fluent configuration
-func (c *SymbolCustom) WithCenter(s string) *SymbolCustom      { c.center = s; return c }
-func (c *SymbolCustom) WithRow(s string) *SymbolCustom         { c.row = s; return c }
-func (c *SymbolCustom) WithColumn(s string) *SymbolCustom      { c.column = s; return c }
-func (c *SymbolCustom) WithTopLeft(s string) *SymbolCustom     { c.topLeft = s; return c }
-func (c *SymbolCustom) WithTopMid(s string) *SymbolCustom      { c.topMid = s; return c }
-func (c *SymbolCustom) WithTopRight(s string) *SymbolCustom    { c.topRight = s; return c }
-func (c *SymbolCustom) WithMidLeft(s string) *SymbolCustom     { c.midLeft = s; return c }
-func (c *SymbolCustom) WithMidRight(s string) *SymbolCustom    { c.midRight = s; return c }
-func (c *SymbolCustom) WithBottomLeft(s string) *SymbolCustom  { c.bottomLeft = s; return c }
-func (c *SymbolCustom) WithBottomMid(s string) *SymbolCustom   { c.bottomMid = s; return c }
-func (c *SymbolCustom) WithBottomRight(s string) *SymbolCustom { c.bottomRight = s; return c }
-func (c *SymbolCustom) WithHeaderLeft(s string) *SymbolCustom  { c.headerLeft = s; return c }
-func (c *SymbolCustom) WithHeaderMid(s string) *SymbolCustom   { c.headerMid = s; return c }
-func (c *SymbolCustom) WithHeaderRight(s string) *SymbolCustom { c.headerRight = s; return c }
+func (c *SymbolCustom) MidLeft() string { return c.midLeft }
+
+func (c *SymbolCustom) MidRight() string { return c.midRight }
+
+// Implement all Symbols interface methods
+func (c *SymbolCustom) Name() string { return c.name }
 
 // Preview renders a small sample table to visualize the border style
 func (s *SymbolCustom) Preview() string {
@@ -971,6 +961,43 @@ func (s *SymbolCustom) Preview() string {
 		s.BottomLeft(), s.Row(), s.BottomRight(),
 	)
 }
+
+func (c *SymbolCustom) Row() string { return c.row }
+
+func (c *SymbolCustom) TopLeft() string { return c.topLeft }
+
+func (c *SymbolCustom) TopMid() string { return c.topMid }
+
+func (c *SymbolCustom) TopRight() string { return c.topRight }
+
+func (c *SymbolCustom) WithBottomLeft(s string) *SymbolCustom { c.bottomLeft = s; return c }
+
+func (c *SymbolCustom) WithBottomMid(s string) *SymbolCustom { c.bottomMid = s; return c }
+
+func (c *SymbolCustom) WithBottomRight(s string) *SymbolCustom { c.bottomRight = s; return c }
+
+// Builder methods for fluent configuration
+func (c *SymbolCustom) WithCenter(s string) *SymbolCustom { c.center = s; return c }
+
+func (c *SymbolCustom) WithColumn(s string) *SymbolCustom { c.column = s; return c }
+
+func (c *SymbolCustom) WithHeaderLeft(s string) *SymbolCustom { c.headerLeft = s; return c }
+
+func (c *SymbolCustom) WithHeaderMid(s string) *SymbolCustom { c.headerMid = s; return c }
+
+func (c *SymbolCustom) WithHeaderRight(s string) *SymbolCustom { c.headerRight = s; return c }
+
+func (c *SymbolCustom) WithMidLeft(s string) *SymbolCustom { c.midLeft = s; return c }
+
+func (c *SymbolCustom) WithMidRight(s string) *SymbolCustom { c.midRight = s; return c }
+
+func (c *SymbolCustom) WithRow(s string) *SymbolCustom { c.row = s; return c }
+
+func (c *SymbolCustom) WithTopLeft(s string) *SymbolCustom { c.topLeft = s; return c }
+
+func (c *SymbolCustom) WithTopMid(s string) *SymbolCustom { c.topMid = s; return c }
+
+func (c *SymbolCustom) WithTopRight(s string) *SymbolCustom { c.topRight = s; return c }
 
 // Glyphs provides fully independent border symbols with a corners array
 type Glyphs struct {
@@ -984,22 +1011,28 @@ type Glyphs struct {
 	headerRight string
 }
 
-// Glyphs symbol methods
-func (s *Glyphs) Name() string        { return s.name.String() }
-func (s *Glyphs) Center() string      { return s.center }
-func (s *Glyphs) Row() string         { return s.row }
-func (s *Glyphs) Column() string      { return s.column }
-func (s *Glyphs) TopLeft() string     { return s.corners[0] }
-func (s *Glyphs) TopMid() string      { return s.corners[1] }
-func (s *Glyphs) TopRight() string    { return s.corners[2] }
-func (s *Glyphs) MidLeft() string     { return s.corners[3] }
-func (s *Glyphs) MidRight() string    { return s.corners[5] }
-func (s *Glyphs) BottomLeft() string  { return s.corners[6] }
-func (s *Glyphs) BottomMid() string   { return s.corners[7] }
+func (s *Glyphs) BottomLeft() string { return s.corners[6] }
+
+func (s *Glyphs) BottomMid() string { return s.corners[7] }
+
 func (s *Glyphs) BottomRight() string { return s.corners[8] }
-func (s *Glyphs) HeaderLeft() string  { return s.headerLeft }
-func (s *Glyphs) HeaderMid() string   { return s.headerMid }
+
+func (s *Glyphs) Center() string { return s.center }
+
+func (s *Glyphs) Column() string { return s.column }
+
+func (s *Glyphs) HeaderLeft() string { return s.headerLeft }
+
+func (s *Glyphs) HeaderMid() string { return s.headerMid }
+
 func (s *Glyphs) HeaderRight() string { return s.headerRight }
+
+func (s *Glyphs) MidLeft() string { return s.corners[3] }
+
+func (s *Glyphs) MidRight() string { return s.corners[5] }
+
+// Glyphs symbol methods
+func (s *Glyphs) Name() string { return s.name.String() }
 
 // Preview renders a small sample table to visualize the border style
 func (s *Glyphs) Preview() string {
@@ -1010,3 +1043,11 @@ func (s *Glyphs) Preview() string {
 		s.BottomLeft(), s.Row(), s.BottomRight(),
 	)
 }
+
+func (s *Glyphs) Row() string { return s.row }
+
+func (s *Glyphs) TopLeft() string { return s.corners[0] }
+
+func (s *Glyphs) TopMid() string { return s.corners[1] }
+
+func (s *Glyphs) TopRight() string { return s.corners[2] }

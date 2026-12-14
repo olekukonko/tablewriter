@@ -13,6 +13,12 @@ import (
 	"github.com/olekukonko/tablewriter/tw"
 )
 
+const (
+	sectionTypeFooter = 2
+	sectionTypeHeader = 0
+	sectionTypeRow    = 1
+)
+
 var svgANSI = twwidth.Filter()
 
 // SVGConfig holds configuration for the SVG renderer.
@@ -63,12 +69,6 @@ type SVG struct {
 	hGaps map[[2]int]bool
 	vGaps map[[2]int]bool
 }
-
-const (
-	sectionTypeHeader = 0
-	sectionTypeRow    = 1
-	sectionTypeFooter = 2
-)
 
 // NewSVG creates a new SVG renderer with configuration.
 // Parameter configs provides optional SVGConfig; defaults used if empty.
@@ -155,6 +155,214 @@ func NewSVG(configs ...SVGConfig) *SVG {
 		r.allVisualLineCtx[i] = make([]tw.Formatting, 0)
 	}
 	return r
+}
+
+// Close finalizes SVG rendering and writes output.
+// Parameter w is the output w.
+// Returns an error if writing fails.
+func (s *SVG) Close() error {
+	s.debug("Finalizing SVG output")
+	s.calculateAllColumnWidths()
+	s.renderBufferedData()
+	if s.numVisualRowsDrawn == 0 && s.maxCols == 0 {
+		fmt.Fprintf(s.w, `<svg xmlns="http://www.w3.org/2000/svg" width="%.2f" height="%.2f"></svg>`, s.config.StrokeWidth*2, s.config.StrokeWidth*2)
+		return nil
+	}
+	totalWidth := s.config.StrokeWidth
+	if len(s.calculatedColWidths) > 0 {
+		for _, cw := range s.calculatedColWidths {
+			colWidth := cw
+			if colWidth <= 0 {
+				colWidth = s.config.MinColWidth
+			}
+			totalWidth += colWidth + s.config.StrokeWidth
+		}
+	} else if s.maxCols > 0 {
+		for i := 0; i < s.maxCols; i++ {
+			totalWidth += s.config.MinColWidth + s.config.StrokeWidth
+		}
+	} else {
+		totalWidth = s.config.StrokeWidth * 2
+	}
+	totalHeight := s.currentY
+	singleVisualRowHeight := s.config.FontSize*s.config.LineHeightFactor + (2 * s.config.Padding)
+	if s.numVisualRowsDrawn == 0 {
+		if s.maxCols > 0 {
+			totalHeight = s.config.StrokeWidth + singleVisualRowHeight + s.config.StrokeWidth
+		} else {
+			totalHeight = s.config.StrokeWidth * 2
+		}
+	}
+	fmt.Fprintf(s.w, `<svg xmlns="http://www.w3.org/2000/svg" width="%.2f" height="%.2f" font-family="%s" font-size="%.2f">`,
+		totalWidth, totalHeight, html.EscapeString(s.config.FontFamily), s.config.FontSize)
+	fmt.Fprintln(s.w)
+	fmt.Fprintln(s.w, "<style>text { stroke: none; }</style>")
+	if _, err := io.WriteString(s.w, s.svgElements.String()); err != nil {
+		fmt.Fprintln(s.w, `</svg>`)
+		return fmt.Errorf("failed to write SVG elements: %w", err)
+	}
+	if s.maxCols > 0 || s.numVisualRowsDrawn > 0 {
+		fmt.Fprintf(s.w, `  <g class="table-borders" stroke="%s" stroke-width="%.2f" stroke-linecap="square">`,
+			html.EscapeString(s.config.StrokeColor), s.config.StrokeWidth)
+		fmt.Fprintln(s.w)
+		yPos := s.config.StrokeWidth / 2.0
+		borderRowsToDraw := s.numVisualRowsDrawn
+		if borderRowsToDraw == 0 && s.maxCols > 0 {
+			borderRowsToDraw = 1
+		}
+		colX := make([]float64, len(s.calculatedColWidths)+1)
+		colX[0] = s.config.StrokeWidth / 2.0
+		for i, width := range s.calculatedColWidths {
+			colX[i+1] = colX[i] + width + s.config.StrokeWidth
+		}
+		for i := 0; i <= borderRowsToDraw; i++ {
+			// Leave out the segments that would cross a vertically merged cell.
+			// The outer border is always drawn in full.
+			outer := i == 0 || i == borderRowsToDraw
+			for start := 0; start < len(s.calculatedColWidths); {
+				if !outer && s.hGaps[[2]int{i, start}] {
+					start++
+					continue
+				}
+				end := start
+				for end < len(s.calculatedColWidths) && (outer || !s.hGaps[[2]int{i, end}]) {
+					end++
+				}
+				fmt.Fprintf(s.w, `    <line x1="%.2f" y1="%.2f" x2="%.2f" y2="%.2f" />%s`,
+					colX[start], yPos, colX[end], yPos, "\n")
+				start = end
+			}
+			if i < borderRowsToDraw {
+				yPos += singleVisualRowHeight + s.config.StrokeWidth
+			}
+		}
+		xPos := s.config.StrokeWidth / 2.0
+		borderLineStartY := s.config.StrokeWidth / 2.0
+		borderLineEndY := totalHeight - (s.config.StrokeWidth / 2.0)
+		rowStep := singleVisualRowHeight + s.config.StrokeWidth
+		for visualColIdx := 0; visualColIdx <= s.maxCols; visualColIdx++ {
+			// Leave out the segments that would cross a horizontally merged cell.
+			outer := visualColIdx == 0 || visualColIdx == s.maxCols
+			for start := 0; start < borderRowsToDraw; {
+				if !outer && s.vGaps[[2]int{visualColIdx, start}] {
+					start++
+					continue
+				}
+				end := start
+				for end < borderRowsToDraw && (outer || !s.vGaps[[2]int{visualColIdx, end}]) {
+					end++
+				}
+				y1 := borderLineStartY + float64(start)*rowStep
+				y2 := borderLineStartY + float64(end)*rowStep
+				if end == borderRowsToDraw {
+					y2 = borderLineEndY
+				}
+				fmt.Fprintf(s.w, `    <line x1="%.2f" y1="%.2f" x2="%.2f" y2="%.2f" />%s`,
+					xPos, y1, xPos, y2, "\n")
+				start = end
+			}
+			if visualColIdx < s.maxCols {
+				colWidth := s.config.MinColWidth
+				if visualColIdx < len(s.calculatedColWidths) && s.calculatedColWidths[visualColIdx] > 0 {
+					colWidth = s.calculatedColWidths[visualColIdx]
+				}
+				xPos += colWidth + s.config.StrokeWidth
+			}
+		}
+		fmt.Fprintln(s.w, "  </g>")
+	}
+	fmt.Fprintln(s.w, `</svg>`)
+	return nil
+}
+
+// Config returns the renderer's configuration.
+// No parameters are required.
+// Returns a Rendition with border and debug settings.
+func (s *SVG) Config() tw.Rendition {
+	return tw.Rendition{
+		Borders:   tw.Border{Left: tw.On, Right: tw.On, Top: tw.On, Bottom: tw.On},
+		Settings:  tw.Settings{},
+		Streaming: false,
+	}
+}
+
+// Debug returns the renderer's debug trace.
+// No parameters are required.
+// Returns a slice of debug messages.
+func (s *SVG) Debug() []string {
+	return s.trace
+}
+
+// Footer buffers footer lines for SVG rendering.
+// Parameters include w (w), footers (lines), and ctx (formatting).
+// No return value; stores data for later rendering.
+func (s *SVG) Footer(footers [][]string, ctx tw.Formatting) {
+	s.debug("Buffering %d footer lines", len(footers))
+	for i, line := range footers {
+		currentCtx := ctx
+		currentCtx.IsSubRow = (i > 0)
+		s.storeVisualLine(sectionTypeFooter, line, currentCtx)
+	}
+}
+
+// Header buffers header lines for SVG rendering.
+// Parameters include w (w), headers (lines), and ctx (formatting).
+// No return value; stores data for later rendering.
+func (s *SVG) Header(headers [][]string, ctx tw.Formatting) {
+	s.debug("Buffering %d header lines", len(headers))
+	for i, line := range headers {
+		currentCtx := ctx
+		currentCtx.IsSubRow = i > 0
+		s.storeVisualLine(sectionTypeHeader, line, currentCtx)
+	}
+}
+
+// Line handles border rendering (ignored in SVG renderer).
+// Parameters include w (w) and ctx (formatting).
+// No return value; SVG borders are drawn in Close.
+func (s *SVG) Line(ctx tw.Formatting) {
+	s.debug("Line rendering ignored")
+}
+
+func (s *SVG) Logger(logger *ll.Logger) {
+	s.logger = logger.Namespace("svg")
+}
+
+// Reset clears the renderer's internal state.
+// No parameters are required.
+// No return value; prepares for new rendering.
+func (s *SVG) Reset() {
+	s.debug("Resetting state")
+	s.trace = make([]string, 0, 50)
+	for i := 0; i < 3; i++ {
+		s.allVisualLineData[i] = s.allVisualLineData[i][:0]
+		s.allVisualLineCtx[i] = s.allVisualLineCtx[i][:0]
+	}
+	s.maxCols = 0
+	s.calculatedColWidths = nil
+	s.svgElements.Reset()
+	s.currentY = 0
+	s.dataRowCounter = 0
+	s.vMergeTrack = make(map[int]int)
+	s.numVisualRowsDrawn = 0
+}
+
+// Row buffers a row line for SVG rendering.
+// Parameters include w (w), rowLine (cells), and ctx (formatting).
+// No return value; stores data for later rendering.
+func (s *SVG) Row(rowLine []string, ctx tw.Formatting) {
+	s.debug("Buffering row line, IsSubRow: %v", ctx.IsSubRow)
+	s.storeVisualLine(sectionTypeRow, rowLine, ctx)
+}
+
+// Start initializes SVG rendering.
+// Parameter w is the output w.
+// Returns nil; prepares internal state.
+func (s *SVG) Start(w io.Writer) error {
+	s.w = w
+	s.debug("Starting SVG rendering")
+	s.Reset()
+	return nil
 }
 
 // calculateAllColumnWidths computes column widths based on content and merges.
@@ -310,140 +518,14 @@ func (s *SVG) calculateAllColumnWidths() {
 	s.debug("Column widths: %v", s.calculatedColWidths)
 }
 
-// Close finalizes SVG rendering and writes output.
-// Parameter w is the output w.
-// Returns an error if writing fails.
-func (s *SVG) Close() error {
-	s.debug("Finalizing SVG output")
-	s.calculateAllColumnWidths()
-	s.renderBufferedData()
-	if s.numVisualRowsDrawn == 0 && s.maxCols == 0 {
-		fmt.Fprintf(s.w, `<svg xmlns="http://www.w3.org/2000/svg" width="%.2f" height="%.2f"></svg>`, s.config.StrokeWidth*2, s.config.StrokeWidth*2)
-		return nil
+// debug logs a message if debugging is enabled.
+// Parameters include format string and variadic arguments.
+// No return value; appends to trace.
+func (s *SVG) debug(format string, a ...interface{}) {
+	if s.config.Debug {
+		msg := fmt.Sprintf(format, a...)
+		s.trace = append(s.trace, "[SVG] "+msg)
 	}
-	totalWidth := s.config.StrokeWidth
-	if len(s.calculatedColWidths) > 0 {
-		for _, cw := range s.calculatedColWidths {
-			colWidth := cw
-			if colWidth <= 0 {
-				colWidth = s.config.MinColWidth
-			}
-			totalWidth += colWidth + s.config.StrokeWidth
-		}
-	} else if s.maxCols > 0 {
-		for i := 0; i < s.maxCols; i++ {
-			totalWidth += s.config.MinColWidth + s.config.StrokeWidth
-		}
-	} else {
-		totalWidth = s.config.StrokeWidth * 2
-	}
-	totalHeight := s.currentY
-	singleVisualRowHeight := s.config.FontSize*s.config.LineHeightFactor + (2 * s.config.Padding)
-	if s.numVisualRowsDrawn == 0 {
-		if s.maxCols > 0 {
-			totalHeight = s.config.StrokeWidth + singleVisualRowHeight + s.config.StrokeWidth
-		} else {
-			totalHeight = s.config.StrokeWidth * 2
-		}
-	}
-	fmt.Fprintf(s.w, `<svg xmlns="http://www.w3.org/2000/svg" width="%.2f" height="%.2f" font-family="%s" font-size="%.2f">`,
-		totalWidth, totalHeight, html.EscapeString(s.config.FontFamily), s.config.FontSize)
-	fmt.Fprintln(s.w)
-	fmt.Fprintln(s.w, "<style>text { stroke: none; }</style>")
-	if _, err := io.WriteString(s.w, s.svgElements.String()); err != nil {
-		fmt.Fprintln(s.w, `</svg>`)
-		return fmt.Errorf("failed to write SVG elements: %w", err)
-	}
-	if s.maxCols > 0 || s.numVisualRowsDrawn > 0 {
-		fmt.Fprintf(s.w, `  <g class="table-borders" stroke="%s" stroke-width="%.2f" stroke-linecap="square">`,
-			html.EscapeString(s.config.StrokeColor), s.config.StrokeWidth)
-		fmt.Fprintln(s.w)
-		yPos := s.config.StrokeWidth / 2.0
-		borderRowsToDraw := s.numVisualRowsDrawn
-		if borderRowsToDraw == 0 && s.maxCols > 0 {
-			borderRowsToDraw = 1
-		}
-		colX := make([]float64, len(s.calculatedColWidths)+1)
-		colX[0] = s.config.StrokeWidth / 2.0
-		for i, width := range s.calculatedColWidths {
-			colX[i+1] = colX[i] + width + s.config.StrokeWidth
-		}
-		for i := 0; i <= borderRowsToDraw; i++ {
-			// Leave out the segments that would cross a vertically merged cell.
-			// The outer border is always drawn in full.
-			outer := i == 0 || i == borderRowsToDraw
-			for start := 0; start < len(s.calculatedColWidths); {
-				if !outer && s.hGaps[[2]int{i, start}] {
-					start++
-					continue
-				}
-				end := start
-				for end < len(s.calculatedColWidths) && (outer || !s.hGaps[[2]int{i, end}]) {
-					end++
-				}
-				fmt.Fprintf(s.w, `    <line x1="%.2f" y1="%.2f" x2="%.2f" y2="%.2f" />%s`,
-					colX[start], yPos, colX[end], yPos, "\n")
-				start = end
-			}
-			if i < borderRowsToDraw {
-				yPos += singleVisualRowHeight + s.config.StrokeWidth
-			}
-		}
-		xPos := s.config.StrokeWidth / 2.0
-		borderLineStartY := s.config.StrokeWidth / 2.0
-		borderLineEndY := totalHeight - (s.config.StrokeWidth / 2.0)
-		rowStep := singleVisualRowHeight + s.config.StrokeWidth
-		for visualColIdx := 0; visualColIdx <= s.maxCols; visualColIdx++ {
-			// Leave out the segments that would cross a horizontally merged cell.
-			outer := visualColIdx == 0 || visualColIdx == s.maxCols
-			for start := 0; start < borderRowsToDraw; {
-				if !outer && s.vGaps[[2]int{visualColIdx, start}] {
-					start++
-					continue
-				}
-				end := start
-				for end < borderRowsToDraw && (outer || !s.vGaps[[2]int{visualColIdx, end}]) {
-					end++
-				}
-				y1 := borderLineStartY + float64(start)*rowStep
-				y2 := borderLineStartY + float64(end)*rowStep
-				if end == borderRowsToDraw {
-					y2 = borderLineEndY
-				}
-				fmt.Fprintf(s.w, `    <line x1="%.2f" y1="%.2f" x2="%.2f" y2="%.2f" />%s`,
-					xPos, y1, xPos, y2, "\n")
-				start = end
-			}
-			if visualColIdx < s.maxCols {
-				colWidth := s.config.MinColWidth
-				if visualColIdx < len(s.calculatedColWidths) && s.calculatedColWidths[visualColIdx] > 0 {
-					colWidth = s.calculatedColWidths[visualColIdx]
-				}
-				xPos += colWidth + s.config.StrokeWidth
-			}
-		}
-		fmt.Fprintln(s.w, "  </g>")
-	}
-	fmt.Fprintln(s.w, `</svg>`)
-	return nil
-}
-
-// Config returns the renderer's configuration.
-// No parameters are required.
-// Returns a Rendition with border and debug settings.
-func (s *SVG) Config() tw.Rendition {
-	return tw.Rendition{
-		Borders:   tw.Border{Left: tw.On, Right: tw.On, Top: tw.On, Bottom: tw.On},
-		Settings:  tw.Settings{},
-		Streaming: false,
-	}
-}
-
-// Debug returns the renderer's debug trace.
-// No parameters are required.
-// Returns a slice of debug messages.
-func (s *SVG) Debug() []string {
-	return s.trace
 }
 
 // estimateTextWidth estimates text width in SVG units.
@@ -455,18 +537,6 @@ func (s *SVG) Debug() []string {
 func (s *SVG) estimateTextWidth(text string) float64 {
 	displayWidth := float64(twwidth.Width(text))
 	return displayWidth * s.config.FontSize * s.config.ApproxCharWidthFactor
-}
-
-// Footer buffers footer lines for SVG rendering.
-// Parameters include w (w), footers (lines), and ctx (formatting).
-// No return value; stores data for later rendering.
-func (s *SVG) Footer(footers [][]string, ctx tw.Formatting) {
-	s.debug("Buffering %d footer lines", len(footers))
-	for i, line := range footers {
-		currentCtx := ctx
-		currentCtx.IsSubRow = (i > 0)
-		s.storeVisualLine(sectionTypeFooter, line, currentCtx)
-	}
 }
 
 // getSVGAnchorFromTW maps tablewriter alignment to SVG text-anchor.
@@ -484,44 +554,6 @@ func (s *SVG) getSVGAnchorFromTW(align tw.Align) string {
 		return tw.Empty
 	}
 	return tw.Empty
-}
-
-// Header buffers header lines for SVG rendering.
-// Parameters include w (w), headers (lines), and ctx (formatting).
-// No return value; stores data for later rendering.
-func (s *SVG) Header(headers [][]string, ctx tw.Formatting) {
-	s.debug("Buffering %d header lines", len(headers))
-	for i, line := range headers {
-		currentCtx := ctx
-		currentCtx.IsSubRow = i > 0
-		s.storeVisualLine(sectionTypeHeader, line, currentCtx)
-	}
-}
-
-// Line handles border rendering (ignored in SVG renderer).
-// Parameters include w (w) and ctx (formatting).
-// No return value; SVG borders are drawn in Close.
-func (s *SVG) Line(ctx tw.Formatting) {
-	s.debug("Line rendering ignored")
-}
-
-// padLineSVG pads a line to the specified column count.
-// Parameters include line (input strings) and numCols (target length).
-// Returns the padded line with empty strings as needed.
-func padLineSVG(line []string, numCols int) []string {
-	if numCols <= 0 {
-		return []string{}
-	}
-	currentLen := len(line)
-	if currentLen == numCols {
-		return line
-	}
-	if currentLen > numCols {
-		return line[:numCols]
-	}
-	padded := make([]string, numCols)
-	copy(padded, line)
-	return padded
 }
 
 // renderBufferedData renders all buffered lines to SVG elements.
@@ -725,57 +757,6 @@ func (s *SVG) renderVisualLine(visualLineData []string, ctx tw.Formatting, posit
 		currentVisualCellIdx++
 	}
 	s.currentY += singleVisualRowHeight + s.config.StrokeWidth
-}
-
-// Reset clears the renderer's internal state.
-// No parameters are required.
-// No return value; prepares for new rendering.
-func (s *SVG) Reset() {
-	s.debug("Resetting state")
-	s.trace = make([]string, 0, 50)
-	for i := 0; i < 3; i++ {
-		s.allVisualLineData[i] = s.allVisualLineData[i][:0]
-		s.allVisualLineCtx[i] = s.allVisualLineCtx[i][:0]
-	}
-	s.maxCols = 0
-	s.calculatedColWidths = nil
-	s.svgElements.Reset()
-	s.currentY = 0
-	s.dataRowCounter = 0
-	s.vMergeTrack = make(map[int]int)
-	s.numVisualRowsDrawn = 0
-}
-
-// Row buffers a row line for SVG rendering.
-// Parameters include w (w), rowLine (cells), and ctx (formatting).
-// No return value; stores data for later rendering.
-func (s *SVG) Row(rowLine []string, ctx tw.Formatting) {
-	s.debug("Buffering row line, IsSubRow: %v", ctx.IsSubRow)
-	s.storeVisualLine(sectionTypeRow, rowLine, ctx)
-}
-
-func (s *SVG) Logger(logger *ll.Logger) {
-	s.logger = logger.Namespace("svg")
-}
-
-// Start initializes SVG rendering.
-// Parameter w is the output w.
-// Returns nil; prepares internal state.
-func (s *SVG) Start(w io.Writer) error {
-	s.w = w
-	s.debug("Starting SVG rendering")
-	s.Reset()
-	return nil
-}
-
-// debug logs a message if debugging is enabled.
-// Parameters include format string and variadic arguments.
-// No return value; appends to trace.
-func (s *SVG) debug(format string, a ...interface{}) {
-	if s.config.Debug {
-		msg := fmt.Sprintf(format, a...)
-		s.trace = append(s.trace, "[SVG] "+msg)
-	}
 }
 
 // storeVisualLine stores a visual line for rendering.

@@ -10,11 +10,58 @@ import (
 	"unicode"
 )
 
+// ansiColorRegex matches ANSI color escape sequences.
+var ansiColorRegex = regexp.MustCompile(`\x1b\[[0-9;]*m`)
+
+// Regex to remove leading/trailing whitespace from lines AND blank lines for HTML comparison
+var (
+	blankLineRegex      = regexp.MustCompile(`(?m)^\s*\n`)
+	htmlWhitespaceRegex = regexp.MustCompile(`(?m)^\s+|\s+$`)
+)
+
 // mismatch represents a discrepancy between expected and actual output lines in a test.
 type mismatch struct {
 	Line     int    `json:"line"`     // Line number (1-based)
 	Expected string `json:"expected"` // Expected line content and length
 	Got      string `json:"got"`      // Actual line content and length
+}
+
+type Name struct {
+	First string
+	Last  string
+}
+
+// Note: Format() overrides String() if both exist.
+func (n Name) Format() string {
+	return fmt.Sprintf("%s %s", clean(n.First), clean(n.Last))
+}
+
+// this will be ignored since  Format() is present
+func (n Name) String() string {
+	return fmt.Sprintf("%s %s", n.First, n.Last)
+}
+
+// MaskCard masks credit card-like numbers, keeping only the last four digits visible.
+func MaskCard(cells []string) []string {
+	for i, cell := range cells {
+		// Check for card-like numbers (12+ digits, with or without dashes/spaces)
+		if len(cell) >= 12 && (strings.Contains(cell, "-") || len(strings.ReplaceAll(cell, " ", "")) >= 12) {
+			parts := strings.FieldsFunc(cell, func(r rune) bool { return r == '-' || r == ' ' })
+			masked := ""
+			for j, part := range parts {
+				if j < len(parts)-1 {
+					masked += strings.Repeat("*", len(part))
+				} else {
+					masked += part // Keep last 4 digits visible
+				}
+				if j < len(parts)-1 {
+					masked += "-"
+				}
+			}
+			cells[i] = masked
+		}
+	}
+	return cells
 }
 
 // MaskEmail masks email addresses in a slice of strings, replacing all but the first character of the local part with asterisks.
@@ -41,27 +88,79 @@ func MaskPassword(cells []string) []string {
 	return cells
 }
 
-// MaskCard masks credit card-like numbers, keeping only the last four digits visible.
-func MaskCard(cells []string) []string {
-	for i, cell := range cells {
-		// Check for card-like numbers (12+ digits, with or without dashes/spaces)
-		if len(cell) >= 12 && (strings.Contains(cell, "-") || len(strings.ReplaceAll(cell, " ", "")) >= 12) {
-			parts := strings.FieldsFunc(cell, func(r rune) bool { return r == '-' || r == ' ' })
-			masked := ""
-			for j, part := range parts {
-				if j < len(parts)-1 {
-					masked += strings.Repeat("*", len(part))
-				} else {
-					masked += part // Keep last 4 digits visible
-				}
-				if j < len(parts)-1 {
-					masked += "-"
-				}
-			}
-			cells[i] = masked
-		}
+// StripColors removes ANSI color codes from a string.
+func StripColors(s string) string {
+	return ansiColorRegex.ReplaceAllString(s, "")
+}
+
+// clean ensures the first letter is capitalized and the rest are lowercase
+func clean(s string) string {
+	s = strings.TrimSpace(strings.ToLower(s))
+	words := strings.Fields(s)
+	s = strings.Join(words, "")
+
+	if s == "" {
+		return s
 	}
-	return cells
+	// Capitalize the first letter
+	runes := []rune(s)
+	runes[0] = unicode.ToUpper(runes[0])
+	return string(runes)
+}
+
+// A simple diff helper (replace with a proper library if needed)
+func getDiff(expected, actual string) string {
+	expectedLines := strings.Split(expected, "\n")
+	actualLines := strings.Split(actual, "\n")
+	maxLen := max(len(actualLines), len(expectedLines))
+	var diff strings.Builder
+	diff.WriteString("Line | Expected                         | Actual\n")
+	diff.WriteString("-----|----------------------------------|----------------------------------\n")
+	for i := 0; i < maxLen; i++ {
+		eLine := ""
+		if i < len(expectedLines) {
+			eLine = expectedLines[i]
+		}
+		aLine := ""
+		if i < len(actualLines) {
+			aLine = actualLines[i]
+		}
+		marker := " "
+		if eLine != aLine {
+			marker = "!"
+		}
+		diff.WriteString(fmt.Sprintf("%4d %s| %-32s | %-32s\n", i+1, marker, eLine, aLine))
+	}
+	return diff.String()
+}
+
+func getLastContentLine(buf *bytes.Buffer) string {
+	content := buf.String()
+	lines := strings.Split(content, "\n")
+
+	// Search backwards for first non-border, non-empty line
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(lines[i])
+		if line == "" || strings.Contains(line, "─") ||
+			strings.Contains(line, "┌") || strings.Contains(line, "└") {
+			continue
+		}
+		return line
+	}
+	return ""
+}
+
+func normalizeHTMLStrict(s string) string {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	s = strings.ReplaceAll(s, "\n", "") // Remove all newlines
+	s = strings.ReplaceAll(s, "\t", "") // Remove tabs
+
+	// Remove spaces after > and before <, effectively compacting tags
+	s = regexp.MustCompile(`>\s+`).ReplaceAllString(s, ">")
+	s = regexp.MustCompile(`\s+<`).ReplaceAllString(s, "<")
+
+	// Trim overall leading/trailing space that might be left.
+	return strings.TrimSpace(s)
 }
 
 // visualCheck compares rendered output against expected lines, reporting mismatches in a test.
@@ -129,6 +228,35 @@ func visualCheck(t *testing.T, name, output, expected string) bool {
 	return true
 }
 
+// visualCheckCaption (helper function, potentially shared or adapted from your existing visualCheck)
+// Ensure this helper normalizes expected and got strings for reliable comparison
+
+func visualCheckCaption(t *testing.T, testName, got, expected string) bool {
+	t.Helper()
+	normalize := func(s string) string {
+		s = strings.ReplaceAll(s, "\r\n", "\n") // Normalize newlines
+		lines := strings.Split(s, "\n")
+		var trimmedLines []string
+		for _, l := range lines {
+			trimmedLines = append(trimmedLines, strings.TrimSpace(l))
+		}
+		// Join, then trim overall to handle cases where expected might have leading/trailing blank lines
+		// but individual lines should keep their relative structure.
+		return strings.TrimSpace(strings.Join(trimmedLines, "\n"))
+	}
+
+	gotNormalized := normalize(got)
+	expectedNormalized := normalize(expected)
+
+	if gotNormalized != expectedNormalized {
+		// Use a more detailed diff output if available, or just print both.
+		t.Errorf("%s: outputs do not match.\nExpected:\n```\n%s\n```\nGot:\n```\n%s\n```\n---Diff---\n%s",
+			testName, expected, got, getDiff(expectedNormalized, gotNormalized)) // You might need a diff utility
+		return false
+	}
+	return true
+}
+
 // visualCheckHTML compares rendered HTML output against expected lines,
 // trimming whitespace per line and ignoring blank lines.
 func visualCheckHTML(t *testing.T, name, output, expected string) bool {
@@ -185,132 +313,4 @@ func visualCheckHTML(t *testing.T, name, output, expected string) bool {
 	}
 
 	return true
-}
-
-// ansiColorRegex matches ANSI color escape sequences.
-var ansiColorRegex = regexp.MustCompile(`\x1b\[[0-9;]*m`)
-
-// StripColors removes ANSI color codes from a string.
-func StripColors(s string) string {
-	return ansiColorRegex.ReplaceAllString(s, "")
-}
-
-// Regex to remove leading/trailing whitespace from lines AND blank lines for HTML comparison
-var (
-	htmlWhitespaceRegex = regexp.MustCompile(`(?m)^\s+|\s+$`)
-	blankLineRegex      = regexp.MustCompile(`(?m)^\s*\n`)
-)
-
-func normalizeHTMLStrict(s string) string {
-	s = strings.ReplaceAll(s, "\r\n", "\n")
-	s = strings.ReplaceAll(s, "\n", "") // Remove all newlines
-	s = strings.ReplaceAll(s, "\t", "") // Remove tabs
-
-	// Remove spaces after > and before <, effectively compacting tags
-	s = regexp.MustCompile(`>\s+`).ReplaceAllString(s, ">")
-	s = regexp.MustCompile(`\s+<`).ReplaceAllString(s, "<")
-
-	// Trim overall leading/trailing space that might be left.
-	return strings.TrimSpace(s)
-}
-
-// visualCheckCaption (helper function, potentially shared or adapted from your existing visualCheck)
-// Ensure this helper normalizes expected and got strings for reliable comparison
-
-func visualCheckCaption(t *testing.T, testName, got, expected string) bool {
-	t.Helper()
-	normalize := func(s string) string {
-		s = strings.ReplaceAll(s, "\r\n", "\n") // Normalize newlines
-		lines := strings.Split(s, "\n")
-		var trimmedLines []string
-		for _, l := range lines {
-			trimmedLines = append(trimmedLines, strings.TrimSpace(l))
-		}
-		// Join, then trim overall to handle cases where expected might have leading/trailing blank lines
-		// but individual lines should keep their relative structure.
-		return strings.TrimSpace(strings.Join(trimmedLines, "\n"))
-	}
-
-	gotNormalized := normalize(got)
-	expectedNormalized := normalize(expected)
-
-	if gotNormalized != expectedNormalized {
-		// Use a more detailed diff output if available, or just print both.
-		t.Errorf("%s: outputs do not match.\nExpected:\n```\n%s\n```\nGot:\n```\n%s\n```\n---Diff---\n%s",
-			testName, expected, got, getDiff(expectedNormalized, gotNormalized)) // You might need a diff utility
-		return false
-	}
-	return true
-}
-
-// A simple diff helper (replace with a proper library if needed)
-func getDiff(expected, actual string) string {
-	expectedLines := strings.Split(expected, "\n")
-	actualLines := strings.Split(actual, "\n")
-	maxLen := max(len(actualLines), len(expectedLines))
-	var diff strings.Builder
-	diff.WriteString("Line | Expected                         | Actual\n")
-	diff.WriteString("-----|----------------------------------|----------------------------------\n")
-	for i := 0; i < maxLen; i++ {
-		eLine := ""
-		if i < len(expectedLines) {
-			eLine = expectedLines[i]
-		}
-		aLine := ""
-		if i < len(actualLines) {
-			aLine = actualLines[i]
-		}
-		marker := " "
-		if eLine != aLine {
-			marker = "!"
-		}
-		diff.WriteString(fmt.Sprintf("%4d %s| %-32s | %-32s\n", i+1, marker, eLine, aLine))
-	}
-	return diff.String()
-}
-
-func getLastContentLine(buf *bytes.Buffer) string {
-	content := buf.String()
-	lines := strings.Split(content, "\n")
-
-	// Search backwards for first non-border, non-empty line
-	for i := len(lines) - 1; i >= 0; i-- {
-		line := strings.TrimSpace(lines[i])
-		if line == "" || strings.Contains(line, "─") ||
-			strings.Contains(line, "┌") || strings.Contains(line, "└") {
-			continue
-		}
-		return line
-	}
-	return ""
-}
-
-type Name struct {
-	First string
-	Last  string
-}
-
-// this will be ignored since  Format() is present
-func (n Name) String() string {
-	return fmt.Sprintf("%s %s", n.First, n.Last)
-}
-
-// Note: Format() overrides String() if both exist.
-func (n Name) Format() string {
-	return fmt.Sprintf("%s %s", clean(n.First), clean(n.Last))
-}
-
-// clean ensures the first letter is capitalized and the rest are lowercase
-func clean(s string) string {
-	s = strings.TrimSpace(strings.ToLower(s))
-	words := strings.Fields(s)
-	s = strings.Join(words, "")
-
-	if s == "" {
-		return s
-	}
-	// Capitalize the first letter
-	runes := []rune(s)
-	runes[0] = unicode.ToUpper(runes[0])
-	return string(runes)
 }

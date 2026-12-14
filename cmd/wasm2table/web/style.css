@@ -1,0 +1,898 @@
+:root {
+    --primary: #0366d6;
+    --primary-light: #2188ff;
+    --text: #24292e;
+    --text-light: #586069;
+    --border: #e1e4e8;
+    --bg: #f6f8fa;
+    --editor-bg: #ffffff;
+    --line-numbers: #959da5;
+    --highlight: #f6f8fa;
+    --header-bg: #f6f8fa;
+    --footer-bg: #ffffff;
+}
+
+.dark-mode {
+    --primary: #58a6ff;
+    --primary-light: #79c0ff;
+    --text: #e6edf3;
+    --text-light: #7d8590;
+    --border: #30363d;
+    --bg: #0d1117;
+    --editor-bg: #161b22;
+    --line-numbers: #484f58;
+    --highlight: #21262d;
+    --header-bg: #161b22;
+    --footer-bg: #0d1117;
+}
+
+* {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+}
+
+body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+    line-height: 1.5;
+    color: var(--text);
+    background-color: var(--bg);
+    padding: 16px;
+    transition: background-color 0.3s, color 0.3s;
+}
+
+.container {
+    max-width: 1200px;
+    margin: 0 auto;
+    background-color: var(--editor-bg);
+    border-radius: 8px;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+    overflow: hidden;
+}
+
+header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 16px 24px;
+    background-color: var(--header-bg);
+    border-bottom: 1px solid var(--border);
+}
+
+h1 {
+    font-size: 20px;
+    font-weight: 600;
+    color: var(--text);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+h1 i {
+    color: var(--primary);
+}
+
+.header-controls {
+    display: flex;
+    gap: 8px;
+}
+
+.icon-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background-color: transparent;
+    color: var(--text-light);
+    cursor: pointer;
+    font-size: 14px;
+    transition: all 0.2s;
+}
+
+.icon-btn:hover {
+    background-color: var(--highlight);
+    color: var(--text);
+    border-color: var(--primary-light);
+}
+
+.editor-container {
+    display: flex;
+    height: 500px;
+}
+
+.editor-wrapper {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    border-right: 1px solid var(--border);
+}
+
+.editor-wrapper:last-child {
+    border-right: none;
+}
+
+.editor-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 8px 16px;
+    background-color: var(--header-bg);
+    color: var(--text-light);
+    font-size: 14px;
+    font-weight: 500;
+    border-bottom: 1px solid var(--border);
+}
+
+.editor-header .line-count {
+    font-size: 12px;
+    color: var(--text-light);
+    margin-left: 8px;
+}
+
+.editor-actions {
+    display: flex;
+    gap: 4px;
+}
+
+.code-editor {
+    position: relative;
+    overflow: hidden;
+    flex: 1;
+    background-color: var(--editor-bg);
+    color: var(--text);
+    font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
+    font-size: 13px;
+    line-height: 1.5;
+    height: 100%;
+}
+
+.line-numbers {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 40px;
+    height: 100%;
+    padding: 8px 4px;
+    text-align: right;
+    color: var(--line-numbers);
+    background-color: var(--header-bg);
+    border-right: 1px solid var(--border);
+    user-select: none;
+    overflow: hidden;
+    z-index: 1;
+}
+
+.line-number {
+    padding-right: 8px;
+    line-height: 1.5;
+    min-height: 20px;
+}
+
+textarea {
+    position: absolute;
+    top: 0;
+    left: 40px;
+    width: calc(100% - 40px);
+    height: 100%;
+    padding: 8px;
+    border: none;
+    resize: none;
+    font-family: inherit;
+    font-size: inherit;
+    line-height: inherit;
+    background-color: transparent;
+    color: rgba(0, 0, 0, 0.3);
+    caret-color: var(--text);
+    outline: none;
+    white-space: pre;
+    overflow-y: auto;
+    tab-size: 4;
+    z-index: 2;
+}
+
+.dark-mode textarea {
+    color: rgba(255, 255, 255, 0.3);
+}
+
+.highlight {
+    position: absolute;
+    top: 0;
+    left: 40px;
+    width: calc(100% - 40px);
+    height: 100%;
+    overflow: hidden;
+    white-space: pre;
+    pointer-events: none;
+    z-index: 1;
+    color: var(--text);
+    font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
+    font-size: 13px;
+    line-height: 1.5;
+    tab-size: 4;
+    padding: 8px;
+}
+
+.highlight br {
+    display: block;
+    content: '';
+    margin-bottom: 1.5em;
+}
+
+
+.highlight pre {
+    margin: 0;
+    padding: 0;
+}
+
+.footer {
+    padding: 16px;
+    background-color: var(--footer-bg);
+    border-top: 1px solid var(--border);
+}
+
+.options-panel {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 24px;
+    padding: 16px;
+    border-radius: 8px;
+    margin: 16px 0;
+    background-color: var(--editor-bg);
+    border: 1px solid var(--border);
+}
+
+.options-group {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 16px;
+}
+
+.options-group h3 {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text-light);
+    margin-right: 8px;
+}
+
+.option {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 14px;
+    color: var(--text);
+    position: relative;
+    cursor: help;
+}
+
+.option:hover::after {
+    content: attr(data-tooltip);
+    position: absolute;
+    left: 100%;
+    top: 50%;
+    transform: translateY(-50%);
+    background-color: var(--text);
+    color: var(--editor-bg);
+    padding: 4px 8px;
+    border-radius: 4px;
+    font-size: 12px;
+    white-space: nowrap;
+    z-index: 10;
+    margin-left: 8px;
+}
+
+.option input[type="text"] {
+    padding: 4px 8px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    font-size: 13px;
+    background-color: var(--editor-bg);
+    color: var(--text);
+    width: 120px;
+    transition: all 0.2s;
+}
+
+.option input[type="text"]:focus {
+    border-color: var(--primary);
+    outline: none;
+    box-shadow: 0 0 0 2px rgba(3, 102, 214, 0.2);
+}
+
+.option input[type="checkbox"] {
+    width: 16px;
+    height: 16px;
+    accent-color: var(--primary);
+}
+
+.action-buttons {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.realtime-option {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: 8px;
+}
+
+.realtime-option input {
+    display: none;
+}
+
+.realtime-option i {
+    color: var(--text-light);
+    cursor: pointer;
+}
+
+.realtime-option input:checked + i {
+    color: var(--primary);
+}
+
+.copy-btn, .paste-btn {
+    padding: 4px;
+    border: none;
+    background: transparent;
+    color: var(--text-light);
+    width: 24px;
+    height: 24px;
+}
+
+.copy-btn:hover, .paste-btn:hover {
+    color: var(--primary);
+    background: transparent;
+}
+
+@media (max-width: 768px) {
+    .editor-container {
+        flex-direction: column;
+        height: auto;
+    }
+
+    .editor-wrapper {
+        border-right: none;
+        border-bottom: 1px solid var(--border);
+        height: 400px;
+    }
+
+    .options-panel {
+        flex-direction: column;
+        gap: 16px;
+        align-items: flex-start;
+    }
+
+    .action-buttons {
+        width: 100%;
+        justify-content: flex-end;
+    }
+}
+
+[data-tooltip] {
+    position: relative;
+}
+
+[data-tooltip]:hover::after {
+    content: attr(data-tooltip);
+    position: absolute;
+    bottom: 100%;
+    left: 50%;
+    transform: translateX(-50%);
+    background-color: var(--text);
+    color: var(--editor-bg);
+    padding: 4px 8px;
+    border-radius: 4px;
+    font-size: 12px;
+    white-space: nowrap;
+    z-index: 10;
+    margin-bottom: 5px;
+}
+
+.footer-message {
+    text-align: center;
+    padding: 12px;
+    font-size: 12px;
+    color: var(--text-light);
+    border-top: 1px solid var(--border);
+    margin-top: 16px;
+}
+
+.footer-message i {
+    color: #e74c3c;
+}
+
+.option select {
+    padding: 4px 8px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    font-size: 13px;
+    background-color: var(--editor-bg);
+    color: var(--text);
+    min-width: 120px;
+    transition: all 0.2s;
+}
+
+.option select:focus {
+    border-color: var(--primary);
+    outline: none;
+    box-shadow: 0 0 0 2px rgba(3, 102, 214, 0.2);
+}
+
+
+
+
+/* --- Compact, Aligned Options Panel --- */
+.options-panel {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 16px;
+    padding: 12px;
+    margin-bottom: 0; /* Remove extra bottom spacing */
+    background-color: var(--editor-bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+}
+
+/* Options Grid: left-align content, reduce space */
+.options-grid {
+    flex-wrap: wrap;
+    flex: 1;
+    margin: 0;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 20px;
+}
+
+/* Group each block of options */
+.options-group {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    text-align: left;
+}
+
+/* Minor heading styling */
+.options-group h3 {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text-light);
+}
+
+/* Single-row option items */
+.option {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 14px;
+    color: var(--text);
+    text-align: left; /* Ensures left alignment of labels & text */
+}
+
+/* Checkboxes sized to match text comfortably */
+.option input[type="checkbox"] {
+    width: 14px;
+    height: 14px;
+    accent-color: var(--primary);
+}
+
+/* Text fields kept minimal and tidy */
+.option input[type="text"] {
+    padding: 4px 8px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background-color: var(--editor-bg);
+    color: var(--text);
+    font-size: 13px;
+    min-width: 100px;
+    transition: border-color 0.2s, box-shadow 0.2s;
+}
+.option input[type="text"]:focus {
+    border-color: var(--primary);
+    box-shadow: 0 0 0 2px rgba(3, 102, 214, 0.2);
+    outline: none;
+}
+
+/* --- Modern Styled Select Box --- */
+.option select {
+    -moz-appearance: none;
+    -webkit-appearance: none;
+    appearance: none;
+    padding: 4px 28px 4px 8px; /* extra right padding for arrow */
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background-color: var(--editor-bg);
+    color: var(--text);
+    font-size: 13px;
+    cursor: pointer;
+    transition: border-color 0.2s, box-shadow 0.2s;
+    background-image:
+            linear-gradient(45deg, transparent 50%, var(--text-light) 50%),
+            linear-gradient(135deg, var(--text-light) 50%, transparent 50%),
+            linear-gradient(to right, var(--editor-bg), var(--editor-bg));
+    background-position:
+            calc(100% - 20px) calc(50% - 2px),
+            calc(100% - 15px) calc(50% - 2px),
+            100% 0;
+    background-size: 5px 5px,
+    5px 5px,
+    2.5em 2.5em;
+    background-repeat: no-repeat;
+}
+.option select:focus {
+    border-color: var(--primary);
+    box-shadow: 0 0 0 2px rgba(3, 102, 214, 0.2);
+    outline: none;
+}
+
+/* --- Action Buttons aligned closer to content --- */
+.actions-bar {
+    margin-left: auto; /* pushes to the right */
+    margin-top: 0;     /* remove extra space above buttons */
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+/* Buttons: smaller with subtle hover */
+.actions-bar .btn {
+    padding: 6px 12px;
+    border: none;
+    border-radius: 4px;
+    background-color: var(--primary-light);
+    color: #fff;
+    cursor: pointer;
+    font-size: 13px;
+    transition: background-color 0.2s, box-shadow 0.2s;
+}
+.actions-bar .btn:hover {
+    background-color: var(--primary);
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+}
+
+/* --- Responsive: stack items for small screens --- */
+@media (max-width: 768px) {
+    .options-panel {
+        flex-direction: column;
+    }
+    .actions-bar {
+        margin-left: 0;
+        justify-content: flex-start;
+    }
+}
+
+
+
+
+
+.options-panel {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 12px 16px;
+    background-color: var(--footer-bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+    transition: background-color 0.3s, border-color 0.3s;
+}
+
+/* Options Grid: Organized layout */
+.options-grid {
+    display: flex;
+    flex-wrap: wrap;
+    flex: 1;
+    gap: 16px;
+}
+
+/* Options Group: Clean vertical stacks */
+.options-group {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 160px;
+}
+
+/* Headings: Subtle and aligned */
+.options-group h3 {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text-light);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.options-group h3 i {
+    color: var(--primary);
+    font-size: 14px;
+}
+
+/* Option Items: Consistent and clear */
+.option {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    color: var(--text);
+}
+
+/* Checkboxes: Modern and interactive */
+.option input[type="checkbox"] {
+    width: 16px;
+    height: 16px;
+    accent-color: var(--primary);
+    border-radius: 3px;
+    cursor: pointer;
+    transition: transform 0.2s;
+}
+
+.option input[type="checkbox"]:hover {
+    transform: scale(1.1);
+}
+
+/* Text Inputs: Minimal and focused */
+.option input[type="text"] {
+    padding: 5px 10px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background-color: var(--editor-bg);
+    color: var(--text);
+    font-size: 13px;
+    width: 120px;
+    transition: border-color 0.2s, box-shadow 0.2s, background-color 0.3s;
+}
+
+.option input[type="text"]:focus {
+    border-color: var(--primary);
+    box-shadow: 0 0 0 2px rgba(3, 102, 214, 0.15);
+    outline: none;
+}
+
+/* Select Boxes: Custom and polished */
+.option select {
+    -moz-appearance: none;
+    -webkit-appearance: none;
+    appearance: none;
+    padding: 5px 28px 5px 10px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background-color: var(--editor-bg);
+    color: var(--text);
+    font-size: 13px;
+    width: 120px;
+    cursor: pointer;
+    transition: border-color 0.2s, box-shadow 0.2s, background-color 0.3s;
+    background-image:
+            linear-gradient(45deg, transparent 50%, var(--text-light) 50%),
+            linear-gradient(135deg, var(--text-light) 50%, transparent 50%);
+    background-position:
+            calc(100% - 20px) calc(50% + 1px),
+            calc(100% - 15px) calc(50% + 1px);
+    background-size:
+            5px 5px,
+            5px 5px;
+    background-repeat: no-repeat;
+}
+
+.option select:focus {
+    border-color: var(--primary);
+    box-shadow: 0 0 0 2px rgba(3, 102, 214, 0.15);
+    outline: none;
+}
+
+.option select:hover {
+    background-color: var(--highlight);
+}
+
+/* Setting Rows: Aligned labels and inputs */
+.setting-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.setting-row label {
+    font-size: 13px;
+    color: var(--text);
+    min-width: 80px;
+}
+
+/* Actions Bar: Right-aligned controls */
+.actions-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-left: auto;
+    padding: 4px 0;
+}
+
+/* Realtime Toggle: Stylish and interactive */
+.realtime-option {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    color: var(--text);
+}
+
+.realtime-option input {
+    display: none;
+}
+
+.realtime-option i {
+    color: var(--text-light);
+    font-size: 14px;
+    transition: color 0.2s, transform 0.2s;
+}
+
+.realtime-option input:checked + i {
+    color: var(--primary);
+    transform: scale(1.1);
+}
+
+.realtime-option:hover i {
+    color: var(--primary-light);
+}
+
+/* Buttons: Polished and consistent */
+.actions-bar .btn {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 14px;
+    border: none;
+    border-radius: 4px;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 0.2s, box-shadow 0.2s, transform 0.1s;
+}
+
+.actions-bar .btn-clear {
+    background-color: var(--text-light);
+    color: var(--editor-bg);
+}
+
+.actions-bar .btn-clear:hover {
+    background-color: var(--text);
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+    transform: translateY(-1px);
+}
+
+.actions-bar .btn-convert {
+    background-color: var(--primary);
+    color: #ffffff;
+}
+
+.actions-bar .btn-convert:hover {
+    background-color: var(--primary-light);
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+    transform: translateY(-1px);
+}
+
+/* Responsive Design */
+@media (max-width: 768px) {
+    .options-panel {
+        flex-direction: column;
+        padding: 12px;
+    }
+
+    .options-grid {
+        flex-direction: column;
+        gap: 12px;
+    }
+
+    .options-group {
+        width: 100%;
+        min-width: unset;
+    }
+
+    .actions-bar {
+        margin-left: 0;
+        width: 100%;
+        justify-content: flex-start;
+    }
+
+    .setting-row {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 4px;
+    }
+
+    .setting-row label {
+        min-width: unset;
+    }
+
+    .option input[type="text"],
+    .option select {
+        width: 100%;
+    }
+}
+
+
+
+/* Update button styles */
+.btn {
+    padding: 8px 16px;
+    border-radius: 6px;
+    font-weight: 500;
+    transition: all 0.2s ease;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.btn-convert {
+    background-color: var(--primary);
+    color: white;
+    box-shadow: 0 2px 4px rgba(3, 102, 214, 0.2);
+}
+
+.btn-convert:hover {
+    background-color: var(--primary-light);
+    transform: translateY(-1px);
+    box-shadow: 0 4px 8px rgba(3, 102, 214, 0.3);
+}
+
+.btn-clear {
+    background-color: var(--highlight);
+    color: var(--text-light);
+}
+
+.btn-clear:hover {
+    background-color: var(--border);
+    color: var(--text);
+}
+
+/* Keep checkbox rows aligned on the same left edge. */
+.options-group {
+    align-items: stretch;
+}
+
+.option {
+    width: 100%;
+    line-height: 1.4;
+}
+
+.option input[type="checkbox"] {
+    flex: 0 0 auto;
+    margin: 0;
+}
+
+.status-text {
+    margin-right: 12px;
+    color: var(--text-light);
+    font-size: 12px;
+    white-space: nowrap;
+}
+
+.status-text.is-busy {
+    color: var(--primary);
+}
+
+.status-text.is-error {
+    color: #dc2626;
+}
+
+.status-text.is-ready {
+    color: var(--text-light);
+}
+
+.actions-bar .btn:disabled,
+.btn:disabled {
+    opacity: 0.65;
+    cursor: wait;
+    transform: none;
+    box-shadow: none;
+}

@@ -9,6 +9,15 @@ import (
 // This includes evictions during Purge or Resize operations.
 type EvictCallback[K comparable, V any] func(key K, value V)
 
+// entry represents a single item in the LRU linked list.
+// It holds the key, value, and pointers to prev/next entries.
+type entry[K comparable, V any] struct {
+	key   K
+	value V
+	prev  *entry[K, V]
+	next  *entry[K, V]
+}
+
 // LRU is a thread-safe, generic LRU cache with a fixed size.
 // It has zero dependencies, high performance, and full features.
 type LRU[K comparable, V any] struct {
@@ -21,15 +30,6 @@ type LRU[K comparable, V any] struct {
 	mu     sync.Mutex
 	hits   atomic.Int64
 	misses atomic.Int64
-}
-
-// entry represents a single item in the LRU linked list.
-// It holds the key, value, and pointers to prev/next entries.
-type entry[K comparable, V any] struct {
-	key   K
-	value V
-	prev  *entry[K, V]
-	next  *entry[K, V]
 }
 
 // NewLRU creates a new LRU cache with the given size.
@@ -54,6 +54,63 @@ func NewLRUEvict[K comparable, V any](size int, onEvict EvictCallback[K, V]) *LR
 		items:   make(map[K]*entry[K, V], size),
 		onEvict: onEvict,
 	}
+}
+
+// Add inserts or updates a key-value pair.
+// Evicts the oldest if cache is full.
+// Returns true if an eviction occurred.
+func (c *LRU[K, V]) Add(key K, value V) (evicted bool) {
+	if c == nil || c.size <= 0 {
+		return false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if e, ok := c.items[key]; ok {
+		e.value = value
+		c.moveToFront(e)
+		return false
+	}
+
+	if len(c.items) >= c.size {
+		c.removeOldest()
+		evicted = true
+	}
+
+	e := &entry[K, V]{key: key, value: value}
+	c.addToFront(e)
+	c.items[key] = e
+	return evicted
+}
+
+// Cap returns the maximum capacity of the cache.
+func (c *LRU[K, V]) Cap() int {
+	if c == nil {
+		return 0
+	}
+	return c.size
+}
+
+// Get retrieves a value by key if it exists.
+// Returns the value and true if found, else zero and false.
+// Updates the entry to most recently used.
+func (c *LRU[K, V]) Get(key K) (V, bool) {
+	if c == nil || c.size <= 0 {
+		var zero V
+		return zero, false
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	e, ok := c.items[key]
+	if !ok {
+		c.misses.Add(1)
+		var zero V
+		return zero, false
+	}
+	c.hits.Add(1)
+	c.moveToFront(e)
+	return e.value, true
 }
 
 // GetOrCompute retrieves a value or computes it if missing.
@@ -93,71 +150,30 @@ func (c *LRU[K, V]) GetOrCompute(key K, compute func() V) V {
 	return value
 }
 
-// Get retrieves a value by key if it exists.
-// Returns the value and true if found, else zero and false.
-// Updates the entry to most recently used.
-func (c *LRU[K, V]) Get(key K) (V, bool) {
-	if c == nil || c.size <= 0 {
-		var zero V
-		return zero, false
+// HitRate returns the cache hit ratio (0.0 to 1.0).
+// Based on hits / (hits + misses).
+func (c *LRU[K, V]) HitRate() float64 {
+	if c == nil {
+		return 0
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	e, ok := c.items[key]
-	if !ok {
-		c.misses.Add(1)
-		var zero V
-		return zero, false
+	h := c.hits.Load()
+	m := c.misses.Load()
+	total := h + m
+	if total == 0 {
+		return 0.0
 	}
-	c.hits.Add(1)
-	c.moveToFront(e)
-	return e.value, true
+	return float64(h) / float64(total)
 }
 
-// Add inserts or updates a key-value pair.
-// Evicts the oldest if cache is full.
-// Returns true if an eviction occurred.
-func (c *LRU[K, V]) Add(key K, value V) (evicted bool) {
+// Len returns the current number of items in the cache.
+func (c *LRU[K, V]) Len() int {
 	if c == nil || c.size <= 0 {
-		return false
+		return 0
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	if e, ok := c.items[key]; ok {
-		e.value = value
-		c.moveToFront(e)
-		return false
-	}
-
-	if len(c.items) >= c.size {
-		c.removeOldest()
-		evicted = true
-	}
-
-	e := &entry[K, V]{key: key, value: value}
-	c.addToFront(e)
-	c.items[key] = e
-	return evicted
-}
-
-// Remove deletes a key from the cache.
-// Returns true if the key was found and removed.
-func (c *LRU[K, V]) Remove(key K) bool {
-	if c == nil || c.size <= 0 {
-		return false
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	e, ok := c.items[key]
-	if !ok {
-		return false
-	}
-	c.removeNode(e)
-	delete(c.items, key)
-	return true
+	n := len(c.items)
+	c.mu.Unlock()
+	return n
 }
 
 // Purge clears all entries from the cache.
@@ -181,38 +197,22 @@ func (c *LRU[K, V]) Purge() {
 	c.mu.Unlock()
 }
 
-// Len returns the current number of items in the cache.
-func (c *LRU[K, V]) Len() int {
+// Remove deletes a key from the cache.
+// Returns true if the key was found and removed.
+func (c *LRU[K, V]) Remove(key K) bool {
 	if c == nil || c.size <= 0 {
-		return 0
+		return false
 	}
 	c.mu.Lock()
-	n := len(c.items)
-	c.mu.Unlock()
-	return n
-}
+	defer c.mu.Unlock()
 
-// Cap returns the maximum capacity of the cache.
-func (c *LRU[K, V]) Cap() int {
-	if c == nil {
-		return 0
+	e, ok := c.items[key]
+	if !ok {
+		return false
 	}
-	return c.size
-}
-
-// HitRate returns the cache hit ratio (0.0 to 1.0).
-// Based on hits / (hits + misses).
-func (c *LRU[K, V]) HitRate() float64 {
-	if c == nil {
-		return 0
-	}
-	h := c.hits.Load()
-	m := c.misses.Load()
-	total := h + m
-	if total == 0 {
-		return 0.0
-	}
-	return float64(h) / float64(total)
+	c.removeNode(e)
+	delete(c.items, key)
+	return true
 }
 
 // RemoveOldest removes and returns the least recently used item.
@@ -236,15 +236,6 @@ func (c *LRU[K, V]) RemoveOldest() (key K, value V, ok bool) {
 	return key, value, true
 }
 
-// moveToFront moves an entry to the front (MRU position).
-func (c *LRU[K, V]) moveToFront(e *entry[K, V]) {
-	if c.head == e {
-		return
-	}
-	c.removeNode(e)
-	c.addToFront(e)
-}
-
 // addToFront adds an entry to the front of the list.
 func (c *LRU[K, V]) addToFront(e *entry[K, V]) {
 	e.prev = nil
@@ -257,6 +248,15 @@ func (c *LRU[K, V]) addToFront(e *entry[K, V]) {
 		c.tail = e
 	}
 
+}
+
+// moveToFront moves an entry to the front (MRU position).
+func (c *LRU[K, V]) moveToFront(e *entry[K, V]) {
+	if c.head == e {
+		return
+	}
+	c.removeNode(e)
+	c.addToFront(e)
 }
 
 // removeNode removes an entry from the linked list.

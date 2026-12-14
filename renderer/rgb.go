@@ -14,37 +14,18 @@ import (
 // them here. This lets RGB colors be emitted through the already vendored
 // fatih/color version, without requiring a newer release of that dependency.
 const (
-	fgTrueColor   color.Attribute = 38 // select foreground color
 	bgTrueColor   color.Attribute = 48 // select background color
+	fgTrueColor   color.Attribute = 38 // select foreground color
 	trueColorMode color.Attribute = 2  // "2" selects the 24-bit RGB sub-mode
 )
 
-// clampRGBComponent constrains a single color channel to the valid 0-255 range
-// so out-of-range values produce a usable color instead of a malformed escape
-// sequence.
-func clampRGBComponent(v int) color.Attribute {
-	switch {
-	case v < 0:
-		return 0
-	case v > 255:
-		return 255
-	default:
-		return color.Attribute(v)
+// BgHex behaves like Hex but returns background Colors.
+func BgHex(s string) (Colors, error) {
+	r, g, b, err := parseHexColor(s)
+	if err != nil {
+		return nil, err
 	}
-}
-
-// RGB returns foreground Colors for a 24-bit ("true color") value. Each of r, g
-// and b is a channel in the range 0-255; values outside that range are clamped.
-//
-// The result is a plain Colors slice, so it can be used anywhere Colors are
-// accepted and combined with regular attributes via append, for example:
-//
-//	Tint{FG: append(renderer.RGB(255, 128, 0), color.Bold)}
-//
-// Terminals that do not support 24-bit color may ignore or approximate the
-// sequence.
-func RGB(r, g, b int) Colors {
-	return Colors{fgTrueColor, trueColorMode, clampRGBComponent(r), clampRGBComponent(g), clampRGBComponent(b)}
+	return BgRGB(r, g, b), nil
 }
 
 // BgRGB returns background Colors for a 24-bit ("true color") value. It behaves
@@ -65,13 +46,32 @@ func Hex(s string) (Colors, error) {
 	return RGB(r, g, b), nil
 }
 
-// BgHex behaves like Hex but returns background Colors.
-func BgHex(s string) (Colors, error) {
-	r, g, b, err := parseHexColor(s)
-	if err != nil {
-		return nil, err
+// RGB returns foreground Colors for a 24-bit ("true color") value. Each of r, g
+// and b is a channel in the range 0-255; values outside that range are clamped.
+//
+// The result is a plain Colors slice, so it can be used anywhere Colors are
+// accepted and combined with regular attributes via append, for example:
+//
+//	Tint{FG: append(renderer.RGB(255, 128, 0), color.Bold)}
+//
+// Terminals that do not support 24-bit color may ignore or approximate the
+// sequence.
+func RGB(r, g, b int) Colors {
+	return Colors{fgTrueColor, trueColorMode, clampRGBComponent(r), clampRGBComponent(g), clampRGBComponent(b)}
+}
+
+// clampRGBComponent constrains a single color channel to the valid 0-255 range
+// so out-of-range values produce a usable color instead of a malformed escape
+// sequence.
+func clampRGBComponent(v int) color.Attribute {
+	switch {
+	case v < 0:
+		return 0
+	case v > 255:
+		return 255
+	default:
+		return color.Attribute(v)
 	}
-	return BgRGB(r, g, b), nil
 }
 
 // parseHexColor decodes a "#RGB" or "#RRGGBB" color (the leading '#' is

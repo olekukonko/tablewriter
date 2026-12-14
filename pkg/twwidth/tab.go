@@ -9,20 +9,25 @@ import (
 	"sync"
 )
 
+const (
+	TabString       Tab = '\t'
+	TabWidthDefault     = 8
+)
+
+var (
+	globalTab     *Tabinal
+	globalTabOnce sync.Once
+)
+
 type Tab rune
 
-const (
-	TabWidthDefault     = 8
-	TabString       Tab = '\t'
-)
+func (t Tab) Byte() byte {
+	return byte(t)
+}
 
 // IsTab returns true if t equals the default tab.
 func (t Tab) IsTab() bool {
 	return t == TabString
-}
-
-func (t Tab) Byte() byte {
-	return byte(t)
 }
 
 func (t Tab) Rune() rune {
@@ -33,19 +38,21 @@ func (t Tab) String() string {
 	return string(t)
 }
 
-// IsTab returns true if r is a tab rune.
-func IsTab(r rune) bool {
-	return r == TabString.Rune()
-}
-
 type Tabinal struct {
 	once  sync.Once
 	width int
 	mu    sync.RWMutex
 }
 
-func (t *Tabinal) String() string {
-	return TabString.String()
+// SetWidth sets the tab width if valid (1–32).
+func (t *Tabinal) SetWidth(w int) {
+	if w <= 0 || w > 32 {
+		return
+	}
+	t.once.Do(t.init)
+	t.mu.Lock()
+	t.width = w
+	t.mu.Unlock()
 }
 
 // Size returns the current tab width, default if unset.
@@ -62,22 +69,8 @@ func (t *Tabinal) Size() int {
 	return w
 }
 
-// SetWidth sets the tab width if valid (1–32).
-func (t *Tabinal) SetWidth(w int) {
-	if w <= 0 || w > 32 {
-		return
-	}
-	t.once.Do(t.init)
-	t.mu.Lock()
-	t.width = w
-	t.mu.Unlock()
-}
-
-func (t *Tabinal) init() {
-	w := t.detect()
-	t.mu.Lock()
-	t.width = w
-	t.mu.Unlock()
+func (t *Tabinal) String() string {
+	return TabString.String()
 }
 
 // detect determines tab width using env, editorconfig, project, or term.
@@ -103,6 +96,49 @@ func (t *Tabinal) detect() int {
 	return 0
 }
 
+func (t *Tabinal) init() {
+	w := t.detect()
+	t.mu.Lock()
+	t.width = w
+	t.mu.Unlock()
+}
+
+// IsTab returns true if r is a tab rune.
+func IsTab(r rune) bool {
+	return r == TabString.Rune()
+}
+
+// SetTabWidth sets the global tab width.
+func SetTabWidth(w int) {
+	TabInstance().SetWidth(w)
+	mu.Lock()
+	defer mu.Unlock()
+	widthCache.Purge() // Clear cache because widths might change
+}
+
+// TabInstance returns the singleton Tabinal.
+func TabInstance() *Tabinal {
+	globalTabOnce.Do(func() {
+		globalTab = &Tabinal{}
+	})
+	return globalTab
+}
+
+// TabWidth returns the detected global tab width.
+func TabWidth() int {
+	return TabInstance().Size()
+}
+
+func clamp(w int) int {
+	if w <= 0 {
+		return 0
+	}
+	if w > 32 {
+		return 32
+	}
+	return w
+}
+
 func editorConfigTabWidth() int {
 	dir, err := os.Getwd()
 	if err != nil {
@@ -121,6 +157,12 @@ func editorConfigTabWidth() int {
 		dir = parent
 	}
 	return 0
+}
+
+func envInt(k string) int {
+	v := os.Getenv(k)
+	w, _ := strconv.Atoi(v)
+	return w
 }
 
 // parseEditorConfig reads tab_width or indent_size from a file.
@@ -247,46 +289,4 @@ func termHeuristic() int {
 	}
 
 	return 0
-}
-
-func clamp(w int) int {
-	if w <= 0 {
-		return 0
-	}
-	if w > 32 {
-		return 32
-	}
-	return w
-}
-
-var (
-	globalTab     *Tabinal
-	globalTabOnce sync.Once
-)
-
-// TabInstance returns the singleton Tabinal.
-func TabInstance() *Tabinal {
-	globalTabOnce.Do(func() {
-		globalTab = &Tabinal{}
-	})
-	return globalTab
-}
-
-// TabWidth returns the detected global tab width.
-func TabWidth() int {
-	return TabInstance().Size()
-}
-
-// SetTabWidth sets the global tab width.
-func SetTabWidth(w int) {
-	TabInstance().SetWidth(w)
-	mu.Lock()
-	defer mu.Unlock()
-	widthCache.Purge() // Clear cache because widths might change
-}
-
-func envInt(k string) int {
-	v := os.Getenv(k)
-	w, _ := strconv.Atoi(v)
-	return w
 }

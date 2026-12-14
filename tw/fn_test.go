@@ -3,50 +3,9 @@ package tw
 import (
 	"reflect"
 	"testing"
-)
 
-func TestSplitCase(t *testing.T) {
-	tests := []struct {
-		input    string
-		expected []string
-	}{
-		{
-			input:    "",
-			expected: []string{},
-		},
-		{
-			input:    "snake_Case",
-			expected: []string{"snake", "Case"},
-		},
-		{
-			input:    "PascalCase",
-			expected: []string{"Pascal", "Case"},
-		},
-		{
-			input:    "camelCase",
-			expected: []string{"camel", "Case"},
-		},
-		{
-			input:    "_snake_CasePascalCase_camelCase123",
-			expected: []string{"snake", "Case", "Pascal", "Case", "camel", "Case", "123"},
-		},
-		{
-			input:    "ㅤ",
-			expected: []string{"ㅤ"},
-		},
-		{
-			input:    " \r\n\t",
-			expected: []string{},
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.input, func(t *testing.T) {
-			if output := SplitCamelCase(tt.input); !reflect.DeepEqual(output, tt.expected) {
-				t.Errorf("SplitCamelCase(%q) = %v, want %v", tt.input, output, tt.expected)
-			}
-		})
-	}
-}
+	"github.com/olekukonko/tablewriter/pkg/twwidth"
+)
 
 func TestBreakPoint(t *testing.T) {
 	tests := []struct {
@@ -112,8 +71,8 @@ func TestBreakPoint(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if output := BreakPoint(tt.input, tt.limit); output != tt.expected {
-				t.Errorf("BreakPoint(%q, %d) = %d, want %d", tt.input, tt.limit, output, tt.expected)
+			if output := twwidth.BreakPoint(tt.input, tt.limit); output != tt.expected {
+				t.Errorf("twwidth.BreakPoint(%q, %d) = %d, want %d", tt.input, tt.limit, output, tt.expected)
 			}
 		})
 	}
@@ -135,5 +94,92 @@ func TestNormalizeNewLines(t *testing.T) {
 		if output := NormalizeNewLines(tt.input); output != tt.expected {
 			t.Errorf("NormalizeNewLines(%q) = %q, want %q", tt.input, output, tt.expected)
 		}
+	}
+}
+
+func TestParseSymbolStyleNames(t *testing.T) {
+	tests := []struct {
+		name       string
+		wantColumn string
+		wantOK     bool
+	}{
+		{"ascii", "|", true},
+		{"light", "│", true},
+		{"tech", "||", true},
+		{"8-bit", "█", true},
+		{"hypno", "꩜", true},
+		{"none", "", true},
+		{"unknown-style", "", false},
+	}
+	for _, tt := range tests {
+		symbols, ok := ParseSymbols(tt.name)
+		if ok != tt.wantOK {
+			t.Errorf("ParseSymbols(%q) ok = %v, want %v", tt.name, ok, tt.wantOK)
+			continue
+		}
+		if ok && symbols.Column() != tt.wantColumn {
+			t.Errorf("ParseSymbols(%q).Column() = %q, want %q", tt.name, symbols.Column(), tt.wantColumn)
+		}
+	}
+}
+
+func TestParseVocabulary(t *testing.T) {
+	if align, ok := ParseAlign("center"); !ok || align != AlignCenter {
+		t.Errorf("ParseAlign(center) = %q, %v", align, ok)
+	}
+	if _, ok := ParseAlign("bogus"); ok {
+		t.Error("ParseAlign(bogus) should not be ok")
+	}
+	if wrap, ok := ParseAutoWrap("none"); !ok || wrap != WrapNone {
+		t.Errorf("ParseAutoWrap(none) = %d, %v", wrap, ok)
+	}
+	if mode := ParseMergeMode("hierarchical"); mode != MergeHierarchical {
+		t.Errorf("ParseMergeMode(hierarchical) = %d", mode)
+	}
+	if mode := ParseMergeMode("unknown"); mode != MergeNone {
+		t.Errorf("ParseMergeMode(unknown) = %d, want MergeNone", mode)
+	}
+}
+
+func TestSplitCase(t *testing.T) {
+	tests := []struct {
+		input    string
+		expected []string
+	}{
+		{
+			input:    "",
+			expected: []string{},
+		},
+		{
+			input:    "snake_Case",
+			expected: []string{"snake", "Case"},
+		},
+		{
+			input:    "PascalCase",
+			expected: []string{"Pascal", "Case"},
+		},
+		{
+			input:    "camelCase",
+			expected: []string{"camel", "Case"},
+		},
+		{
+			input:    "_snake_CasePascalCase_camelCase123",
+			expected: []string{"snake", "Case", "Pascal", "Case", "camel", "Case", "123"},
+		},
+		{
+			input:    "ㅤ",
+			expected: []string{"ㅤ"},
+		},
+		{
+			input:    " \r\n\t",
+			expected: []string{},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.input, func(t *testing.T) {
+			if output := SplitCamelCase(tt.input); !reflect.DeepEqual(output, tt.expected) {
+				t.Errorf("SplitCamelCase(%q) = %v, want %v", tt.input, output, tt.expected)
+			}
+		})
 	}
 }

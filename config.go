@@ -14,7 +14,6 @@ type Config struct {
 	Stream   tw.StreamConfig
 	Behavior tw.Behavior
 	Widths   tw.CellWidth
-	Counter  tw.Counter
 }
 
 // ConfigBuilder provides a fluent interface for building Config
@@ -29,9 +28,33 @@ func NewConfigBuilder() *ConfigBuilder {
 	}
 }
 
+// Behavior returns a BehaviorConfigBuilder for behavior configuration
+func (b *ConfigBuilder) Behavior() *BehaviorConfigBuilder {
+	return &BehaviorConfigBuilder{
+		parent: b,
+		config: &b.config.Behavior,
+	}
+}
+
 // Build returns the built Config
 func (b *ConfigBuilder) Build() Config {
 	return b.config
+}
+
+// Footer returns a FooterConfigBuilder for footer configuration
+func (b *ConfigBuilder) Footer() *FooterConfigBuilder {
+	return &FooterConfigBuilder{
+		parent: b,
+		config: &b.config.Footer,
+	}
+}
+
+// ForColumn returns a ColumnConfigBuilder for column-specific configuration
+func (b *ConfigBuilder) ForColumn(col int) *ColumnConfigBuilder {
+	return &ColumnConfigBuilder{
+		parent: b,
+		col:    col,
+	}
 }
 
 // Header returns a HeaderConfigBuilder for header configuration
@@ -50,53 +73,15 @@ func (b *ConfigBuilder) Row() *RowConfigBuilder {
 	}
 }
 
-// Footer returns a FooterConfigBuilder for footer configuration
-func (b *ConfigBuilder) Footer() *FooterConfigBuilder {
-	return &FooterConfigBuilder{
-		parent: b,
-		config: &b.config.Footer,
-	}
-}
-
-// Behavior returns a BehaviorConfigBuilder for behavior configuration
-func (b *ConfigBuilder) Behavior() *BehaviorConfigBuilder {
-	return &BehaviorConfigBuilder{
-		parent: b,
-		config: &b.config.Behavior,
-	}
-}
-
-// ForColumn returns a ColumnConfigBuilder for column-specific configuration
-func (b *ConfigBuilder) ForColumn(col int) *ColumnConfigBuilder {
-	return &ColumnConfigBuilder{
-		parent: b,
-		col:    col,
-	}
-}
-
-// WithTrimSpace enables or disables automatic trimming of leading/trailing spaces.
-// Ignored in streaming mode.
-func (b *ConfigBuilder) WithTrimSpace(state tw.State) *ConfigBuilder {
-	b.config.Behavior.TrimSpace = state
-	return b
-}
-
-// WithTrimTab enables or disables automatic trimming of leading/trailing tabs.
-// Useful for preserving indentation in code blocks while trimming other whitespace.
-func (b *ConfigBuilder) WithTrimTab(state tw.State) *ConfigBuilder {
-	b.config.Behavior.TrimTab = state
+// WithAutoHide enables or disables automatic hiding of empty columns (ignored in streaming mode).
+func (b *ConfigBuilder) WithAutoHide(state tw.State) *ConfigBuilder {
+	b.config.Behavior.AutoHide = state
 	return b
 }
 
 // WithDebug enables/disables debug logging
 func (b *ConfigBuilder) WithDebug(debug bool) *ConfigBuilder {
 	b.config.Debug = debug
-	return b
-}
-
-// WithAutoHide enables or disables automatic hiding of empty columns (ignored in streaming mode).
-func (b *ConfigBuilder) WithAutoHide(state tw.State) *ConfigBuilder {
-	b.config.Behavior.AutoHide = state
 	return b
 }
 
@@ -263,15 +248,24 @@ func (b *ConfigBuilder) WithRowMergeMode(mergeMode int) *ConfigBuilder {
 	return b
 }
 
+// WithTrimSpace enables or disables automatic trimming of leading/trailing spaces.
+// Ignored in streaming mode.
+func (b *ConfigBuilder) WithTrimSpace(state tw.State) *ConfigBuilder {
+	b.config.Behavior.TrimSpace = state
+	return b
+}
+
+// WithTrimTab enables or disables automatic trimming of leading/trailing tabs.
+// Useful for preserving indentation in code blocks while trimming other whitespace.
+func (b *ConfigBuilder) WithTrimTab(state tw.State) *ConfigBuilder {
+	b.config.Behavior.TrimTab = state
+	return b
+}
+
 // HeaderConfigBuilder configures header settings
 type HeaderConfigBuilder struct {
 	parent *ConfigBuilder
 	config *tw.CellConfig
-}
-
-// Build returns the parent ConfigBuilder
-func (h *HeaderConfigBuilder) Build() *ConfigBuilder {
-	return h.parent
 }
 
 // Alignment returns an AlignmentConfigBuilder for header alignment
@@ -279,6 +273,29 @@ func (h *HeaderConfigBuilder) Alignment() *AlignmentConfigBuilder {
 	return &AlignmentConfigBuilder{
 		parent:  h.parent,
 		config:  &h.config.Alignment,
+		section: "header",
+	}
+}
+
+// Build returns the parent ConfigBuilder
+func (h *HeaderConfigBuilder) Build() *ConfigBuilder {
+	return h.parent
+}
+
+// Callbacks returns a HeaderCallbacksBuilder for header callbacks
+func (h *HeaderConfigBuilder) Callbacks() *HeaderCallbacksBuilder {
+	return &HeaderCallbacksBuilder{
+		parent:  h,
+		config:  &h.config.Callbacks,
+		section: "header",
+	}
+}
+
+// Filter returns a HeaderFilterBuilder for header filtering
+func (h *HeaderConfigBuilder) Filter() *HeaderFilterBuilder {
+	return &HeaderFilterBuilder{
+		parent:  h,
+		config:  &h.config.Filter,
 		section: "header",
 	}
 }
@@ -309,33 +326,10 @@ func (h *HeaderConfigBuilder) Padding() *HeaderPaddingBuilder {
 	}
 }
 
-// Filter returns a HeaderFilterBuilder for header filtering
-func (h *HeaderConfigBuilder) Filter() *HeaderFilterBuilder {
-	return &HeaderFilterBuilder{
-		parent:  h,
-		config:  &h.config.Filter,
-		section: "header",
-	}
-}
-
-// Callbacks returns a HeaderCallbacksBuilder for header callbacks
-func (h *HeaderConfigBuilder) Callbacks() *HeaderCallbacksBuilder {
-	return &HeaderCallbacksBuilder{
-		parent:  h,
-		config:  &h.config.Callbacks,
-		section: "header",
-	}
-}
-
 // RowConfigBuilder configures row settings
 type RowConfigBuilder struct {
 	parent *ConfigBuilder
 	config *tw.CellConfig
-}
-
-// Build returns the parent ConfigBuilder
-func (r *RowConfigBuilder) Build() *ConfigBuilder {
-	return r.parent
 }
 
 // Alignment returns an AlignmentConfigBuilder for row alignment
@@ -343,6 +337,29 @@ func (r *RowConfigBuilder) Alignment() *AlignmentConfigBuilder {
 	return &AlignmentConfigBuilder{
 		parent:  r.parent,
 		config:  &r.config.Alignment,
+		section: "row",
+	}
+}
+
+// Build returns the parent ConfigBuilder
+func (r *RowConfigBuilder) Build() *ConfigBuilder {
+	return r.parent
+}
+
+// Callbacks returns a RowCallbacksBuilder for row callbacks
+func (r *RowConfigBuilder) Callbacks() *RowCallbacksBuilder {
+	return &RowCallbacksBuilder{
+		parent:  r,
+		config:  &r.config.Callbacks,
+		section: "row",
+	}
+}
+
+// Filter returns a RowFilterBuilder for row filtering
+func (r *RowConfigBuilder) Filter() *RowFilterBuilder {
+	return &RowFilterBuilder{
+		parent:  r,
+		config:  &r.config.Filter,
 		section: "row",
 	}
 }
@@ -373,33 +390,10 @@ func (r *RowConfigBuilder) Padding() *RowPaddingBuilder {
 	}
 }
 
-// Filter returns a RowFilterBuilder for row filtering
-func (r *RowConfigBuilder) Filter() *RowFilterBuilder {
-	return &RowFilterBuilder{
-		parent:  r,
-		config:  &r.config.Filter,
-		section: "row",
-	}
-}
-
-// Callbacks returns a RowCallbacksBuilder for row callbacks
-func (r *RowConfigBuilder) Callbacks() *RowCallbacksBuilder {
-	return &RowCallbacksBuilder{
-		parent:  r,
-		config:  &r.config.Callbacks,
-		section: "row",
-	}
-}
-
 // FooterConfigBuilder configures footer settings
 type FooterConfigBuilder struct {
 	parent *ConfigBuilder
 	config *tw.CellConfig
-}
-
-// Build returns the parent ConfigBuilder
-func (f *FooterConfigBuilder) Build() *ConfigBuilder {
-	return f.parent
 }
 
 // Alignment returns an AlignmentConfigBuilder for footer alignment
@@ -407,6 +401,29 @@ func (f *FooterConfigBuilder) Alignment() *AlignmentConfigBuilder {
 	return &AlignmentConfigBuilder{
 		parent:  f.parent,
 		config:  &f.config.Alignment,
+		section: "footer",
+	}
+}
+
+// Build returns the parent ConfigBuilder
+func (f *FooterConfigBuilder) Build() *ConfigBuilder {
+	return f.parent
+}
+
+// Callbacks returns a FooterCallbacksBuilder for footer callbacks
+func (f *FooterConfigBuilder) Callbacks() *FooterCallbacksBuilder {
+	return &FooterCallbacksBuilder{
+		parent:  f,
+		config:  &f.config.Callbacks,
+		section: "footer",
+	}
+}
+
+// Filter returns a FooterFilterBuilder for footer filtering
+func (f *FooterConfigBuilder) Filter() *FooterFilterBuilder {
+	return &FooterFilterBuilder{
+		parent:  f,
+		config:  &f.config.Filter,
 		section: "footer",
 	}
 }
@@ -433,24 +450,6 @@ func (f *FooterConfigBuilder) Padding() *FooterPaddingBuilder {
 	return &FooterPaddingBuilder{
 		parent:  f,
 		config:  &f.config.Padding,
-		section: "footer",
-	}
-}
-
-// Filter returns a FooterFilterBuilder for footer filtering
-func (f *FooterConfigBuilder) Filter() *FooterFilterBuilder {
-	return &FooterFilterBuilder{
-		parent:  f,
-		config:  &f.config.Filter,
-		section: "footer",
-	}
-}
-
-// Callbacks returns a FooterCallbacksBuilder for footer callbacks
-func (f *FooterConfigBuilder) Callbacks() *FooterCallbacksBuilder {
-	return &FooterCallbacksBuilder{
-		parent:  f,
-		config:  &f.config.Callbacks,
 		section: "footer",
 	}
 }
@@ -599,14 +598,6 @@ func (hm *HeaderMergingBuilder) Build() *HeaderConfigBuilder {
 	return hm.parent
 }
 
-// WithMode sets the merge mode (e.g., tw.MergeHorizontal).
-func (hm *HeaderMergingBuilder) WithMode(mode int) *HeaderMergingBuilder {
-	hm.config.Mode = mode
-	// Also set the deprecated field for backward compatibility
-	hm.parent.config.Formatting.MergeMode = mode
-	return hm
-}
-
 // ByColumnIndex sets specific columns to be merged by their index.
 // If not called, merging applies to all columns.
 func (hm *HeaderMergingBuilder) ByColumnIndex(indices []int) *HeaderMergingBuilder {
@@ -622,6 +613,14 @@ func (hm *HeaderMergingBuilder) ByColumnIndex(indices []int) *HeaderMergingBuild
 	return hm
 }
 
+// WithMode sets the merge mode (e.g., tw.MergeHorizontal).
+func (hm *HeaderMergingBuilder) WithMode(mode int) *HeaderMergingBuilder {
+	hm.config.Mode = mode
+	// Also set the deprecated field for backward compatibility
+	hm.parent.config.Formatting.MergeMode = mode
+	return hm
+}
+
 // RowMergingBuilder configures row cell merging
 type RowMergingBuilder struct {
 	parent *RowConfigBuilder
@@ -631,14 +630,6 @@ type RowMergingBuilder struct {
 // Build returns the parent RowConfigBuilder.
 func (rm *RowMergingBuilder) Build() *RowConfigBuilder {
 	return rm.parent
-}
-
-// WithMode sets the merge mode (e.g., tw.MergeVertical, tw.MergeHierarchical).
-func (rm *RowMergingBuilder) WithMode(mode int) *RowMergingBuilder {
-	rm.config.Mode = mode
-	// Also set the deprecated field for backward compatibility
-	rm.parent.config.Formatting.MergeMode = mode
-	return rm
 }
 
 // ByColumnIndex sets specific columns to be merged by their index.
@@ -656,6 +647,14 @@ func (rm *RowMergingBuilder) ByColumnIndex(indices []int) *RowMergingBuilder {
 	return rm
 }
 
+// WithMode sets the merge mode (e.g., tw.MergeVertical, tw.MergeHierarchical).
+func (rm *RowMergingBuilder) WithMode(mode int) *RowMergingBuilder {
+	rm.config.Mode = mode
+	// Also set the deprecated field for backward compatibility
+	rm.parent.config.Formatting.MergeMode = mode
+	return rm
+}
+
 // FooterMergingBuilder configures footer cell merging
 type FooterMergingBuilder struct {
 	parent *FooterConfigBuilder
@@ -665,14 +664,6 @@ type FooterMergingBuilder struct {
 // Build returns the parent FooterConfigBuilder.
 func (fm *FooterMergingBuilder) Build() *FooterConfigBuilder {
 	return fm.parent
-}
-
-// WithMode sets the merge mode (e.g., tw.MergeHorizontal).
-func (fm *FooterMergingBuilder) WithMode(mode int) *FooterMergingBuilder {
-	fm.config.Mode = mode
-	// Also set the deprecated field for backward compatibility
-	fm.parent.config.Formatting.MergeMode = mode
-	return fm
 }
 
 // ByColumnIndex sets specific columns to be merged by their index.
@@ -690,11 +681,25 @@ func (fm *FooterMergingBuilder) ByColumnIndex(indices []int) *FooterMergingBuild
 	return fm
 }
 
+// WithMode sets the merge mode (e.g., tw.MergeHorizontal).
+func (fm *FooterMergingBuilder) WithMode(mode int) *FooterMergingBuilder {
+	fm.config.Mode = mode
+	// Also set the deprecated field for backward compatibility
+	fm.parent.config.Formatting.MergeMode = mode
+	return fm
+}
+
 // HeaderPaddingBuilder configures header padding
 type HeaderPaddingBuilder struct {
 	parent  *HeaderConfigBuilder
 	config  *tw.CellPadding
 	section string
+}
+
+// AddColumnPadding adds padding for a specific column in the header
+func (hp *HeaderPaddingBuilder) AddColumnPadding(padding tw.Padding) *HeaderPaddingBuilder {
+	hp.config.PerColumn = append(hp.config.PerColumn, padding)
+	return hp
 }
 
 // Build returns the parent HeaderConfigBuilder
@@ -714,17 +719,17 @@ func (hp *HeaderPaddingBuilder) WithPerColumn(padding []tw.Padding) *HeaderPaddi
 	return hp
 }
 
-// AddColumnPadding adds padding for a specific column in the header
-func (hp *HeaderPaddingBuilder) AddColumnPadding(padding tw.Padding) *HeaderPaddingBuilder {
-	hp.config.PerColumn = append(hp.config.PerColumn, padding)
-	return hp
-}
-
 // RowPaddingBuilder configures row padding
 type RowPaddingBuilder struct {
 	parent  *RowConfigBuilder
 	config  *tw.CellPadding
 	section string
+}
+
+// AddColumnPadding adds padding for a specific column in the rows
+func (rp *RowPaddingBuilder) AddColumnPadding(padding tw.Padding) *RowPaddingBuilder {
+	rp.config.PerColumn = append(rp.config.PerColumn, padding)
+	return rp
 }
 
 // Build returns the parent RowConfigBuilder
@@ -744,17 +749,17 @@ func (rp *RowPaddingBuilder) WithPerColumn(padding []tw.Padding) *RowPaddingBuil
 	return rp
 }
 
-// AddColumnPadding adds padding for a specific column in the rows
-func (rp *RowPaddingBuilder) AddColumnPadding(padding tw.Padding) *RowPaddingBuilder {
-	rp.config.PerColumn = append(rp.config.PerColumn, padding)
-	return rp
-}
-
 // FooterPaddingBuilder configures footer padding
 type FooterPaddingBuilder struct {
 	parent  *FooterConfigBuilder
 	config  *tw.CellPadding
 	section string
+}
+
+// AddColumnPadding adds padding for a specific column in the footer
+func (fp *FooterPaddingBuilder) AddColumnPadding(padding tw.Padding) *FooterPaddingBuilder {
+	fp.config.PerColumn = append(fp.config.PerColumn, padding)
+	return fp
 }
 
 // Build returns the parent FooterConfigBuilder
@@ -774,12 +779,6 @@ func (fp *FooterPaddingBuilder) WithPerColumn(padding []tw.Padding) *FooterPaddi
 	return fp
 }
 
-// AddColumnPadding adds padding for a specific column in the footer
-func (fp *FooterPaddingBuilder) AddColumnPadding(padding tw.Padding) *FooterPaddingBuilder {
-	fp.config.PerColumn = append(fp.config.PerColumn, padding)
-	return fp
-}
-
 // BehaviorConfigBuilder configures behavior settings
 type BehaviorConfigBuilder struct {
 	parent *ConfigBuilder
@@ -791,9 +790,33 @@ func (bb *BehaviorConfigBuilder) Build() *ConfigBuilder {
 	return bb.parent
 }
 
+// WithAutoHeader enables/disables automatic header extraction for structs in Bulk.
+func (bb *BehaviorConfigBuilder) WithAutoHeader(state tw.State) *BehaviorConfigBuilder {
+	bb.config.Structs.AutoHeader = state
+	return bb
+}
+
 // WithAutoHide enables/disables auto-hide
 func (bb *BehaviorConfigBuilder) WithAutoHide(state tw.State) *BehaviorConfigBuilder {
 	bb.config.AutoHide = state
+	return bb
+}
+
+// WithCompactMerge enables/disables compact width optimization for merged cells
+func (bb *BehaviorConfigBuilder) WithCompactMerge(state tw.State) *BehaviorConfigBuilder {
+	bb.config.Compact.Merge = state
+	return bb
+}
+
+// WithFooterHide enables/disables footer visibility
+func (bb *BehaviorConfigBuilder) WithFooterHide(state tw.State) *BehaviorConfigBuilder {
+	bb.config.Footer.Hide = state
+	return bb
+}
+
+// WithHeaderHide enables/disables header visibility
+func (bb *BehaviorConfigBuilder) WithHeaderHide(state tw.State) *BehaviorConfigBuilder {
+	bb.config.Header.Hide = state
 	return bb
 }
 
@@ -806,30 +829,6 @@ func (bb *BehaviorConfigBuilder) WithTrimSpace(state tw.State) *BehaviorConfigBu
 // WithTrimTab enables/disables trim tab
 func (bb *BehaviorConfigBuilder) WithTrimTab(state tw.State) *BehaviorConfigBuilder {
 	bb.config.TrimTab = state
-	return bb
-}
-
-// WithHeaderHide enables/disables header visibility
-func (bb *BehaviorConfigBuilder) WithHeaderHide(state tw.State) *BehaviorConfigBuilder {
-	bb.config.Header.Hide = state
-	return bb
-}
-
-// WithFooterHide enables/disables footer visibility
-func (bb *BehaviorConfigBuilder) WithFooterHide(state tw.State) *BehaviorConfigBuilder {
-	bb.config.Footer.Hide = state
-	return bb
-}
-
-// WithCompactMerge enables/disables compact width optimization for merged cells
-func (bb *BehaviorConfigBuilder) WithCompactMerge(state tw.State) *BehaviorConfigBuilder {
-	bb.config.Compact.Merge = state
-	return bb
-}
-
-// WithAutoHeader enables/disables automatic header extraction for structs in Bulk.
-func (bb *BehaviorConfigBuilder) WithAutoHeader(state tw.State) *BehaviorConfigBuilder {
-	bb.config.Structs.AutoHeader = state
 	return bb
 }
 
@@ -895,6 +894,14 @@ type HeaderFilterBuilder struct {
 	section string
 }
 
+// AddColumnFilter adds a filter function for a specific column in the header
+func (hf *HeaderFilterBuilder) AddColumnFilter(filter func(string) string) *HeaderFilterBuilder {
+	if filter != nil {
+		hf.config.PerColumn = append(hf.config.PerColumn, filter)
+	}
+	return hf
+}
+
 // Build returns the parent HeaderConfigBuilder
 func (hf *HeaderFilterBuilder) Build() *HeaderConfigBuilder {
 	return hf.parent
@@ -916,19 +923,19 @@ func (hf *HeaderFilterBuilder) WithPerColumn(filters []func(string) string) *Hea
 	return hf
 }
 
-// AddColumnFilter adds a filter function for a specific column in the header
-func (hf *HeaderFilterBuilder) AddColumnFilter(filter func(string) string) *HeaderFilterBuilder {
-	if filter != nil {
-		hf.config.PerColumn = append(hf.config.PerColumn, filter)
-	}
-	return hf
-}
-
 // RowFilterBuilder configures row filtering
 type RowFilterBuilder struct {
 	parent  *RowConfigBuilder
 	config  *tw.CellFilter
 	section string
+}
+
+// AddColumnFilter adds a filter function for a specific column in the rows
+func (rf *RowFilterBuilder) AddColumnFilter(filter func(string) string) *RowFilterBuilder {
+	if filter != nil {
+		rf.config.PerColumn = append(rf.config.PerColumn, filter)
+	}
+	return rf
 }
 
 // Build returns the parent RowConfigBuilder
@@ -952,19 +959,19 @@ func (rf *RowFilterBuilder) WithPerColumn(filters []func(string) string) *RowFil
 	return rf
 }
 
-// AddColumnFilter adds a filter function for a specific column in the rows
-func (rf *RowFilterBuilder) AddColumnFilter(filter func(string) string) *RowFilterBuilder {
-	if filter != nil {
-		rf.config.PerColumn = append(rf.config.PerColumn, filter)
-	}
-	return rf
-}
-
 // FooterFilterBuilder configures footer filtering
 type FooterFilterBuilder struct {
 	parent  *FooterConfigBuilder
 	config  *tw.CellFilter
 	section string
+}
+
+// AddColumnFilter adds a filter function for a specific column in the footer
+func (ff *FooterFilterBuilder) AddColumnFilter(filter func(string) string) *FooterFilterBuilder {
+	if filter != nil {
+		ff.config.PerColumn = append(ff.config.PerColumn, filter)
+	}
+	return ff
 }
 
 // Build returns the parent FooterConfigBuilder
@@ -988,19 +995,19 @@ func (ff *FooterFilterBuilder) WithPerColumn(filters []func(string) string) *Foo
 	return ff
 }
 
-// AddColumnFilter adds a filter function for a specific column in the footer
-func (ff *FooterFilterBuilder) AddColumnFilter(filter func(string) string) *FooterFilterBuilder {
-	if filter != nil {
-		ff.config.PerColumn = append(ff.config.PerColumn, filter)
-	}
-	return ff
-}
-
 // HeaderCallbacksBuilder configures header callbacks
 type HeaderCallbacksBuilder struct {
 	parent  *HeaderConfigBuilder
 	config  *tw.CellCallbacks
 	section string
+}
+
+// AddColumnCallback adds a callback function for a specific column in the header
+func (hc *HeaderCallbacksBuilder) AddColumnCallback(callback func()) *HeaderCallbacksBuilder {
+	if callback != nil {
+		hc.config.PerColumn = append(hc.config.PerColumn, callback)
+	}
+	return hc
 }
 
 // Build returns the parent HeaderConfigBuilder
@@ -1024,19 +1031,19 @@ func (hc *HeaderCallbacksBuilder) WithPerColumn(callbacks []func()) *HeaderCallb
 	return hc
 }
 
-// AddColumnCallback adds a callback function for a specific column in the header
-func (hc *HeaderCallbacksBuilder) AddColumnCallback(callback func()) *HeaderCallbacksBuilder {
-	if callback != nil {
-		hc.config.PerColumn = append(hc.config.PerColumn, callback)
-	}
-	return hc
-}
-
 // RowCallbacksBuilder configures row callbacks
 type RowCallbacksBuilder struct {
 	parent  *RowConfigBuilder
 	config  *tw.CellCallbacks
 	section string
+}
+
+// AddColumnCallback adds a callback function for a specific column in the rows
+func (rc *RowCallbacksBuilder) AddColumnCallback(callback func()) *RowCallbacksBuilder {
+	if callback != nil {
+		rc.config.PerColumn = append(rc.config.PerColumn, callback)
+	}
+	return rc
 }
 
 // Build returns the parent RowConfigBuilder
@@ -1060,19 +1067,19 @@ func (rc *RowCallbacksBuilder) WithPerColumn(callbacks []func()) *RowCallbacksBu
 	return rc
 }
 
-// AddColumnCallback adds a callback function for a specific column in the rows
-func (rc *RowCallbacksBuilder) AddColumnCallback(callback func()) *RowCallbacksBuilder {
-	if callback != nil {
-		rc.config.PerColumn = append(rc.config.PerColumn, callback)
-	}
-	return rc
-}
-
 // FooterCallbacksBuilder configures footer callbacks
 type FooterCallbacksBuilder struct {
 	parent  *FooterConfigBuilder
 	config  *tw.CellCallbacks
 	section string
+}
+
+// AddColumnCallback adds a callback function for a specific column in the footer
+func (fc *FooterCallbacksBuilder) AddColumnCallback(callback func()) *FooterCallbacksBuilder {
+	if callback != nil {
+		fc.config.PerColumn = append(fc.config.PerColumn, callback)
+	}
+	return fc
 }
 
 // Build returns the parent FooterConfigBuilder
@@ -1096,10 +1103,277 @@ func (fc *FooterCallbacksBuilder) WithPerColumn(callbacks []func()) *FooterCallb
 	return fc
 }
 
-// AddColumnCallback adds a callback function for a specific column in the footer
-func (fc *FooterCallbacksBuilder) AddColumnCallback(callback func()) *FooterCallbacksBuilder {
-	if callback != nil {
-		fc.config.PerColumn = append(fc.config.PerColumn, callback)
+// defaultConfig returns a default Config with sensible settings for headers, rows, footers, and behavior.
+func defaultConfig() Config {
+	return Config{
+		MaxWidth: 0,
+		Header: tw.CellConfig{
+			Formatting: tw.CellFormatting{
+				AutoWrap:   tw.WrapTruncate,
+				AutoFormat: tw.On,
+				MergeMode:  tw.MergeNone,
+			},
+			Merging: tw.CellMerging{
+				Mode: tw.MergeNone,
+			},
+			Padding: tw.CellPadding{
+				Global: tw.PaddingDefault,
+			},
+			Alignment: tw.CellAlignment{
+				Global:    tw.AlignCenter,
+				PerColumn: []tw.Align{},
+			},
+		},
+		Row: tw.CellConfig{
+			Formatting: tw.CellFormatting{
+				AutoWrap:   tw.WrapNormal,
+				AutoFormat: tw.Off,
+				MergeMode:  tw.MergeNone,
+			},
+			Merging: tw.CellMerging{
+				Mode: tw.MergeNone,
+			},
+			Padding: tw.CellPadding{
+				Global: tw.PaddingDefault,
+			},
+			Alignment: tw.CellAlignment{
+				Global:    tw.AlignLeft,
+				PerColumn: []tw.Align{},
+			},
+		},
+		Footer: tw.CellConfig{
+			Formatting: tw.CellFormatting{
+				AutoWrap:   tw.WrapNormal,
+				AutoFormat: tw.Off,
+				MergeMode:  tw.MergeNone,
+			},
+			Merging: tw.CellMerging{
+				Mode: tw.MergeNone,
+			},
+			Padding: tw.CellPadding{
+				Global: tw.PaddingDefault,
+			},
+			Alignment: tw.CellAlignment{
+				Global:    tw.AlignRight,
+				PerColumn: []tw.Align{},
+			},
+		},
+		Stream: tw.StreamConfig{
+			Enable:        false,
+			StrictColumns: false,
+		},
+		Debug: false,
+		Behavior: tw.Behavior{
+			AutoHide:  tw.Off,
+			TrimSpace: tw.On,
+			TrimTab:   tw.On,
+			TrimLine:  tw.On,
+			Structs: tw.Struct{
+				AutoHeader: tw.Off,
+				Tags:       []string{"json", "db"},
+			},
+		},
 	}
-	return fc
+}
+
+func mergeCellAlignment(dst, src tw.CellConfig) tw.CellConfig {
+	if src.Alignment.Global != tw.Empty {
+		dst.Alignment.Global = src.Alignment.Global
+	}
+	if len(src.Alignment.PerColumn) > 0 {
+		if dst.Alignment.PerColumn == nil {
+			dst.Alignment.PerColumn = make([]tw.Align, len(src.Alignment.PerColumn))
+		} else if len(src.Alignment.PerColumn) > len(dst.Alignment.PerColumn) {
+			dst.Alignment.PerColumn = append(dst.Alignment.PerColumn, make([]tw.Align, len(src.Alignment.PerColumn)-len(dst.Alignment.PerColumn))...)
+		}
+		for i, align := range src.Alignment.PerColumn {
+			if align != tw.Skip {
+				dst.Alignment.PerColumn[i] = align
+			}
+		}
+	}
+	if len(src.ColumnAligns) > 0 {
+		if dst.ColumnAligns == nil {
+			dst.ColumnAligns = make([]tw.Align, len(src.ColumnAligns))
+		} else if len(src.ColumnAligns) > len(dst.ColumnAligns) {
+			dst.ColumnAligns = append(dst.ColumnAligns, make([]tw.Align, len(src.ColumnAligns)-len(dst.ColumnAligns))...)
+		}
+		for i, align := range src.ColumnAligns {
+			if align != tw.Skip {
+				dst.ColumnAligns[i] = align
+			}
+		}
+	}
+	return dst
+}
+
+func mergeCellCallbacks(dst, src tw.CellConfig) tw.CellConfig {
+	if src.Callbacks.Global != nil {
+		dst.Callbacks.Global = src.Callbacks.Global
+	}
+	if len(src.Callbacks.PerColumn) > 0 {
+		if dst.Callbacks.PerColumn == nil {
+			dst.Callbacks.PerColumn = make([]func(), len(src.Callbacks.PerColumn))
+		} else if len(src.Callbacks.PerColumn) > len(dst.Callbacks.PerColumn) {
+			dst.Callbacks.PerColumn = append(dst.Callbacks.PerColumn, make([]func(), len(src.Callbacks.PerColumn)-len(dst.Callbacks.PerColumn))...)
+		}
+		for i, cb := range src.Callbacks.PerColumn {
+			if cb != nil {
+				dst.Callbacks.PerColumn[i] = cb
+			}
+		}
+	}
+	return dst
+}
+
+// mergeCellConfig merges a source CellConfig into a destination CellConfig, prioritizing non-default source values.
+// It handles deep merging for complex fields like padding and callbacks.
+func mergeCellConfig(dst, src tw.CellConfig) tw.CellConfig {
+	dst = mergeCellFormatting(dst, src)
+	dst = mergeCellPadding(dst, src)
+	dst = mergeCellCallbacks(dst, src)
+	dst = mergeCellFilters(dst, src)
+	dst = mergeCellAlignment(dst, src)
+	dst = mergeCellMaxWidths(dst, src)
+	return dst
+}
+
+func mergeCellFilters(dst, src tw.CellConfig) tw.CellConfig {
+	if src.Filter.Global != nil {
+		dst.Filter.Global = src.Filter.Global
+	}
+	if len(src.Filter.PerColumn) > 0 {
+		if dst.Filter.PerColumn == nil {
+			dst.Filter.PerColumn = make([]func(string) string, len(src.Filter.PerColumn))
+		} else if len(src.Filter.PerColumn) > len(dst.Filter.PerColumn) {
+			dst.Filter.PerColumn = append(dst.Filter.PerColumn, make([]func(string) string, len(src.Filter.PerColumn)-len(dst.Filter.PerColumn))...)
+		}
+		for i, filter := range src.Filter.PerColumn {
+			if filter != nil {
+				dst.Filter.PerColumn[i] = filter
+			}
+		}
+	}
+	return dst
+}
+
+func mergeCellFormatting(dst, src tw.CellConfig) tw.CellConfig {
+	if src.Formatting.Alignment != tw.Empty {
+		dst.Formatting.Alignment = src.Formatting.Alignment
+	}
+	if src.Formatting.AutoWrap != 0 {
+		dst.Formatting.AutoWrap = src.Formatting.AutoWrap
+	}
+	if src.ColMaxWidths.Global != 0 {
+		dst.ColMaxWidths.Global = src.ColMaxWidths.Global
+	}
+	if src.Merging.Mode != 0 {
+		dst.Merging.Mode = src.Merging.Mode
+		dst.Formatting.MergeMode = src.Merging.Mode
+	} else if src.Formatting.MergeMode != 0 {
+		dst.Merging.Mode = src.Formatting.MergeMode
+		dst.Formatting.MergeMode = src.Formatting.MergeMode
+	}
+	if src.Merging.ByColumnIndex != nil {
+		dst.Merging.ByColumnIndex = src.Merging.ByColumnIndex.Clone()
+	}
+	if src.Formatting.AutoFormat != tw.Unknown {
+		dst.Formatting.AutoFormat = src.Formatting.AutoFormat
+	}
+	return dst
+}
+
+func mergeCellMaxWidths(dst, src tw.CellConfig) tw.CellConfig {
+	if len(src.ColMaxWidths.PerColumn) > 0 {
+		if dst.ColMaxWidths.PerColumn == nil {
+			dst.ColMaxWidths.PerColumn = make(map[int]int)
+		}
+		for k, v := range src.ColMaxWidths.PerColumn {
+			if v != 0 {
+				dst.ColMaxWidths.PerColumn[k] = v
+			}
+		}
+	}
+	return dst
+}
+
+func mergeCellPadding(dst, src tw.CellConfig) tw.CellConfig {
+	if src.Padding.Global.Paddable() {
+		dst.Padding.Global = src.Padding.Global
+	}
+	if len(src.Padding.PerColumn) > 0 {
+		if dst.Padding.PerColumn == nil {
+			dst.Padding.PerColumn = make([]tw.Padding, len(src.Padding.PerColumn))
+		} else if len(src.Padding.PerColumn) > len(dst.Padding.PerColumn) {
+			dst.Padding.PerColumn = append(dst.Padding.PerColumn, make([]tw.Padding, len(src.Padding.PerColumn)-len(dst.Padding.PerColumn))...)
+		}
+		for i, pad := range src.Padding.PerColumn {
+			if pad.Paddable() {
+				dst.Padding.PerColumn[i] = pad
+			}
+		}
+	}
+	return dst
+}
+
+// mergeConfig merges a source Config into a destination Config, prioritizing non-default source values.
+// It performs deep merging for complex types like Header, Row, Footer, and Stream.
+func mergeConfig(dst, src Config) Config {
+	if src.MaxWidth != 0 {
+		dst.MaxWidth = src.MaxWidth
+	}
+
+	dst.Debug = src.Debug || dst.Debug
+	dst.Behavior.AutoHide = mergeState(dst.Behavior.AutoHide, src.Behavior.AutoHide)
+	dst.Behavior.TrimSpace = mergeState(dst.Behavior.TrimSpace, src.Behavior.TrimSpace)
+	dst.Behavior.TrimTab = mergeState(dst.Behavior.TrimTab, src.Behavior.TrimTab)
+	dst.Behavior.TrimLine = mergeState(dst.Behavior.TrimLine, src.Behavior.TrimLine)
+	dst.Behavior.Compact.Merge = mergeState(dst.Behavior.Compact.Merge, src.Behavior.Compact.Merge)
+	dst.Behavior.Header.Hide = mergeState(dst.Behavior.Header.Hide, src.Behavior.Header.Hide)
+	dst.Behavior.Footer.Hide = mergeState(dst.Behavior.Footer.Hide, src.Behavior.Footer.Hide)
+	dst.Behavior.Structs.AutoHeader = mergeState(dst.Behavior.Structs.AutoHeader, src.Behavior.Structs.AutoHeader)
+
+	// check lent of tags
+	if len(src.Behavior.Structs.Tags) > 0 {
+		dst.Behavior.Structs.Tags = src.Behavior.Structs.Tags
+	}
+
+	if src.Widths.Global != 0 {
+		dst.Widths.Global = src.Widths.Global
+	}
+	if len(src.Widths.PerColumn) > 0 {
+		if dst.Widths.PerColumn == nil {
+			dst.Widths.PerColumn = make(map[int]int)
+		}
+		for k, v := range src.Widths.PerColumn {
+			if v != 0 {
+				dst.Widths.PerColumn[k] = v
+			}
+		}
+	}
+
+	dst.Header = mergeCellConfig(dst.Header, src.Header)
+	dst.Row = mergeCellConfig(dst.Row, src.Row)
+	dst.Footer = mergeCellConfig(dst.Footer, src.Footer)
+	dst.Stream = mergeStreamConfig(dst.Stream, src.Stream)
+
+	return dst
+}
+
+func mergeState(dst, src tw.State) tw.State {
+	if src.Default() {
+		return dst
+	}
+	return src
+}
+
+// mergeStreamConfig merges a source StreamConfig into a destination StreamConfig, prioritizing non-default source values.
+func mergeStreamConfig(dst, src tw.StreamConfig) tw.StreamConfig {
+	if src.Enable {
+		dst.Enable = true
+	}
+	if src.StrictColumns {
+		dst.StrictColumns = true
+	}
+	return dst
 }
