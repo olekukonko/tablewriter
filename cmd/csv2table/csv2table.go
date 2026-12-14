@@ -123,50 +123,8 @@ func process(r io.Reader) error {
 	}
 
 	// Symbol Selection
-	var selectedSymbols tw.Symbols
-	// (Full switch statement for symbolStyle as provided previously)
-	switch strings.ToLower(*symbolStyle) {
-	case "ascii":
-		selectedSymbols = tw.NewSymbols(tw.StyleASCII)
-	case "light", "default":
-		selectedSymbols = tw.NewSymbols(tw.StyleLight)
-	case "heavy":
-		selectedSymbols = tw.NewSymbols(tw.StyleHeavy)
-	case "double":
-		selectedSymbols = tw.NewSymbols(tw.StyleDouble)
-	case "rounded":
-		selectedSymbols = tw.NewSymbols(tw.StyleRounded)
-	case "markdown":
-		selectedSymbols = tw.NewSymbols(tw.StyleMarkdown)
-	case "graphical":
-		selectedSymbols = tw.NewSymbols(tw.StyleGraphical)
-	case "dotted":
-		selectedSymbols = tw.NewSymbolCustom("Dotted").WithRow("·").WithColumn(":").WithTopLeft(".").WithTopMid("·").WithTopRight(".").WithMidLeft(":").WithCenter("+").WithMidRight(":").WithBottomLeft("'").WithBottomMid("·").WithBottomRight("'")
-	case "arrow":
-		selectedSymbols = tw.NewSymbolCustom("Arrow").WithRow("→").WithColumn("↓").WithTopLeft("↗").WithTopMid("↑").WithTopRight("↖").WithMidLeft("→").WithCenter("↔").WithMidRight("←").WithBottomLeft("↘").WithBottomMid("↓").WithBottomRight("↙")
-	case "starry":
-		selectedSymbols = tw.NewSymbolCustom("Starry").WithRow("★").WithColumn("☆").WithTopLeft("✧").WithTopMid("✯").WithTopRight("✧").WithMidLeft("✦").WithCenter("✶").WithMidRight("✦").WithBottomLeft("✧").WithBottomMid("✯").WithBottomRight("✧")
-	case "hearts":
-		selectedSymbols = tw.NewSymbolCustom("Hearts").WithRow("♥").WithColumn("❤").WithTopLeft("❥").WithTopMid("♡").WithTopRight("❥").WithMidLeft("❣").WithCenter("✚").WithMidRight("❣").WithBottomLeft("❦").WithBottomMid("♡").WithBottomRight("❦")
-	case "tech":
-		selectedSymbols = tw.NewSymbolCustom("Tech").WithRow("=").WithColumn("||").WithTopLeft("/*").WithTopMid("##").WithTopRight("*/").WithMidLeft("//").WithCenter("<>").WithMidRight("\\").WithBottomLeft("\\*").WithBottomMid("##").WithBottomRight("*/")
-	case "nature":
-		selectedSymbols = tw.NewSymbolCustom("Nature").WithRow("~").WithColumn("|").WithTopLeft("🌱").WithTopMid("🌿").WithTopRight("🌱").WithMidLeft("🍃").WithCenter("❀").WithMidRight("🍃").WithBottomLeft("🌻").WithBottomMid("🌾").WithBottomRight("🌻")
-	case "artistic":
-		selectedSymbols = tw.NewSymbolCustom("Artistic").WithRow("▬").WithColumn("▐").WithTopLeft("◈").WithTopMid("◊").WithTopRight("◈").WithMidLeft("◀").WithCenter("⬔").WithMidRight("▶").WithBottomLeft("◭").WithBottomMid("▣").WithBottomRight("◮")
-	case "8-bit":
-		selectedSymbols = tw.NewSymbolCustom("8-Bit").WithRow("■").WithColumn("█").WithTopLeft("╔").WithTopMid("▲").WithTopRight("╗").WithMidLeft("◄").WithCenter("♦").WithMidRight("►").WithBottomLeft("╚").WithBottomMid("▼").WithBottomRight("╝")
-	case "chaos":
-		selectedSymbols = tw.NewSymbolCustom("Chaos").WithRow("≈").WithColumn("§").WithTopLeft("⌘").WithTopMid("∞").WithTopRight("⌥").WithMidLeft("⚡").WithCenter("☯").WithMidRight("♞").WithBottomLeft("⌂").WithBottomMid("∆").WithBottomRight("◊")
-	case "dots":
-		selectedSymbols = tw.NewSymbolCustom("Dots").WithRow("·").WithColumn(" ").WithTopLeft("·").WithTopMid("·").WithTopRight("·").WithMidLeft(" ").WithCenter("·").WithMidRight(" ").WithBottomLeft("·").WithBottomMid("·").WithBottomRight("·")
-	case "blocks":
-		selectedSymbols = tw.NewSymbolCustom("Blocks").WithRow("▀").WithColumn("█").WithTopLeft("▛").WithTopMid("▀").WithTopRight("▜").WithMidLeft("▌").WithCenter("█").WithMidRight("▐").WithBottomLeft("▙").WithBottomMid("▄").WithBottomRight("▟")
-	case "zen":
-		selectedSymbols = tw.NewSymbolCustom("Zen").WithRow("~").WithColumn(" ").WithTopLeft(" ").WithTopMid("♨").WithTopRight(" ").WithMidLeft(" ").WithCenter("☯").WithMidRight(" ").WithBottomLeft(" ").WithBottomMid("♨").WithBottomRight(" ")
-	case "none":
-		selectedSymbols = tw.NewSymbols(tw.StyleNone)
-	default:
+	selectedSymbols, ok := tw.ParseSymbols(*symbolStyle)
+	if !ok {
 		logger.Warnf("Default symbol style '%s', using default (Light).", *symbolStyle)
 		selectedSymbols = tw.NewSymbols(tw.StyleLight)
 	}
@@ -424,25 +382,13 @@ func process(r io.Reader) error {
 
 func getHeaderConfig(alignFlag, wrapFlag string) tw.CellConfig {
 	cfgFmt := tw.CellFormatting{Alignment: tw.AlignCenter, AutoFormat: tw.On}
-	switch strings.ToLower(alignFlag) {
-	case "left":
-		cfgFmt.Alignment = tw.AlignLeft
-	case "right":
-		cfgFmt.Alignment = tw.AlignRight
-	case "center":
-		cfgFmt.Alignment = tw.AlignCenter
+	if align, ok := tw.ParseAlign(alignFlag); ok && align != tw.AlignNone {
+		cfgFmt.Alignment = align
 	}
-	switch strings.ToLower(wrapFlag) {
-	case "truncate":
+	if wrap, ok := tw.ParseAutoWrap(wrapFlag); ok {
+		cfgFmt.AutoWrap = wrap
+	} else {
 		cfgFmt.AutoWrap = tw.WrapTruncate
-	case "break":
-		cfgFmt.AutoWrap = tw.WrapBreak
-	case "none":
-		cfgFmt.AutoWrap = tw.WrapNone
-	case "normal":
-		cfgFmt.AutoWrap = tw.WrapNormal
-	default:
-		cfgFmt.AutoWrap = tw.WrapTruncate // Default for headers
 	}
 	return tw.CellConfig{
 		Formatting: cfgFmt,
@@ -452,24 +398,14 @@ func getHeaderConfig(alignFlag, wrapFlag string) tw.CellConfig {
 
 func getRowConfig(alignFlag, wrapFlag string) tw.CellConfig {
 	cfgFmt := tw.CellFormatting{}
-	switch strings.ToLower(alignFlag) {
-	case "left":
-		cfgFmt.Alignment = tw.AlignLeft
-	case "right":
-		cfgFmt.Alignment = tw.AlignRight
-	case "center":
-		cfgFmt.Alignment = tw.AlignCenter
-	default:
+	if align, ok := tw.ParseAlign(alignFlag); ok && align != tw.AlignNone {
+		cfgFmt.Alignment = align
+	} else {
 		cfgFmt.Alignment = tw.AlignLeft
 	}
-	switch strings.ToLower(wrapFlag) {
-	case "truncate":
-		cfgFmt.AutoWrap = tw.WrapTruncate
-	case "break":
-		cfgFmt.AutoWrap = tw.WrapBreak
-	case "none":
-		cfgFmt.AutoWrap = tw.WrapNone
-	default:
+	if wrap, ok := tw.ParseAutoWrap(wrapFlag); ok {
+		cfgFmt.AutoWrap = wrap
+	} else {
 		cfgFmt.AutoWrap = tw.WrapNormal
 	}
 	return tw.CellConfig{

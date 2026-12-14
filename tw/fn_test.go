@@ -137,3 +137,47 @@ func TestNormalizeNewLines(t *testing.T) {
 		}
 	}
 }
+
+func TestParseSymbolStyleNames(t *testing.T) {
+	tests := []struct {
+		name       string
+		wantColumn string
+		wantOK     bool
+	}{
+		{"ascii", "|", true},
+		{"light", "│", true},
+		{"tech", "||", true},
+		{"8-bit", "█", true},
+		{"hypno", "꩜", true},
+		{"none", "", true},
+		{"unknown-style", "", false},
+	}
+	for _, tt := range tests {
+		symbols, ok := ParseSymbols(tt.name)
+		if ok != tt.wantOK {
+			t.Errorf("ParseSymbols(%q) ok = %v, want %v", tt.name, ok, tt.wantOK)
+			continue
+		}
+		if ok && symbols.Column() != tt.wantColumn {
+			t.Errorf("ParseSymbols(%q).Column() = %q, want %q", tt.name, symbols.Column(), tt.wantColumn)
+		}
+	}
+}
+
+func TestParseVocabulary(t *testing.T) {
+	if align, ok := ParseAlign("center"); !ok || align != AlignCenter {
+		t.Errorf("ParseAlign(center) = %q, %v", align, ok)
+	}
+	if _, ok := ParseAlign("bogus"); ok {
+		t.Error("ParseAlign(bogus) should not be ok")
+	}
+	if wrap, ok := ParseAutoWrap("none"); !ok || wrap != WrapNone {
+		t.Errorf("ParseAutoWrap(none) = %d, %v", wrap, ok)
+	}
+	if mode := ParseMergeMode("hierarchical"); mode != MergeHierarchical {
+		t.Errorf("ParseMergeMode(hierarchical) = %d", mode)
+	}
+	if mode := ParseMergeMode("unknown"); mode != MergeNone {
+		t.Errorf("ParseMergeMode(unknown) = %d, want MergeNone", mode)
+	}
+}

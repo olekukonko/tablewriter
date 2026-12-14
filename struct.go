@@ -241,15 +241,8 @@ func (t *Table) extractStructFields(v reflect.Value, colOffset int, nilTypes map
 					}
 				case twKeyWrap:
 					if isFirstPass {
-						switch valTrimmed {
-						case "none":
-							t.config.Row.Formatting.AutoWrap = tw.WrapNone
-						case "normal":
-							t.config.Row.Formatting.AutoWrap = tw.WrapNormal
-						case "truncate":
-							t.config.Row.Formatting.AutoWrap = tw.WrapTruncate
-						case "break":
-							t.config.Row.Formatting.AutoWrap = tw.WrapBreak
+						if wrap, ok := tw.ParseAutoWrap(valTrimmed); ok {
+							t.config.Row.Formatting.AutoWrap = wrap
 						}
 					}
 				}
@@ -272,16 +265,10 @@ func (t *Table) extractStructFields(v reflect.Value, colOffset int, nilTypes map
 // Configuration Helper Methods
 
 func (t *Table) parseTwAlign(val string) tw.Align {
-	switch strings.ToLower(val) {
-	case "center":
-		return tw.AlignCenter
-	case "left":
-		return tw.AlignLeft
-	case "right":
-		return tw.AlignRight
-	default:
-		return tw.AlignDefault
+	if align, ok := tw.ParseAlign(val); ok {
+		return align
 	}
+	return tw.AlignDefault
 }
 
 func (t *Table) parseTwState(val string) tw.State {
