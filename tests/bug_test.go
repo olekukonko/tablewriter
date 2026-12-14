@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/fatih/color"
+
 	"github.com/olekukonko/tablewriter"
 	"github.com/olekukonko/tablewriter/pkg/twwidth"
 	"github.com/olekukonko/tablewriter/renderer"
@@ -549,6 +550,193 @@ func TestBug289(t *testing.T) {
 	}
 }
 
+// TestBug368 verifies that header auto-formatting leaves ANSI escape
+// sequences byte-for-byte unchanged while still formatting the visible text.
+// See https://github.com/olekukonko/tablewriter/issues/368
+func TestBug368(t *testing.T) {
+	tests := []struct {
+		name       string
+		header     []string
+		wantHeader string // visible header text expected in the output
+	}{
+		{
+			name:       "colored short header",
+			header:     []string{"\x1b[31mHdr\x1b[0m", "second"},
+			wantHeader: "\x1b[31mHDR\x1b[0m",
+		},
+		{
+			name:       "colored camelCase header",
+			header:     []string{"\x1b[32mmyHeader\x1b[0m", "plain"},
+			wantHeader: "\x1b[32mMY HEADER\x1b[0m",
+		},
+		{
+			name:       "colored header with multiple sequences",
+			header:     []string{"\x1b[1m\x1b[34mfirstName\x1b[0m", "x"},
+			wantHeader: "\x1b[1m\x1b[34mFIRST NAME\x1b[0m",
+		},
+		{
+			name:       "OSC hyperlink header",
+			header:     []string{"\x1b]8;;http://example.com\x1b\\myHeader\x1b]8;;\x1b\\", "second"},
+			wantHeader: "\x1b]8;;http://example.com\x1b\\MY HEADER\x1b]8;;\x1b\\",
+		},
+		{
+			name:       "OSC title header",
+			header:     []string{"\x1b]0;myTitle\x07myHeader", "second"},
+			wantHeader: "\x1b]0;myTitle\x07MY HEADER",
+		},
+		{
+			name:       "plain header unchanged",
+			header:     []string{"myHeader", "second"},
+			wantHeader: "MY HEADER",
+		},
+		{
+			name:       "ANSI sequence embedded between words",
+			header:     []string{"first \x1b[31msecond\x1b[0m", "x"},
+			wantHeader: "FIRST \x1b[31mSECOND\x1b[0m",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			table := tablewriter.NewTable(&buf)
+			table.Header(tt.header)
+			table.Append([]string{"x", "y"})
+			table.Render()
+			out := buf.String()
+
+			// No corrupted sequences such as "\x1b[31 M" (space inside,
+			// terminator uppercased to 'M').
+			if strings.Contains(out, "\x1b[31 M") || strings.Contains(out, "\x1b[0 M") ||
+				strings.Contains(out, "\x1b[32 M") || strings.Contains(out, "\x1b[34 M") ||
+				strings.Contains(out, "\x1b[1 M") {
+				t.Fatalf("ANSI escape sequences corrupted in output:\n%s", out)
+			}
+			if !strings.Contains(out, tt.wantHeader) {
+				t.Fatalf("expected header %q in output:\n%s", tt.wantHeader, out)
+			}
+			// All rendered lines must share the same display width.
+			lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
+			wantWidth := twwidth.Width(lines[0])
+			for _, line := range lines {
+				if w := twwidth.Width(line); w != wantWidth {
+					t.Fatalf("misaligned line %q (width %d, want %d):\n%s", line, w, wantWidth, out)
+				}
+			}
+		})
+	}
+}
+
+// TestBugCRLFInCell checks that a cell with Windows line endings renders the
+// same as one with plain newlines, with no stray carriage return in the output.
+func TestBugCRLFInCell(t *testing.T) {
+	render := func(newline string, opts ...tablewriter.Option) string {
+		var buf bytes.Buffer
+		table := tablewriter.NewTable(&buf, opts...)
+		table.Header([]string{"Name", "Note"})
+		table.Append([]string{"a", "line1" + newline + "line2"})
+		table.Footer([]string{"Total", "x" + newline + "y"})
+		table.Render()
+		return buf.String()
+	}
+
+	tests := []struct {
+		name string
+		opts []tablewriter.Option
+	}{
+		{"Blueprint", nil},
+		{"Markdown", []tablewriter.Option{tablewriter.WithRenderer(renderer.NewMarkdown())}},
+		{"HTML", []tablewriter.Option{tablewriter.WithRenderer(renderer.NewHTML())}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := render("\r\n", tt.opts...)
+			want := render("\n", tt.opts...)
+			if strings.Contains(got, "\r") {
+				t.Errorf("output contains a carriage return: %q", got)
+			}
+			if got != want {
+				t.Errorf("CRLF output differs from LF output\nCRLF: %q\nLF:   %q", got, want)
+			}
+		})
+	}
+
+	t.Run("Streaming", func(t *testing.T) {
+		stream := func(newline string) string {
+			var buf bytes.Buffer
+			table := tablewriter.NewTable(&buf, tablewriter.WithStreaming(tw.StreamConfig{Enable: true}))
+			if err := table.Start(); err != nil {
+				t.Fatal(err)
+			}
+			table.Header([]string{"Name", "Note"})
+			table.Append([]string{"a", "line1" + newline + "line2"})
+			if err := table.Close(); err != nil {
+				t.Fatal(err)
+			}
+			return buf.String()
+		}
+		got := stream("\r\n")
+		want := stream("\n")
+		if strings.Contains(got, "\r") {
+			t.Errorf("output contains a carriage return: %q", got)
+		}
+		if got != want {
+			t.Errorf("CRLF output differs from LF output\nCRLF: %q\nLF:   %q", got, want)
+		}
+	})
+}
+
+// TestBugMergedHeaderOverDistribution tests that batch mode correctly handles
+// over-distribution correction when merging headers, terminating early when
+// no eligible columns remain for reduction.
+func TestBugMergedHeaderOverDistribution(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf,
+		tablewriter.WithConfig(tablewriter.Config{
+			Header: tw.CellConfig{
+				Merging: tw.CellMerging{Mode: tw.MergeHorizontal},
+			},
+		}),
+		tablewriter.WithRenderer(renderer.NewBlueprint(tw.Rendition{
+			Settings: tw.Settings{
+				Separators: tw.Separators{BetweenRows: tw.Off},
+			},
+		})),
+	)
+	// Short merged header spanning many columns with narrow content
+	table.Header([]string{"Merged", "Merged", "Merged", "Merged"})
+	table.Append([]string{"A", "B", "C", "D"})
+	table.Append([]string{"1", "2", "3", "4"})
+	table.Render()
+
+	output := buf.String()
+	lines := strings.Split(strings.TrimSpace(output), "\n")
+
+	// All lines should have the same width (consistent table rendering)
+	if len(lines) == 0 {
+		t.Fatal("no output lines")
+	}
+	firstWidth := twwidth.Width(lines[0])
+	for i, line := range lines {
+		w := twwidth.Width(line)
+		if w != firstWidth {
+			t.Errorf("line %d has width %d, expected %d: %s", i, w, firstWidth, line)
+		}
+	}
+
+	expected := `
+		┌───────────────────────────────────┐
+		│              MERGED               │
+		├────────┬────────┬────────┬────────┤
+		│ A      │ B      │ C      │ D      │
+		│ 1      │ 2      │ 3      │ 4      │
+		└────────┴────────┴────────┴────────┘
+	`
+	if !visualCheck(t, "MergedHeaderOverDistribution", output, expected) {
+		t.Error(table.Debug())
+	}
+}
+
 // TestBugRenditionDebugLeak verifies that Blueprint.Rendition() does not emit debug
 // output when WithDebug(false) is applied via Options(). Previously, when a table was
 // created with WithDebug(true) and then reconfigured via Options() with WithDebug(false)
@@ -659,193 +847,6 @@ func TestBugStreamWidthReduction(t *testing.T) {
 				lineWidth := twwidth.Width(line) - 2
 				if lineWidth > tt.global {
 					t.Errorf("line %d exceeds global width %d (got %d): %s", i, tt.global, lineWidth, line)
-				}
-			}
-		})
-	}
-}
-
-// TestBugMergedHeaderOverDistribution tests that batch mode correctly handles
-// over-distribution correction when merging headers, terminating early when
-// no eligible columns remain for reduction.
-func TestBugMergedHeaderOverDistribution(t *testing.T) {
-	var buf bytes.Buffer
-	table := tablewriter.NewTable(&buf,
-		tablewriter.WithConfig(tablewriter.Config{
-			Header: tw.CellConfig{
-				Merging: tw.CellMerging{Mode: tw.MergeHorizontal},
-			},
-		}),
-		tablewriter.WithRenderer(renderer.NewBlueprint(tw.Rendition{
-			Settings: tw.Settings{
-				Separators: tw.Separators{BetweenRows: tw.Off},
-			},
-		})),
-	)
-	// Short merged header spanning many columns with narrow content
-	table.Header([]string{"Merged", "Merged", "Merged", "Merged"})
-	table.Append([]string{"A", "B", "C", "D"})
-	table.Append([]string{"1", "2", "3", "4"})
-	table.Render()
-
-	output := buf.String()
-	lines := strings.Split(strings.TrimSpace(output), "\n")
-
-	// All lines should have the same width (consistent table rendering)
-	if len(lines) == 0 {
-		t.Fatal("no output lines")
-	}
-	firstWidth := twwidth.Width(lines[0])
-	for i, line := range lines {
-		w := twwidth.Width(line)
-		if w != firstWidth {
-			t.Errorf("line %d has width %d, expected %d: %s", i, w, firstWidth, line)
-		}
-	}
-
-	expected := `
-		┌───────────────────────────────────┐
-		│              MERGED               │
-		├────────┬────────┬────────┬────────┤
-		│ A      │ B      │ C      │ D      │
-		│ 1      │ 2      │ 3      │ 4      │
-		└────────┴────────┴────────┴────────┘
-	`
-	if !visualCheck(t, "MergedHeaderOverDistribution", output, expected) {
-		t.Error(table.Debug())
-	}
-}
-
-// TestBugCRLFInCell checks that a cell with Windows line endings renders the
-// same as one with plain newlines, with no stray carriage return in the output.
-func TestBugCRLFInCell(t *testing.T) {
-	render := func(newline string, opts ...tablewriter.Option) string {
-		var buf bytes.Buffer
-		table := tablewriter.NewTable(&buf, opts...)
-		table.Header([]string{"Name", "Note"})
-		table.Append([]string{"a", "line1" + newline + "line2"})
-		table.Footer([]string{"Total", "x" + newline + "y"})
-		table.Render()
-		return buf.String()
-	}
-
-	tests := []struct {
-		name string
-		opts []tablewriter.Option
-	}{
-		{"Blueprint", nil},
-		{"Markdown", []tablewriter.Option{tablewriter.WithRenderer(renderer.NewMarkdown())}},
-		{"HTML", []tablewriter.Option{tablewriter.WithRenderer(renderer.NewHTML())}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := render("\r\n", tt.opts...)
-			want := render("\n", tt.opts...)
-			if strings.Contains(got, "\r") {
-				t.Errorf("output contains a carriage return: %q", got)
-			}
-			if got != want {
-				t.Errorf("CRLF output differs from LF output\nCRLF: %q\nLF:   %q", got, want)
-			}
-		})
-	}
-
-	t.Run("Streaming", func(t *testing.T) {
-		stream := func(newline string) string {
-			var buf bytes.Buffer
-			table := tablewriter.NewTable(&buf, tablewriter.WithStreaming(tw.StreamConfig{Enable: true}))
-			if err := table.Start(); err != nil {
-				t.Fatal(err)
-			}
-			table.Header([]string{"Name", "Note"})
-			table.Append([]string{"a", "line1" + newline + "line2"})
-			if err := table.Close(); err != nil {
-				t.Fatal(err)
-			}
-			return buf.String()
-		}
-		got := stream("\r\n")
-		want := stream("\n")
-		if strings.Contains(got, "\r") {
-			t.Errorf("output contains a carriage return: %q", got)
-		}
-		if got != want {
-			t.Errorf("CRLF output differs from LF output\nCRLF: %q\nLF:   %q", got, want)
-		}
-	})
-}
-
-// TestBug368 verifies that header auto-formatting leaves ANSI escape
-// sequences byte-for-byte unchanged while still formatting the visible text.
-// See https://github.com/olekukonko/tablewriter/issues/368
-func TestBug368(t *testing.T) {
-	tests := []struct {
-		name       string
-		header     []string
-		wantHeader string // visible header text expected in the output
-	}{
-		{
-			name:       "colored short header",
-			header:     []string{"\x1b[31mHdr\x1b[0m", "second"},
-			wantHeader: "\x1b[31mHDR\x1b[0m",
-		},
-		{
-			name:       "colored camelCase header",
-			header:     []string{"\x1b[32mmyHeader\x1b[0m", "plain"},
-			wantHeader: "\x1b[32mMY HEADER\x1b[0m",
-		},
-		{
-			name:       "colored header with multiple sequences",
-			header:     []string{"\x1b[1m\x1b[34mfirstName\x1b[0m", "x"},
-			wantHeader: "\x1b[1m\x1b[34mFIRST NAME\x1b[0m",
-		},
-		{
-			name:       "OSC hyperlink header",
-			header:     []string{"\x1b]8;;http://example.com\x1b\\myHeader\x1b]8;;\x1b\\", "second"},
-			wantHeader: "\x1b]8;;http://example.com\x1b\\MY HEADER\x1b]8;;\x1b\\",
-		},
-		{
-			name:       "OSC title header",
-			header:     []string{"\x1b]0;myTitle\x07myHeader", "second"},
-			wantHeader: "\x1b]0;myTitle\x07MY HEADER",
-		},
-		{
-			name:       "plain header unchanged",
-			header:     []string{"myHeader", "second"},
-			wantHeader: "MY HEADER",
-		},
-		{
-			name:       "ANSI sequence embedded between words",
-			header:     []string{"first \x1b[31msecond\x1b[0m", "x"},
-			wantHeader: "FIRST \x1b[31mSECOND\x1b[0m",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			var buf bytes.Buffer
-			table := tablewriter.NewTable(&buf)
-			table.Header(tt.header)
-			table.Append([]string{"x", "y"})
-			table.Render()
-			out := buf.String()
-
-			// No corrupted sequences such as "\x1b[31 M" (space inside,
-			// terminator uppercased to 'M').
-			if strings.Contains(out, "\x1b[31 M") || strings.Contains(out, "\x1b[0 M") ||
-				strings.Contains(out, "\x1b[32 M") || strings.Contains(out, "\x1b[34 M") ||
-				strings.Contains(out, "\x1b[1 M") {
-				t.Fatalf("ANSI escape sequences corrupted in output:\n%s", out)
-			}
-			if !strings.Contains(out, tt.wantHeader) {
-				t.Fatalf("expected header %q in output:\n%s", tt.wantHeader, out)
-			}
-			// All rendered lines must share the same display width.
-			lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
-			wantWidth := twwidth.Width(lines[0])
-			for _, line := range lines {
-				if w := twwidth.Width(line); w != wantWidth {
-					t.Fatalf("misaligned line %q (width %d, want %d):\n%s", line, w, wantWidth, out)
 				}
 			}
 		})

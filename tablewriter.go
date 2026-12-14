@@ -11,6 +11,7 @@ import (
 	"github.com/olekukonko/errors"
 	"github.com/olekukonko/ll"
 	"github.com/olekukonko/ll/lh"
+
 	"github.com/olekukonko/tablewriter/pkg/twcache"
 	"github.com/olekukonko/tablewriter/pkg/twwarp"
 	"github.com/olekukonko/tablewriter/pkg/twwidth"
@@ -99,28 +100,6 @@ func NewWriter(w io.Writer) *Table {
 	if t.logger != nil {
 		t.logger.Debug("NewWriter created buffered Table")
 	}
-	return t
-}
-
-// Caption sets the table caption (legacy method).
-// Defaults to BottomCenter alignment, wrapping to table width.
-func (t *Table) Caption(caption tw.Caption) *Table { // This is the one we modified
-	originalSpot := caption.Spot
-	originalAlign := caption.Align
-
-	if caption.Spot == tw.SpotNone {
-		caption.Spot = tw.SpotBottomCenter
-		t.logger.Debugf("[Table.Caption] Input Spot was SpotNone, defaulting Spot to SpotBottomCenter (%d)", caption.Spot)
-	}
-
-	if caption.Align == "" || caption.Align == tw.AlignDefault || caption.Align == tw.AlignNone {
-		caption.Align = captionAlignForSpot(caption.Spot)
-		t.logger.Debugf("[Table.Caption] Input Align was empty/default, defaulting Align to %s for Spot %d", caption.Align, caption.Spot)
-	}
-
-	t.caption = caption // t.caption on the struct is now updated.
-	t.logger.Debugf("Caption method called: Input(Spot:%v, Align:%q), Final(Spot:%v, Align:%q), Text:'%.20s', MaxWidth:%d",
-		originalSpot, originalAlign, t.caption.Spot, t.caption.Align, t.caption.Text, t.caption.Width)
 	return t
 }
 
@@ -217,6 +196,28 @@ func (t *Table) Bulk(rows interface{}) error {
 	return nil
 }
 
+// Caption sets the table caption (legacy method).
+// Defaults to BottomCenter alignment, wrapping to table width.
+func (t *Table) Caption(caption tw.Caption) *Table { // This is the one we modified
+	originalSpot := caption.Spot
+	originalAlign := caption.Align
+
+	if caption.Spot == tw.SpotNone {
+		caption.Spot = tw.SpotBottomCenter
+		t.logger.Debugf("[Table.Caption] Input Spot was SpotNone, defaulting Spot to SpotBottomCenter (%d)", caption.Spot)
+	}
+
+	if caption.Align == "" || caption.Align == tw.AlignDefault || caption.Align == tw.AlignNone {
+		caption.Align = captionAlignForSpot(caption.Spot)
+		t.logger.Debugf("[Table.Caption] Input Align was empty/default, defaulting Align to %s for Spot %d", caption.Align, caption.Spot)
+	}
+
+	t.caption = caption // t.caption on the struct is now updated.
+	t.logger.Debugf("Caption method called: Input(Spot:%v, Align:%q), Final(Spot:%v, Align:%q), Text:'%.20s', MaxWidth:%d",
+		originalSpot, originalAlign, t.caption.Spot, t.caption.Align, t.caption.Text, t.caption.Width)
+	return t
+}
+
 // Config returns the current table configuration.
 // No parameters are required.
 // Returns the Config struct with current settings.
@@ -241,11 +242,64 @@ func (t *Table) Configure(fn func(cfg *Config)) *Table {
 	return t
 }
 
+// Counters returns the slice of all active counter instances.
+// This is useful when multiple counters are enabled.
+// It must be called *after* Render().
+func (t *Table) Counters() []tw.Counter {
+	return t.counters
+}
+
 // Debug retrieves the accumulated debug trace logs.
 // No parameters are required.
 // Returns a slice of debug messages including renderer logs.
 func (t *Table) Debug() *bytes.Buffer {
 	return t.trace
+}
+
+// Footer sets the table's footer content, padding to match column count.
+// Parameter footers is a slice of strings for footer content.
+// No return value.
+// Footer sets the table's footer content.
+// Parameter footers is a slice of strings for footer content.
+// In streaming mode, this processes and stores the footer for rendering by Close().
+func (t *Table) Footer(elements ...any) {
+	t.ensureInitialized()
+	t.logger.Debugf("Footer() method called with raw variadic elements: %v (len %d). Streaming: %v, Started: %v", elements, len(elements), t.config.Stream.Enable, t.hasPrinted)
+
+	// just forget
+	if t.config.Behavior.Footer.Hide.Enabled() {
+		return
+	}
+
+	if t.config.Stream.Enable && t.hasPrinted {
+		//  Streaming Path
+		actualCellsToProcess := t.processVariadic(elements)
+		footersAsStrings, err := t.convertCellsToStrings(actualCellsToProcess, t.config.Footer)
+		if err != nil {
+			t.logger.Errorf("Footer(): Failed to convert footer elements to strings for streaming: %v", err)
+			footersAsStrings = []string{} // Use empty on error
+		}
+		errStream := t.streamStoreFooter(footersAsStrings) // streamStoreFooter handles padding to streamNumCols internally
+		if errStream != nil {
+			t.logger.Errorf("Error processing streaming footer: %v", errStream)
+		}
+		return
+	}
+
+	//  Batch Path
+	processedElements := t.processVariadic(elements)
+	t.logger.Debugf("Footer() (Batch): Effective cells to process: %v", processedElements)
+
+	footersAsStrings, err := t.convertCellsToStrings(processedElements, t.config.Footer)
+	if err != nil {
+		t.logger.Errorf("Footer() (Batch): Failed to convert to strings: %v", err)
+		t.rawFooters = []string{} // Set to empty on error
+		return
+	}
+
+	t.rawFooters = footersAsStrings
+
+	t.logger.Debugf("Footer set (batch mode).")
 }
 
 // Header sets the table's header content, padding to match column count.
@@ -297,50 +351,26 @@ func (t *Table) Header(elements ...any) {
 	t.logger.Debugf("Header set (batch mode).")
 }
 
-// Footer sets the table's footer content, padding to match column count.
-// Parameter footers is a slice of strings for footer content.
-// No return value.
-// Footer sets the table's footer content.
-// Parameter footers is a slice of strings for footer content.
-// In streaming mode, this processes and stores the footer for rendering by Close().
-func (t *Table) Footer(elements ...any) {
-	t.ensureInitialized()
-	t.logger.Debugf("Footer() method called with raw variadic elements: %v (len %d). Streaming: %v, Started: %v", elements, len(elements), t.config.Stream.Enable, t.hasPrinted)
-
-	// just forget
-	if t.config.Behavior.Footer.Hide.Enabled() {
-		return
-	}
-
-	if t.config.Stream.Enable && t.hasPrinted {
-		//  Streaming Path
-		actualCellsToProcess := t.processVariadic(elements)
-		footersAsStrings, err := t.convertCellsToStrings(actualCellsToProcess, t.config.Footer)
-		if err != nil {
-			t.logger.Errorf("Footer(): Failed to convert footer elements to strings for streaming: %v", err)
-			footersAsStrings = []string{} // Use empty on error
+// Lines returns the total number of lines rendered.
+// This method is only effective if the WithLineCounter() option was used during
+// table initialization and must be called *after* Render().
+// It actively searches for the default tw.LineCounter among all active counters.
+// It returns -1 if the line counter was not enabled.
+func (t *Table) Lines() int {
+	for _, counter := range t.counters {
+		if lc, ok := counter.(*tw.LineCounter); ok {
+			return lc.Total()
 		}
-		errStream := t.streamStoreFooter(footersAsStrings) // streamStoreFooter handles padding to streamNumCols internally
-		if errStream != nil {
-			t.logger.Errorf("Error processing streaming footer: %v", errStream)
-		}
-		return
 	}
+	// use -1 to indicate no line counter is attached
+	return -1
+}
 
-	//  Batch Path
-	processedElements := t.processVariadic(elements)
-	t.logger.Debugf("Footer() (Batch): Effective cells to process: %v", processedElements)
-
-	footersAsStrings, err := t.convertCellsToStrings(processedElements, t.config.Footer)
-	if err != nil {
-		t.logger.Errorf("Footer() (Batch): Failed to convert to strings: %v", err)
-		t.rawFooters = []string{} // Set to empty on error
-		return
-	}
-
-	t.rawFooters = footersAsStrings
-
-	t.logger.Debugf("Footer set (batch mode).")
+// Logger retrieves the table's logger instance.
+// No parameters are required.
+// Returns the ll.Logger instance used for debug tracing.
+func (t *Table) Logger() *ll.Logger {
+	return t.logger
 }
 
 // Options updates the table's Options using a provided function.
@@ -409,6 +439,21 @@ func (t *Table) Options(opts ...Option) *Table {
 	return t
 }
 
+// Render triggers the table rendering process to the configured writer.
+// No parameters are required.
+// Returns an error if rendering fails.
+func (t *Table) Render() error {
+	return t.render()
+}
+
+// Renderer retrieves the current renderer instance used by the table.
+// No parameters are required.
+// Returns the tw.Renderer interface instance.
+func (t *Table) Renderer() tw.Renderer {
+	t.logger.Debug("Renderer requested")
+	return t.renderer
+}
+
 // Reset clears all data (headers, rows, footers, caption) and rendering state
 // from the table, allowing the Table instance to be reused for a new table
 // with the same configuration and writer.
@@ -469,35 +514,6 @@ func (t *Table) Reset() {
 	}
 
 	t.logger.Info("Table instance has been reset.")
-}
-
-// Render triggers the table rendering process to the configured writer.
-// No parameters are required.
-// Returns an error if rendering fails.
-func (t *Table) Render() error {
-	return t.render()
-}
-
-// Lines returns the total number of lines rendered.
-// This method is only effective if the WithLineCounter() option was used during
-// table initialization and must be called *after* Render().
-// It actively searches for the default tw.LineCounter among all active counters.
-// It returns -1 if the line counter was not enabled.
-func (t *Table) Lines() int {
-	for _, counter := range t.counters {
-		if lc, ok := counter.(*tw.LineCounter); ok {
-			return lc.Total()
-		}
-	}
-	// use -1 to indicate no line counter is attached
-	return -1
-}
-
-// Counters returns the slice of all active counter instances.
-// This is useful when multiple counters are enabled.
-// It must be called *after* Render().
-func (t *Table) Counters() []tw.Counter {
-	return t.counters
 }
 
 // Trimmer trims whitespace from a string based on the Table’s configuration.
@@ -634,10 +650,6 @@ func (t *Table) hasFooterElements() bool {
 	return hasContent || hasTopPadding || hasBottomPaddingConfig
 }
 
-func (t *Table) hasStreamFooterElements() bool {
-	return len(t.streamFooterLines) > 0 || t.hasFooterElements()
-}
-
 // hasPerColumnBottomPadding checks for per-column bottom padding in footer.
 // No parameters are required.
 // Returns true if any per-column bottom padding is defined.
@@ -653,19 +665,8 @@ func (t *Table) hasPerColumnBottomPadding() bool {
 	return false
 }
 
-// Logger retrieves the table's logger instance.
-// No parameters are required.
-// Returns the ll.Logger instance used for debug tracing.
-func (t *Table) Logger() *ll.Logger {
-	return t.logger
-}
-
-// Renderer retrieves the current renderer instance used by the table.
-// No parameters are required.
-// Returns the tw.Renderer interface instance.
-func (t *Table) Renderer() tw.Renderer {
-	t.logger.Debug("Renderer requested")
-	return t.renderer
+func (t *Table) hasStreamFooterElements() bool {
+	return len(t.streamFooterLines) > 0 || t.hasFooterElements()
 }
 
 // maxColumns calculates the maximum column count across sections.

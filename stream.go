@@ -5,9 +5,42 @@ import (
 	"strings"
 
 	"github.com/olekukonko/errors"
+
 	"github.com/olekukonko/tablewriter/pkg/twwidth"
 	"github.com/olekukonko/tablewriter/tw"
 )
+
+// streamCaptionWriter passes renderer output through to w, printing a top
+// caption ahead of the first write and tracking the table width for a bottom one.
+type streamCaptionWriter struct {
+	t       *Table
+	w       io.Writer
+	width   int
+	written bool
+}
+
+func (c *streamCaptionWriter) Write(p []byte) (int, error) {
+	for _, line := range strings.Split(string(p), tw.NewLine) {
+		c.width = max(c.width, twwidth.Width(line))
+	}
+	if !c.written {
+		c.written = true
+		if c.isTop() {
+			c.t.printTopBottomCaption(c.w, c.width)
+		}
+	}
+	return c.w.Write(p)
+}
+
+func (c *streamCaptionWriter) close() {
+	if !c.written || !c.isTop() {
+		c.t.printTopBottomCaption(c.w, c.width)
+	}
+}
+
+func (c *streamCaptionWriter) isTop() bool {
+	return c.t.caption.Spot >= tw.SpotTopLeft && c.t.caption.Spot <= tw.SpotTopRight
+}
 
 // Close finalizes the table stream.
 // It requires the stream to be started (by calling NewStreamTable).
@@ -100,24 +133,6 @@ func (t *Table) Close() error {
 
 	t.logger.Debug("Stream ended. hasPrinted = false.")
 	return firstErr
-}
-
-// streamWriteError returns the first destination write error observed while
-// streaming, if any.
-func (t *Table) streamWriteError() error {
-	if t.streamOutput == nil || t.streamOutput.err == nil {
-		return nil
-	}
-	return errors.Newf("failed to write table output").Wrap(t.streamOutput.err)
-}
-
-func (t *Table) recordStreamLine(resp renderMergeResponse, position tw.Position) {
-	t.lastRenderedLineContent = resp.cellsContent
-	t.lastRenderedMergeState = make(map[int]tw.MergeState, len(resp.cells))
-	for colIdx, cellCtx := range resp.cells {
-		t.lastRenderedMergeState[colIdx] = cellCtx.Merge
-	}
-	t.lastRenderedPosition = position
 }
 
 // Start initializes the table stream.
@@ -257,36 +272,202 @@ func (t *Table) Start() error {
 	return err
 }
 
-// streamCaptionWriter passes renderer output through to w, printing a top
-// caption ahead of the first write and tracking the table width for a bottom one.
-type streamCaptionWriter struct {
-	t       *Table
-	w       io.Writer
-	width   int
-	written bool
-}
+func (t *Table) applyStreamGlobalWidthLimit() {
+	// Apply Global Constraint (Widths.Global takes precedence over MaxWidth, matching batch mode)
+	globalLimit := t.effectiveMaxWidth()
+	if globalLimit > 0 && t.streamNumCols > 0 {
+		t.logger.Debug("streamCalculateWidths: Applying global stream width constraint %d", globalLimit)
+		currentTotalColumnWidthsSum := 0
+		t.streamWidths.Each(func(_, w int) {
+			currentTotalColumnWidthsSum += w
+		})
 
-func (c *streamCaptionWriter) Write(p []byte) (int, error) {
-	for _, line := range strings.Split(string(p), tw.NewLine) {
-		c.width = max(c.width, twwidth.Width(line))
-	}
-	if !c.written {
-		c.written = true
-		if c.isTop() {
-			c.t.printTopBottomCaption(c.w, c.width)
+		// Factor in the actual Outer Borders to the total physical width
+		numSeparators := 0
+		if t.renderer != nil {
+			rCfg := t.renderer.Config()
+			if t.streamNumCols > 1 && rCfg.Settings.Separators.BetweenColumns.Enabled() {
+				numSeparators += (t.streamNumCols - 1) * twwidth.Width(rCfg.Symbols.Column())
+			}
+			if rCfg.Borders.Left.Enabled() {
+				numSeparators += twwidth.Width(rCfg.Symbols.Column())
+			}
+			if rCfg.Borders.Right.Enabled() {
+				numSeparators += twwidth.Width(rCfg.Symbols.Column())
+			}
+		} else {
+			// Fallback if renderer is not configured yet
+			if t.streamNumCols > 1 {
+				numSeparators += (t.streamNumCols - 1)
+			}
+			numSeparators += 2
+		}
+
+		totalWidthIncludingSeparators := currentTotalColumnWidthsSum + numSeparators
+
+		if globalLimit < totalWidthIncludingSeparators && totalWidthIncludingSeparators > 0 {
+			t.logger.Debug("streamCalculateWidths: Total calculated width (%d incl separators) exceeds global stream width (%d). Shrinking.", totalWidthIncludingSeparators, globalLimit)
+
+			targetSumForColumnWidths := globalLimit - numSeparators
+			if targetSumForColumnWidths < t.streamNumCols && t.streamNumCols > 0 { // Ensure at least 1 per column if possible
+				targetSumForColumnWidths = t.streamNumCols
+			} else if targetSumForColumnWidths < 0 {
+				targetSumForColumnWidths = 0
+			}
+
+			excess := currentTotalColumnWidthsSum - targetSumForColumnWidths
+			for excess > 0 {
+				maxW := -1
+				for i := 0; i < t.streamNumCols; i++ {
+					w := t.streamWidths.Get(i)
+					if w > 1 && w > maxW { // min width 1
+						maxW = w
+					}
+				}
+				if maxW <= 1 {
+					break
+				}
+				var maxCols []int
+				for i := 0; i < t.streamNumCols; i++ {
+					if t.streamWidths.Get(i) == maxW {
+						maxCols = append(maxCols, i)
+					}
+				}
+				for i := len(maxCols) - 1; i >= 0; i-- {
+					colIdx := maxCols[i]
+					if excess > 0 {
+						t.streamWidths.Set(colIdx, maxW-1)
+						excess--
+					}
+				}
+			}
+			t.logger.Debug("streamCalculateWidths: Widths after scaling and distribution: %v", t.streamWidths)
+		} else {
+			t.logger.Debug("streamCalculateWidths: Total calculated width (%d) fits global stream width (%d). No scaling needed.", totalWidthIncludingSeparators, globalLimit)
 		}
 	}
-	return c.w.Write(p)
 }
 
-func (c *streamCaptionWriter) isTop() bool {
-	return c.t.caption.Spot >= tw.SpotTopLeft && c.t.caption.Spot <= tw.SpotTopRight
-}
+func (t *Table) deriveStreamWidths(sampling []string, config tw.CellConfig) {
+	// Use padding and autowrap from the provided config
+	paddingForWidthCalc := config.Padding
+	autoWrapForWidthCalc := config.Formatting.AutoWrap
 
-func (c *streamCaptionWriter) close() {
-	if !c.written || !c.isTop() {
-		c.t.printTopBottomCaption(c.w, c.width)
+	if t.config.Widths.PerColumn != nil && t.config.Widths.PerColumn.Len() > 0 {
+		t.logger.Debug("streamCalculateWidths: Using widths from Config.Widths.PerColumn")
+		for i := 0; i < t.streamNumCols; i++ {
+			width, ok := t.config.Widths.PerColumn.OK(i)
+			if !ok {
+				width = 0
+			}
+			if width > 0 && width < 1 {
+				width = 1
+			} else if width < 0 {
+				width = 0
+			}
+			t.streamWidths.Set(i, width)
+		}
+	} else {
+		// No PerColumn config, derive from sampling intelligently
+		t.logger.Debug("streamCalculateWidths: Intelligently deriving widths from sample data content and padding.")
+		var sampleContentDisplayWidths []int
+
+		if len(sampling) > 0 {
+			// Run sampling through prepareContent to apply AutoFormat (Title case),
+			// trims, and tabs BEFORE calculating the required space.
+			processedLines := t.prepareContent(sampling, config, nil)
+
+			// Extract the true formatted display width of the content (without padding)
+			sampleContentDisplayWidths = make([]int, t.streamNumCols)
+			for i := 0; i < t.streamNumCols; i++ {
+				maxW := 0
+				for _, line := range processedLines {
+					if i < len(line) {
+						w := twwidth.Width(line[i])
+						if w > maxW {
+							maxW = w
+						}
+					}
+				}
+				sampleContentDisplayWidths[i] = maxW
+			}
+		}
+
+		ellipsisWidthBuffer := 0
+		if autoWrapForWidthCalc == tw.WrapTruncate {
+			ellipsisWidthBuffer = twwidth.Width(tw.CharEllipsis)
+		}
+		varianceBuffer := 2 // Your suggested variance
+		minTotalColWidth := tw.MinimumColumnWidth
+
+		for i := 0; i < t.streamNumCols; i++ {
+			colPad := resolveCellPadding(paddingForWidthCalc, i)
+			currentPadLWidth := twwidth.Width(colPad.Left)
+			currentPadRWidth := twwidth.Width(colPad.Right)
+			currentTotalPaddingWidth := currentPadLWidth + currentPadRWidth
+
+			// Extract the true formatted content width
+			sampleContentDisplayWidth := 0
+			if i < len(sampleContentDisplayWidths) {
+				sampleContentDisplayWidth = sampleContentDisplayWidths[i]
+			}
+
+			// Start with the target content width logic
+			targetContentWidth := sampleContentDisplayWidth
+			if autoWrapForWidthCalc == tw.WrapTruncate {
+				// If content is short, ensure it's at least wide enough for an ellipsis
+				if targetContentWidth < ellipsisWidthBuffer {
+					targetContentWidth = ellipsisWidthBuffer
+				}
+			}
+			targetContentWidth += varianceBuffer // Add variance
+
+			// Now calculate the total cell width based on this buffered content target + padding
+			calculatedWidth := targetContentWidth + currentTotalPaddingWidth
+
+			// Apply an absolute minimum total column width
+			if calculatedWidth > 0 && calculatedWidth < minTotalColWidth {
+				t.logger.Debug("streamCalculateWidths: Col %d, InitialCalcW=%d (ContentTarget=%d + Pad=%d) is less than MinTotalW=%d. Adjusting to MinTotalW.",
+					i, calculatedWidth, targetContentWidth, currentTotalPaddingWidth, minTotalColWidth)
+				calculatedWidth = minTotalColWidth
+			} else if calculatedWidth <= 0 && sampleContentDisplayWidth > 0 { // If content exists but calc width is 0
+				// Ensure at least min width or content + padding + buffers
+				fallbackWidth := sampleContentDisplayWidth + currentTotalPaddingWidth
+				if autoWrapForWidthCalc == tw.WrapTruncate {
+					fallbackWidth += ellipsisWidthBuffer
+				}
+				fallbackWidth += varianceBuffer
+				calculatedWidth = tw.Max(minTotalColWidth, fallbackWidth)
+				if calculatedWidth <= 0 && (currentTotalPaddingWidth+1) > 0 { // last resort if all else is zero
+					calculatedWidth = currentTotalPaddingWidth + 1
+				} else if calculatedWidth <= 0 {
+					calculatedWidth = 1 // absolute last resort
+				}
+
+				t.logger.Debug("streamCalculateWidths: Col %d, CalculatedW was <=0 despite content. Adjusted to %d.", i, calculatedWidth)
+			} else if calculatedWidth <= 0 && sampleContentDisplayWidth == 0 {
+				// Column is truly empty in sample and buffers didn't make it positive, or minTotalColWidth is 0.
+				// Keep width 0 (it will be hidden by renderer if all content is empty for this col)
+				// Or, if we want empty columns to have a minimum presence (even if just padding):
+				// calculatedWidth = currentTotalPaddingWidth // This would make it just wide enough for padding
+				// For now, let truly empty sample + no min width result in 0.
+				calculatedWidth = 0 // Explicitly set to 0 if it ended up non-positive and no content
+			}
+
+			t.streamWidths.Set(i, calculatedWidth)
+			t.logger.Debug("streamCalculateWidths: Col %d, SampleContentW=%d, PadW=%d, EllipsisBufIfTruncate=%d, VarianceBuf=%d -> FinalTotalColW=%d",
+				i, sampleContentDisplayWidth, currentTotalPaddingWidth, ellipsisWidthBuffer, varianceBuffer, calculatedWidth)
+		}
 	}
+}
+
+func (t *Table) recordStreamLine(resp renderMergeResponse, position tw.Position) {
+	t.lastRenderedLineContent = resp.cellsContent
+	t.lastRenderedMergeState = make(map[int]tw.MergeState, len(resp.cells))
+	for colIdx, cellCtx := range resp.cells {
+		t.lastRenderedMergeState[colIdx] = cellCtx.Merge
+	}
+	t.lastRenderedPosition = position
 }
 
 // streamAppendRow processes and renders a single row in streaming mode.
@@ -495,32 +676,6 @@ func (t *Table) streamAppendRow(row interface{}) error {
 	return nil
 }
 
-func (t *Table) streamRenderRowPadding(padChar string, rowMerges map[int]tw.MergeState, nextLines [][]string, location tw.Location) {
-	paddingLine := t.buildPaddingLineContents(padChar, t.streamWidths, t.streamNumCols, rowMerges)
-	resp := t.streamBuildCellContexts(tw.Row, 0, 0, [][]string{paddingLine}, rowMerges, t.config.Row)
-	resp.location = location
-	if len(nextLines) > 0 {
-		nextResp := t.streamBuildCellContexts(tw.Row, 0, 0, nextLines, rowMerges, t.config.Row)
-		resp.nextCells = nextResp.cells
-	}
-	t.renderer.Row(paddingLine, tw.Formatting{
-		Row: tw.RowContext{
-			Widths:       t.streamWidths,
-			ColMaxWidths: tw.CellWidth{PerColumn: t.streamWidths},
-			Current:      resp.cells,
-			Previous:     resp.prevCells,
-			Next:         resp.nextCells,
-			Position:     tw.Row,
-			Location:     resp.location,
-		},
-		Level:            tw.LevelBody,
-		IsSubRow:         true,
-		NormalizedWidths: t.streamWidths,
-		HasFooter:        t.hasStreamFooterElements(),
-	})
-	t.recordStreamLine(resp, tw.Row)
-}
-
 // streamBuildCellContexts creates CellContext objects for a given line in streaming mode.
 // Parameters:
 // - position: The section being processed (Header, Row, Footer).
@@ -644,195 +799,6 @@ func (t *Table) streamCalculateWidths(sampling []string, config tw.CellConfig) i
 	return t.streamNumCols
 }
 
-func (t *Table) deriveStreamWidths(sampling []string, config tw.CellConfig) {
-	// Use padding and autowrap from the provided config
-	paddingForWidthCalc := config.Padding
-	autoWrapForWidthCalc := config.Formatting.AutoWrap
-
-	if t.config.Widths.PerColumn != nil && t.config.Widths.PerColumn.Len() > 0 {
-		t.logger.Debug("streamCalculateWidths: Using widths from Config.Widths.PerColumn")
-		for i := 0; i < t.streamNumCols; i++ {
-			width, ok := t.config.Widths.PerColumn.OK(i)
-			if !ok {
-				width = 0
-			}
-			if width > 0 && width < 1 {
-				width = 1
-			} else if width < 0 {
-				width = 0
-			}
-			t.streamWidths.Set(i, width)
-		}
-	} else {
-		// No PerColumn config, derive from sampling intelligently
-		t.logger.Debug("streamCalculateWidths: Intelligently deriving widths from sample data content and padding.")
-		var sampleContentDisplayWidths []int
-
-		if len(sampling) > 0 {
-			// Run sampling through prepareContent to apply AutoFormat (Title case),
-			// trims, and tabs BEFORE calculating the required space.
-			processedLines := t.prepareContent(sampling, config, nil)
-
-			// Extract the true formatted display width of the content (without padding)
-			sampleContentDisplayWidths = make([]int, t.streamNumCols)
-			for i := 0; i < t.streamNumCols; i++ {
-				maxW := 0
-				for _, line := range processedLines {
-					if i < len(line) {
-						w := twwidth.Width(line[i])
-						if w > maxW {
-							maxW = w
-						}
-					}
-				}
-				sampleContentDisplayWidths[i] = maxW
-			}
-		}
-
-		ellipsisWidthBuffer := 0
-		if autoWrapForWidthCalc == tw.WrapTruncate {
-			ellipsisWidthBuffer = twwidth.Width(tw.CharEllipsis)
-		}
-		varianceBuffer := 2 // Your suggested variance
-		minTotalColWidth := tw.MinimumColumnWidth
-
-		for i := 0; i < t.streamNumCols; i++ {
-			colPad := resolveCellPadding(paddingForWidthCalc, i)
-			currentPadLWidth := twwidth.Width(colPad.Left)
-			currentPadRWidth := twwidth.Width(colPad.Right)
-			currentTotalPaddingWidth := currentPadLWidth + currentPadRWidth
-
-			// Extract the true formatted content width
-			sampleContentDisplayWidth := 0
-			if i < len(sampleContentDisplayWidths) {
-				sampleContentDisplayWidth = sampleContentDisplayWidths[i]
-			}
-
-			// Start with the target content width logic
-			targetContentWidth := sampleContentDisplayWidth
-			if autoWrapForWidthCalc == tw.WrapTruncate {
-				// If content is short, ensure it's at least wide enough for an ellipsis
-				if targetContentWidth < ellipsisWidthBuffer {
-					targetContentWidth = ellipsisWidthBuffer
-				}
-			}
-			targetContentWidth += varianceBuffer // Add variance
-
-			// Now calculate the total cell width based on this buffered content target + padding
-			calculatedWidth := targetContentWidth + currentTotalPaddingWidth
-
-			// Apply an absolute minimum total column width
-			if calculatedWidth > 0 && calculatedWidth < minTotalColWidth {
-				t.logger.Debug("streamCalculateWidths: Col %d, InitialCalcW=%d (ContentTarget=%d + Pad=%d) is less than MinTotalW=%d. Adjusting to MinTotalW.",
-					i, calculatedWidth, targetContentWidth, currentTotalPaddingWidth, minTotalColWidth)
-				calculatedWidth = minTotalColWidth
-			} else if calculatedWidth <= 0 && sampleContentDisplayWidth > 0 { // If content exists but calc width is 0
-				// Ensure at least min width or content + padding + buffers
-				fallbackWidth := sampleContentDisplayWidth + currentTotalPaddingWidth
-				if autoWrapForWidthCalc == tw.WrapTruncate {
-					fallbackWidth += ellipsisWidthBuffer
-				}
-				fallbackWidth += varianceBuffer
-				calculatedWidth = tw.Max(minTotalColWidth, fallbackWidth)
-				if calculatedWidth <= 0 && (currentTotalPaddingWidth+1) > 0 { // last resort if all else is zero
-					calculatedWidth = currentTotalPaddingWidth + 1
-				} else if calculatedWidth <= 0 {
-					calculatedWidth = 1 // absolute last resort
-				}
-
-				t.logger.Debug("streamCalculateWidths: Col %d, CalculatedW was <=0 despite content. Adjusted to %d.", i, calculatedWidth)
-			} else if calculatedWidth <= 0 && sampleContentDisplayWidth == 0 {
-				// Column is truly empty in sample and buffers didn't make it positive, or minTotalColWidth is 0.
-				// Keep width 0 (it will be hidden by renderer if all content is empty for this col)
-				// Or, if we want empty columns to have a minimum presence (even if just padding):
-				// calculatedWidth = currentTotalPaddingWidth // This would make it just wide enough for padding
-				// For now, let truly empty sample + no min width result in 0.
-				calculatedWidth = 0 // Explicitly set to 0 if it ended up non-positive and no content
-			}
-
-			t.streamWidths.Set(i, calculatedWidth)
-			t.logger.Debug("streamCalculateWidths: Col %d, SampleContentW=%d, PadW=%d, EllipsisBufIfTruncate=%d, VarianceBuf=%d -> FinalTotalColW=%d",
-				i, sampleContentDisplayWidth, currentTotalPaddingWidth, ellipsisWidthBuffer, varianceBuffer, calculatedWidth)
-		}
-	}
-}
-
-func (t *Table) applyStreamGlobalWidthLimit() {
-	// Apply Global Constraint (Widths.Global takes precedence over MaxWidth, matching batch mode)
-	globalLimit := t.effectiveMaxWidth()
-	if globalLimit > 0 && t.streamNumCols > 0 {
-		t.logger.Debug("streamCalculateWidths: Applying global stream width constraint %d", globalLimit)
-		currentTotalColumnWidthsSum := 0
-		t.streamWidths.Each(func(_, w int) {
-			currentTotalColumnWidthsSum += w
-		})
-
-		// Factor in the actual Outer Borders to the total physical width
-		numSeparators := 0
-		if t.renderer != nil {
-			rCfg := t.renderer.Config()
-			if t.streamNumCols > 1 && rCfg.Settings.Separators.BetweenColumns.Enabled() {
-				numSeparators += (t.streamNumCols - 1) * twwidth.Width(rCfg.Symbols.Column())
-			}
-			if rCfg.Borders.Left.Enabled() {
-				numSeparators += twwidth.Width(rCfg.Symbols.Column())
-			}
-			if rCfg.Borders.Right.Enabled() {
-				numSeparators += twwidth.Width(rCfg.Symbols.Column())
-			}
-		} else {
-			// Fallback if renderer is not configured yet
-			if t.streamNumCols > 1 {
-				numSeparators += (t.streamNumCols - 1)
-			}
-			numSeparators += 2
-		}
-
-		totalWidthIncludingSeparators := currentTotalColumnWidthsSum + numSeparators
-
-		if globalLimit < totalWidthIncludingSeparators && totalWidthIncludingSeparators > 0 {
-			t.logger.Debug("streamCalculateWidths: Total calculated width (%d incl separators) exceeds global stream width (%d). Shrinking.", totalWidthIncludingSeparators, globalLimit)
-
-			targetSumForColumnWidths := globalLimit - numSeparators
-			if targetSumForColumnWidths < t.streamNumCols && t.streamNumCols > 0 { // Ensure at least 1 per column if possible
-				targetSumForColumnWidths = t.streamNumCols
-			} else if targetSumForColumnWidths < 0 {
-				targetSumForColumnWidths = 0
-			}
-
-			excess := currentTotalColumnWidthsSum - targetSumForColumnWidths
-			for excess > 0 {
-				maxW := -1
-				for i := 0; i < t.streamNumCols; i++ {
-					w := t.streamWidths.Get(i)
-					if w > 1 && w > maxW { // min width 1
-						maxW = w
-					}
-				}
-				if maxW <= 1 {
-					break
-				}
-				var maxCols []int
-				for i := 0; i < t.streamNumCols; i++ {
-					if t.streamWidths.Get(i) == maxW {
-						maxCols = append(maxCols, i)
-					}
-				}
-				for i := len(maxCols) - 1; i >= 0; i-- {
-					colIdx := maxCols[i]
-					if excess > 0 {
-						t.streamWidths.Set(colIdx, maxW-1)
-						excess--
-					}
-				}
-			}
-			t.logger.Debug("streamCalculateWidths: Widths after scaling and distribution: %v", t.streamWidths)
-		} else {
-			t.logger.Debug("streamCalculateWidths: Total calculated width (%d) fits global stream width (%d). No scaling needed.", totalWidthIncludingSeparators, globalLimit)
-		}
-	}
-}
-
 // streamRenderBottomBorder renders the bottom border of the table in streaming mode.
 // It uses the fixed streamWidths and the last rendered content to create the border context.
 // It assumes Start() has been called and t.hasPrinted is true.
@@ -881,6 +847,28 @@ func (t *Table) streamRenderBottomBorder() error {
 	})
 	t.logger.Debug("streamRenderBottomBorder: Bottom border rendered.")
 	return nil
+}
+
+// streamRenderedMergeState converts the stored last rendered line content
+// and its merge states into a map of CellContext, suitable for providing
+// context (e.g., "Current" or "Previous") to the renderer.
+// It uses the fixed streamWidths.
+func (t *Table) streamRenderedMergeState(
+	lineContent []string,
+	lineMergeStates map[int]tw.MergeState,
+) map[int]tw.CellContext {
+	if t.streamWidths == nil || t.streamWidths.Len() == 0 || t.streamNumCols == 0 {
+		t.logger.Warn("streamRenderedMergeState: streamWidths not set or streamNumCols is 0. Returning empty cell contexts.")
+		return make(map[int]tw.CellContext)
+	}
+	return t.buildCoreCellContexts(
+		padLine(lineContent, t.streamNumCols),
+		lineMergeStates,
+		t.streamWidths,
+		nil,
+		nil,
+		t.streamNumCols,
+	)
 }
 
 // streamRenderFooter renders the stored footer lines in streaming mode.
@@ -1150,6 +1138,32 @@ func (t *Table) streamRenderHeader(headers []string) error {
 	return nil
 }
 
+func (t *Table) streamRenderHeaderPadding(padChar string, location tw.Location, lineIdx int, headerMerges map[int]tw.MergeState) {
+	if padChar == tw.Empty {
+		return
+	}
+	resp := t.streamBuildCellContexts(tw.Header, 0, lineIdx, nil, headerMerges, t.config.Header)
+	resp.cellsContent = t.buildPaddingLineContents(padChar, t.streamWidths, t.streamNumCols, headerMerges)
+	resp.location = location
+	t.logger.Debug("streamRenderHeader: Rendering header padding line: %v (loc: %v)", resp.cellsContent, resp.location)
+	t.renderer.Header([][]string{resp.cellsContent}, tw.Formatting{
+		Row: tw.RowContext{
+			Widths:       t.streamWidths,
+			ColMaxWidths: tw.CellWidth{PerColumn: t.streamWidths},
+			Current:      resp.cells,
+			Previous:     resp.prevCells,
+			Next:         resp.nextCells,
+			Position:     tw.Header,
+			Location:     resp.location,
+		},
+		Level:    tw.LevelHeader,
+		IsSubRow: true,
+
+		NormalizedWidths: t.streamWidths,
+	})
+	t.recordStreamLine(resp, tw.Header)
+}
+
 func (t *Table) streamRenderHeaderTopBorder(processedHeaderLines [][]string, headerMerges map[int]tw.MergeState) {
 	cfg := t.renderer.Config()
 	if t.lastRenderedPosition != "" || !cfg.Borders.Top.Enabled() || !cfg.Settings.Lines.ShowTop.Enabled() {
@@ -1182,52 +1196,30 @@ func (t *Table) streamRenderHeaderTopBorder(processedHeaderLines [][]string, hea
 	}
 }
 
-func (t *Table) streamRenderHeaderPadding(padChar string, location tw.Location, lineIdx int, headerMerges map[int]tw.MergeState) {
-	if padChar == tw.Empty {
-		return
-	}
-	resp := t.streamBuildCellContexts(tw.Header, 0, lineIdx, nil, headerMerges, t.config.Header)
-	resp.cellsContent = t.buildPaddingLineContents(padChar, t.streamWidths, t.streamNumCols, headerMerges)
+func (t *Table) streamRenderRowPadding(padChar string, rowMerges map[int]tw.MergeState, nextLines [][]string, location tw.Location) {
+	paddingLine := t.buildPaddingLineContents(padChar, t.streamWidths, t.streamNumCols, rowMerges)
+	resp := t.streamBuildCellContexts(tw.Row, 0, 0, [][]string{paddingLine}, rowMerges, t.config.Row)
 	resp.location = location
-	t.logger.Debug("streamRenderHeader: Rendering header padding line: %v (loc: %v)", resp.cellsContent, resp.location)
-	t.renderer.Header([][]string{resp.cellsContent}, tw.Formatting{
+	if len(nextLines) > 0 {
+		nextResp := t.streamBuildCellContexts(tw.Row, 0, 0, nextLines, rowMerges, t.config.Row)
+		resp.nextCells = nextResp.cells
+	}
+	t.renderer.Row(paddingLine, tw.Formatting{
 		Row: tw.RowContext{
 			Widths:       t.streamWidths,
 			ColMaxWidths: tw.CellWidth{PerColumn: t.streamWidths},
 			Current:      resp.cells,
 			Previous:     resp.prevCells,
 			Next:         resp.nextCells,
-			Position:     tw.Header,
+			Position:     tw.Row,
 			Location:     resp.location,
 		},
-		Level:    tw.LevelHeader,
-		IsSubRow: true,
-
+		Level:            tw.LevelBody,
+		IsSubRow:         true,
 		NormalizedWidths: t.streamWidths,
+		HasFooter:        t.hasStreamFooterElements(),
 	})
-	t.recordStreamLine(resp, tw.Header)
-}
-
-// streamRenderedMergeState converts the stored last rendered line content
-// and its merge states into a map of CellContext, suitable for providing
-// context (e.g., "Current" or "Previous") to the renderer.
-// It uses the fixed streamWidths.
-func (t *Table) streamRenderedMergeState(
-	lineContent []string,
-	lineMergeStates map[int]tw.MergeState,
-) map[int]tw.CellContext {
-	if t.streamWidths == nil || t.streamWidths.Len() == 0 || t.streamNumCols == 0 {
-		t.logger.Warn("streamRenderedMergeState: streamWidths not set or streamNumCols is 0. Returning empty cell contexts.")
-		return make(map[int]tw.CellContext)
-	}
-	return t.buildCoreCellContexts(
-		padLine(lineContent, t.streamNumCols),
-		lineMergeStates,
-		t.streamWidths,
-		nil,
-		nil,
-		t.streamNumCols,
-	)
+	t.recordStreamLine(resp, tw.Row)
 }
 
 // streamStoreFooter processes the footer content and stores it for later rendering by Close()
@@ -1271,4 +1263,13 @@ func (t *Table) streamStoreFooter(footers []string) error {
 	t.logger.Debug("streamStoreFooter: Processed and stored footer lines: %d lines. Content: %v", len(t.streamFooterLines), t.streamFooterLines)
 
 	return nil
+}
+
+// streamWriteError returns the first destination write error observed while
+// streaming, if any.
+func (t *Table) streamWriteError() error {
+	if t.streamOutput == nil || t.streamOutput.err == nil {
+		return nil
+	}
+	return errors.Newf("failed to write table output").Wrap(t.streamOutput.err)
 }

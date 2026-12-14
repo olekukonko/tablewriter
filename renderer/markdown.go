@@ -5,10 +5,12 @@ import (
 	"strings"
 
 	"github.com/olekukonko/ll"
-	"github.com/olekukonko/tablewriter/pkg/twwidth"
 
+	"github.com/olekukonko/tablewriter/pkg/twwidth"
 	"github.com/olekukonko/tablewriter/tw"
 )
+
+var _ tw.Renditioning = (*Markdown)(nil)
 
 // Markdown renders tables in Markdown format with customizable settings.
 type Markdown struct {
@@ -41,17 +43,24 @@ func NewMarkdown(configs ...tw.Rendition) *Markdown {
 	return &Markdown{config: cfg, logger: ll.New("markdown").Disable()}
 }
 
-// mergeMarkdownConfig combines user-provided config with Markdown defaults, enforcing Markdown-specific settings.
-func mergeMarkdownConfig(defaults, overrides tw.Rendition) tw.Rendition {
-	defaults = mergeRendition(defaults, overrides)
-	// Enforce Markdown requirements
-	defaults.Settings.Lines.ShowHeaderLine = tw.On
-	defaults.Settings.Separators.BetweenColumns = tw.On
-	return defaults
-}
+func (m *Markdown) Close() error {
+	if !m.pendingSeparator {
+		return nil
+	}
 
-func (m *Markdown) Logger(logger *ll.Logger) {
-	m.logger = logger.Namespace("markdown")
+	// If we have a deferred separator but body alignment was never resolved,
+	// fall back to header alignment so the separator still renders.
+	if !m.bodyResolved && len(m.headerAlignment) > 0 {
+		m.bodyResolved = true
+		m.bodyAlignment = make(tw.Alignment, len(m.headerAlignment))
+		copy(m.bodyAlignment, m.headerAlignment)
+	}
+
+	if m.bodyResolved {
+		m.renderDeferredSeparator()
+	}
+
+	return nil
 }
 
 // Config returns the renderer's current configuration.
@@ -59,9 +68,22 @@ func (m *Markdown) Config() tw.Rendition {
 	return m.config
 }
 
-func (m *Markdown) Rendition(config tw.Rendition) {
-	m.config = mergeMarkdownConfig(m.config, config)
-	m.Reset()
+// Footer renders the Markdown table footer.
+func (m *Markdown) Footer(footers [][]string, ctx tw.Formatting) {
+	m.resolveBodyAlignment(ctx)
+
+	// Render deferred separator if still pending (no rows to trigger it)
+	if m.pendingSeparator && m.bodyResolved {
+		m.renderDeferredSeparator()
+	}
+
+	if len(footers) == 0 || len(footers[0]) == 0 {
+		m.logger.Debug("Footer: No footers to render")
+		return
+	}
+	m.logger.Debugf("Rendering footer with %d lines, widths=%v, previous=%v, current=%v, next=%v",
+		len(footers), ctx.Row.Widths, ctx.Row.Previous, ctx.Row.Current, ctx.Row.Next)
+	m.renderMarkdownLine(footers[0], ctx, false)
 }
 
 // Header renders the Markdown table header. Separator is deferred until body alignment is known.
@@ -85,6 +107,29 @@ func (m *Markdown) Header(headers [][]string, ctx tw.Formatting) {
 	}
 }
 
+func (m *Markdown) Line(ctx tw.Formatting) {
+	m.logger.Debugf("Line: Generic Line call received (pos: %s, loc: %s). Markdown ignores these.",
+		ctx.Row.Position, ctx.Row.Location)
+}
+
+func (m *Markdown) Logger(logger *ll.Logger) {
+	m.logger = logger.Namespace("markdown")
+}
+
+func (m *Markdown) Rendition(config tw.Rendition) {
+	m.config = mergeMarkdownConfig(m.config, config)
+	m.Reset()
+}
+
+// Reset clears the renderer's internal state, including debug traces.
+func (m *Markdown) Reset() {
+	m.headerAlignment = nil
+	m.bodyAlignment = nil
+	m.bodyResolved = false
+	m.pendingSeparator = false
+	m.logger.Info("Reset: Cleared alignment caches")
+}
+
 // Row renders a Markdown table data row. First row triggers deferred separator if pending.
 func (m *Markdown) Row(row []string, ctx tw.Formatting) {
 	m.resolveBodyAlignment(ctx)
@@ -99,137 +144,10 @@ func (m *Markdown) Row(row []string, ctx tw.Formatting) {
 	m.renderMarkdownLine(row, ctx, false)
 }
 
-// Footer renders the Markdown table footer.
-func (m *Markdown) Footer(footers [][]string, ctx tw.Formatting) {
-	m.resolveBodyAlignment(ctx)
-
-	// Render deferred separator if still pending (no rows to trigger it)
-	if m.pendingSeparator && m.bodyResolved {
-		m.renderDeferredSeparator()
-	}
-
-	if len(footers) == 0 || len(footers[0]) == 0 {
-		m.logger.Debug("Footer: No footers to render")
-		return
-	}
-	m.logger.Debugf("Rendering footer with %d lines, widths=%v, previous=%v, current=%v, next=%v",
-		len(footers), ctx.Row.Widths, ctx.Row.Previous, ctx.Row.Current, ctx.Row.Next)
-	m.renderMarkdownLine(footers[0], ctx, false)
-}
-
-// renderDeferredSeparator renders the separator line now that body alignment is known.
-func (m *Markdown) renderDeferredSeparator() {
-	m.logger.Debug("Rendering deferred separator with known body alignment: %s", m.bodyAlignment)
-
-	sepCtx := m.pendingSepCtx
-	sepCtx.Row.Widths = m.pendingSepCtx.Row.Widths
-	sepCtx.Row.Previous = m.pendingSepCtx.Row.Current
-	sepCtx.IsSubRow = true
-	sepCtx.Row.Current = m.pendingSepCtx.Row.Current // Use header context for separator rendering
-
-	m.renderMarkdownLine(nil, sepCtx, true)
-	m.pendingSeparator = false
-}
-
-func (m *Markdown) Line(ctx tw.Formatting) {
-	m.logger.Debugf("Line: Generic Line call received (pos: %s, loc: %s). Markdown ignores these.",
-		ctx.Row.Position, ctx.Row.Location)
-}
-
-// Reset clears the renderer's internal state, including debug traces.
-func (m *Markdown) Reset() {
-	m.headerAlignment = nil
-	m.bodyAlignment = nil
-	m.bodyResolved = false
-	m.pendingSeparator = false
-	m.logger.Info("Reset: Cleared alignment caches")
-}
-
 func (m *Markdown) Start(w io.Writer) error {
 	m.w = w
 	m.logger.Warn("Markdown.Start() called (no-op).")
 	return nil
-}
-
-func (m *Markdown) Close() error {
-	if !m.pendingSeparator {
-		return nil
-	}
-
-	// If we have a deferred separator but body alignment was never resolved,
-	// fall back to header alignment so the separator still renders.
-	if !m.bodyResolved && len(m.headerAlignment) > 0 {
-		m.bodyResolved = true
-		m.bodyAlignment = make(tw.Alignment, len(m.headerAlignment))
-		copy(m.bodyAlignment, m.headerAlignment)
-	}
-
-	if m.bodyResolved {
-		m.renderDeferredSeparator()
-	}
-
-	return nil
-}
-
-func (m *Markdown) resolveHeaderAlignment(ctx tw.Formatting) tw.Alignment {
-	if len(m.headerAlignment) != 0 {
-		return m.headerAlignment
-	}
-	total := len(ctx.Row.Current)
-	for i := 0; i < total; i++ {
-		m.headerAlignment = append(m.headerAlignment, tw.AlignNone)
-	}
-	for i := 0; i < total; i++ {
-		m.headerAlignment[i] = ctx.Row.Current[i].Align
-	}
-	m.logger.Debugf(" → Header Align Resolved %s", m.headerAlignment)
-	return m.headerAlignment
-}
-
-func (m *Markdown) resolveBodyAlignment(ctx tw.Formatting) tw.Alignment {
-	// Only resolve from actual row data once
-	if m.bodyResolved {
-		return m.bodyAlignment
-	}
-
-	total := len(ctx.Row.Current)
-	if total == 0 {
-		return m.bodyAlignment
-	}
-
-	// Initialize if needed
-	if len(m.bodyAlignment) == 0 {
-		for i := 0; i < total; i++ {
-			m.bodyAlignment = append(m.bodyAlignment, tw.AlignNone)
-		}
-	}
-
-	// Only update from row context if position is Row or Footer (not Header/separator)
-	if ctx.Row.Position == tw.Row || ctx.Row.Position == tw.Footer {
-		for i := 0; i < total && i < len(m.bodyAlignment); i++ {
-			m.bodyAlignment[i] = ctx.Row.Current[i].Align
-		}
-		m.bodyResolved = true
-		m.logger.Debugf(" → Body Align Resolved from %s: %s", ctx.Row.Position, m.bodyAlignment)
-	}
-
-	return m.bodyAlignment
-}
-
-// resolveAlignmentRule applies the Deliberate Rules:
-// Rule 1: No explicit alignment → Center (backward compatible)
-// Rule 2 & 3: Body has explicit alignment → Body wins
-// Rule 4: Only header has explicit alignment → Header wins
-func (m *Markdown) resolveAlignmentRule(headerAlign, bodyAlign tw.Align) tw.Align {
-	headerExplicit := isExplicitAlign(headerAlign)
-	bodyExplicit := isExplicitAlign(bodyAlign)
-
-	if bodyExplicit {
-		return bodyAlign
-	} else if headerExplicit {
-		return headerAlign
-	}
-	return tw.AlignCenter
 }
 
 // formatCell formats a Markdown cell's content with padding and alignment, ensuring at least 3 characters wide.
@@ -278,13 +196,6 @@ func (m *Markdown) formatCell(content string, width int, align tw.Align, padding
 	return result
 }
 
-func markdownPadding(pad string, padWidth, width int) string {
-	if padWidth <= 1 {
-		return strings.Repeat(pad, width)
-	}
-	return strings.Repeat(pad, width/padWidth) + strings.Repeat(tw.Space, width%padWidth)
-}
-
 func (m *Markdown) formatSeparator(width int, align tw.Align) string {
 	targetWidth := tw.Max(3, width)
 	var sb strings.Builder
@@ -316,6 +227,20 @@ func (m *Markdown) formatSeparator(width int, align tw.Align) string {
 
 	m.logger.Debugf("Markdown formatSeparator: width=%d, align=%s -> '%s'", width, align, result)
 	return result
+}
+
+// renderDeferredSeparator renders the separator line now that body alignment is known.
+func (m *Markdown) renderDeferredSeparator() {
+	m.logger.Debug("Rendering deferred separator with known body alignment: %s", m.bodyAlignment)
+
+	sepCtx := m.pendingSepCtx
+	sepCtx.Row.Widths = m.pendingSepCtx.Row.Widths
+	sepCtx.Row.Previous = m.pendingSepCtx.Row.Current
+	sepCtx.IsSubRow = true
+	sepCtx.Row.Current = m.pendingSepCtx.Row.Current // Use header context for separator rendering
+
+	m.renderMarkdownLine(nil, sepCtx, true)
+	m.pendingSeparator = false
 }
 
 // renderMarkdownLine renders a single Markdown line (header, row, footer, or separator) with pipes and alignment.
@@ -452,6 +377,67 @@ func (m *Markdown) renderMarkdownLine(line []string, ctx tw.Formatting, isHeader
 	m.logger.Debugf("renderMarkdownLine: Final line: %s", strings.TrimSuffix(output.String(), tw.NewLine))
 }
 
+// resolveAlignmentRule applies the Deliberate Rules:
+// Rule 1: No explicit alignment → Center (backward compatible)
+// Rule 2 & 3: Body has explicit alignment → Body wins
+// Rule 4: Only header has explicit alignment → Header wins
+func (m *Markdown) resolveAlignmentRule(headerAlign, bodyAlign tw.Align) tw.Align {
+	headerExplicit := isExplicitAlign(headerAlign)
+	bodyExplicit := isExplicitAlign(bodyAlign)
+
+	if bodyExplicit {
+		return bodyAlign
+	} else if headerExplicit {
+		return headerAlign
+	}
+	return tw.AlignCenter
+}
+
+func (m *Markdown) resolveBodyAlignment(ctx tw.Formatting) tw.Alignment {
+	// Only resolve from actual row data once
+	if m.bodyResolved {
+		return m.bodyAlignment
+	}
+
+	total := len(ctx.Row.Current)
+	if total == 0 {
+		return m.bodyAlignment
+	}
+
+	// Initialize if needed
+	if len(m.bodyAlignment) == 0 {
+		for i := 0; i < total; i++ {
+			m.bodyAlignment = append(m.bodyAlignment, tw.AlignNone)
+		}
+	}
+
+	// Only update from row context if position is Row or Footer (not Header/separator)
+	if ctx.Row.Position == tw.Row || ctx.Row.Position == tw.Footer {
+		for i := 0; i < total && i < len(m.bodyAlignment); i++ {
+			m.bodyAlignment[i] = ctx.Row.Current[i].Align
+		}
+		m.bodyResolved = true
+		m.logger.Debugf(" → Body Align Resolved from %s: %s", ctx.Row.Position, m.bodyAlignment)
+	}
+
+	return m.bodyAlignment
+}
+
+func (m *Markdown) resolveHeaderAlignment(ctx tw.Formatting) tw.Alignment {
+	if len(m.headerAlignment) != 0 {
+		return m.headerAlignment
+	}
+	total := len(ctx.Row.Current)
+	for i := 0; i < total; i++ {
+		m.headerAlignment = append(m.headerAlignment, tw.AlignNone)
+	}
+	for i := 0; i < total; i++ {
+		m.headerAlignment[i] = ctx.Row.Current[i].Align
+	}
+	m.logger.Debugf(" → Header Align Resolved %s", m.headerAlignment)
+	return m.headerAlignment
+}
+
 // escapePipes escapes "|" in cell content so it is not read as a column
 // separator. A pipe after an odd number of backslashes is already escaped
 // and is left as it is.
@@ -475,4 +461,18 @@ func escapePipes(s string) string {
 	return sb.String()
 }
 
-var _ tw.Renditioning = (*Markdown)(nil)
+func markdownPadding(pad string, padWidth, width int) string {
+	if padWidth <= 1 {
+		return strings.Repeat(pad, width)
+	}
+	return strings.Repeat(pad, width/padWidth) + strings.Repeat(tw.Space, width%padWidth)
+}
+
+// mergeMarkdownConfig combines user-provided config with Markdown defaults, enforcing Markdown-specific settings.
+func mergeMarkdownConfig(defaults, overrides tw.Rendition) tw.Rendition {
+	defaults = mergeRendition(defaults, overrides)
+	// Enforce Markdown requirements
+	defaults.Settings.Lines.ShowHeaderLine = tw.On
+	defaults.Settings.Separators.BetweenColumns = tw.On
+	return defaults
+}

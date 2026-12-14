@@ -5,10 +5,13 @@ import (
 	"strings"
 
 	"github.com/olekukonko/ll"
-	"github.com/olekukonko/tablewriter/pkg/twwidth"
 
+	"github.com/olekukonko/tablewriter/pkg/twwidth"
 	"github.com/olekukonko/tablewriter/tw"
 )
+
+// Ensure Blueprint implements tw.Renditioning
+var _ tw.Renditioning = (*Blueprint)(nil)
 
 // Blueprint implements a primary table rendering engine with customizable borders and alignments.
 type Blueprint struct {
@@ -220,6 +223,12 @@ func (f *Blueprint) Logger(logger *ll.Logger) {
 	f.logger = logger.Namespace("blueprint")
 }
 
+// Rendition updates the Blueprint's configuration.
+func (f *Blueprint) Rendition(config tw.Rendition) {
+	f.config = mergeRendition(f.config, config)
+	f.logger.Debugf("Blueprint.Rendition updated. New config: %+v", f.config)
+}
+
 // Row renders a table data row with configured formatting.
 func (f *Blueprint) Row(row []string, ctx tw.Formatting) {
 	f.logger.Debugf("Starting Row render: IsSubRow=%v, Location=%v, Pos=%s, hasFooter=%v",
@@ -333,12 +342,3 @@ func (f *Blueprint) renderLine(ctx tw.Formatting) {
 		},
 	})
 }
-
-// Rendition updates the Blueprint's configuration.
-func (f *Blueprint) Rendition(config tw.Rendition) {
-	f.config = mergeRendition(f.config, config)
-	f.logger.Debugf("Blueprint.Rendition updated. New config: %+v", f.config)
-}
-
-// Ensure Blueprint implements tw.Renditioning
-var _ tw.Renditioning = (*Blueprint)(nil)

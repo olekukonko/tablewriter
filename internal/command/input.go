@@ -18,23 +18,6 @@ type InputResult struct {
 	Format string
 }
 
-// ResolveInputFormat resolves "auto" by inspecting the first non-space byte of
-// the input. Invalid explicit formats fall back to auto-detection.
-func ResolveInputFormat(requested, input string) string {
-	format := strings.ToLower(strings.TrimSpace(requested))
-	if format != "csv" && format != "json" {
-		format = "auto"
-	}
-	if format == "auto" {
-		trimmed := strings.TrimSpace(input)
-		if strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
-			return "json"
-		}
-		return "csv"
-	}
-	return format
-}
-
 // ParseInput parses CSV or JSON input and normalizes every record to the same
 // column count. The resolved format is returned even when parsing fails.
 func ParseInput(input string, cfg InputConfig) (InputResult, error) {
@@ -67,4 +50,21 @@ func ParseInput(input string, cfg InputConfig) (InputResult, error) {
 	data.Normalize()
 	result.Data = data
 	return result, nil
+}
+
+// ResolveInputFormat resolves "auto" by inspecting the first non-space byte of
+// the input. Invalid explicit formats fall back to auto-detection.
+func ResolveInputFormat(requested, input string) string {
+	format := strings.ToLower(strings.TrimSpace(requested))
+	if format != "csv" && format != "json" {
+		format = "auto"
+	}
+	if format == "auto" {
+		trimmed := strings.TrimSpace(input)
+		if strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
+			return "json"
+		}
+		return "csv"
+	}
+	return format
 }

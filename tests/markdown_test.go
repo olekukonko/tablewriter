@@ -11,163 +11,6 @@ import (
 	"github.com/olekukonko/tablewriter/tw"
 )
 
-func TestMarkdownBasicTable(t *testing.T) {
-	var buf bytes.Buffer
-	table := tablewriter.NewTable(&buf,
-		tablewriter.WithRenderer(renderer.NewMarkdown()),
-	)
-	table.Header([]string{"Name", "Age", "City"})
-	table.Append([]string{"Alice", "25", "New York"})
-	table.Append([]string{"Bob", "30", "Boston"})
-	table.Render()
-
-	expected := `
-| NAME  | AGE |   CITY   |
-|:------|:----|:---------|
-| Alice | 25  | New York |
-| Bob   | 30  | Boston   |
-`
-	if !visualCheck(t, "MarkdownBasicTable", buf.String(), expected) {
-		t.Error(table.Debug())
-	}
-}
-
-func TestMarkdownRule1NoExplicitAlignment(t *testing.T) {
-	var buf bytes.Buffer
-	table := tablewriter.NewTable(&buf,
-		tablewriter.WithRenderer(renderer.NewMarkdown()),
-		tablewriter.WithConfig(tablewriter.Config{
-			Debug: true,
-		}),
-	)
-	table.Header([]string{"Change", "Resource Type", "Resource Name", "Address"})
-	table.Append([]string{"CREATE", "myresource", "foo", "myresource.foo"})
-	table.Append([]string{"REPLACE", "myresource", "foobar", "myresource.foobar"})
-	table.Render()
-
-	expected := `
-| CHANGE  | RESOURCE TYPE | RESOURCE NAME |      ADDRESS      |
-|:--------|:--------------|:--------------|:------------------|
-| CREATE  | myresource    | foo           | myresource.foo    |
-| REPLACE | myresource    | foobar        | myresource.foobar |
-`
-	if !visualCheck(t, "TestMarkdownRule1NoExplicitAlignment", buf.String(), expected) {
-		t.Error(table.Debug())
-	}
-}
-
-func TestMarkdownRule2BodyOnly(t *testing.T) {
-	var buf bytes.Buffer
-	table := tablewriter.NewTable(&buf,
-		tablewriter.WithRenderer(renderer.NewMarkdown()),
-		tablewriter.WithConfig(tablewriter.Config{
-			Row: tw.CellConfig{
-				Alignment: tw.CellAlignment{Global: tw.AlignLeft},
-			},
-			Debug: true,
-		}),
-	)
-	table.Header([]string{"Change", "Resource Type", "Resource Name", "Address"})
-	table.Append([]string{"CREATE", "myresource", "foo", "myresource.foo"})
-	table.Append([]string{"REPLACE", "myresource", "foobar", "myresource.foobar"})
-	table.Render()
-
-	expected := `
-| CHANGE  | RESOURCE TYPE | RESOURCE NAME |      ADDRESS      |
-|:--------|:--------------|:--------------|:------------------|
-| CREATE  | myresource    | foo           | myresource.foo    |
-| REPLACE | myresource    | foobar        | myresource.foobar |
-`
-	if !visualCheck(t, "TestMarkdownRule2BodyOnly", buf.String(), expected) {
-		t.Error(table.Debug())
-	}
-}
-
-func TestMarkdownRule3BothSet(t *testing.T) {
-	var buf bytes.Buffer
-	table := tablewriter.NewTable(&buf,
-		tablewriter.WithRenderer(renderer.NewMarkdown()),
-		tablewriter.WithConfig(tablewriter.Config{
-			Header: tw.CellConfig{
-				Alignment: tw.CellAlignment{Global: tw.AlignLeft},
-			},
-			Row: tw.CellConfig{
-				Alignment: tw.CellAlignment{Global: tw.AlignRight},
-			},
-			Debug: true,
-		}),
-	)
-	table.Header([]string{"Name", "Age", "City"})
-	table.Append([]string{"Alice", "25", "New York"})
-	table.Append([]string{"Bob", "30", "Boston"})
-	table.Render()
-
-	expected := `
-| NAME  | AGE | CITY     |
-|------:|----:|---------:|
-| Alice |  25 | New York |
-|   Bob |  30 |   Boston |
-`
-	if !visualCheck(t, "TestMarkdownRule3BothSet", buf.String(), expected) {
-		t.Error(table.Debug())
-	}
-}
-
-func TestMarkdownRule4HeaderOnly(t *testing.T) {
-	var buf bytes.Buffer
-	table := tablewriter.NewTable(&buf,
-		tablewriter.WithRenderer(renderer.NewMarkdown()),
-		tablewriter.WithConfig(tablewriter.Config{
-			Header: tw.CellConfig{
-				Alignment: tw.CellAlignment{Global: tw.AlignLeft},
-			},
-			Debug: true,
-		}),
-	)
-	table.Header([]string{"Name", "Age", "City"})
-	table.Append([]string{"Alice", "25", "New York"})
-	table.Append([]string{"Bob", "30", "Boston"})
-	table.Render()
-
-	expected := `
-| NAME  | AGE | CITY     |
-|:------|:----|:---------|
-| Alice | 25  | New York |
-| Bob   | 30  | Boston   |
-`
-	if !visualCheck(t, "TestMarkdownRule4HeaderOnly", buf.String(), expected) {
-		t.Error(table.Debug())
-	}
-}
-
-func TestMarkdownPerColumnAlignment(t *testing.T) {
-	var buf bytes.Buffer
-	table := tablewriter.NewTable(&buf,
-		tablewriter.WithRenderer(renderer.NewMarkdown()),
-		tablewriter.WithConfig(tablewriter.Config{
-			Header: tw.CellConfig{
-				Alignment: tw.CellAlignment{PerColumn: []tw.Align{tw.AlignLeft, tw.AlignCenter, tw.AlignRight}},
-			},
-			Row: tw.CellConfig{
-				Alignment: tw.CellAlignment{PerColumn: []tw.Align{tw.AlignRight, tw.AlignLeft, tw.AlignCenter}},
-			},
-			Debug: true,
-		}),
-	)
-	table.Header([]string{"Name", "Age", "City"})
-	table.Append([]string{"Alice", "25", "New York"})
-	table.Render()
-
-	expected := `
-| NAME  | AGE |     CITY |
-|------:|:----|:--------:|
-| Alice | 25  | New York |
-`
-	if !visualCheck(t, "TestMarkdownPerColumnAlignment", buf.String(), expected) {
-		t.Error(table.Debug())
-	}
-}
-
 func TestMarkdownAlignment(t *testing.T) {
 	var buf bytes.Buffer
 	table := tablewriter.NewTable(&buf,
@@ -194,197 +37,28 @@ func TestMarkdownAlignment(t *testing.T) {
 	}
 }
 
-func TestMarkdownNoBorders(t *testing.T) {
-	var buf bytes.Buffer
-	table := tablewriter.NewTable(&buf,
-		tablewriter.WithRenderer(renderer.NewMarkdown(tw.Rendition{
-			Borders: tw.Border{Left: tw.Off, Right: tw.Off, Top: tw.Off, Bottom: tw.Off},
-		})),
-		tablewriter.WithConfig(tablewriter.Config{
-			Header: tw.CellConfig{
-				Alignment: tw.CellAlignment{PerColumn: []tw.Align{tw.AlignLeft}},
-			},
-		}),
-	)
-
-	table.Header([]string{"Name", "Age", "City"})
-	table.Append([]string{"Alice", "25", "New York"})
-	table.Append([]string{"Bob", "30", "Boston"})
-	table.Render()
-
-	expected := `
-NAME  | AGE |   CITY   
-:------|:----|:---------
-Alice | 25  | New York 
-Bob   | 30  | Boston   
-`
-	if !visualCheck(t, "MarkdownNoBorders", buf.String(), expected) {
-		t.Error(table.Debug())
-	}
-}
-
-func TestMarkdownUnicode(t *testing.T) {
-	var buf bytes.Buffer
-	table := tablewriter.NewTable(&buf,
-		tablewriter.WithRenderer(renderer.NewMarkdown()),
-	)
-	table.Header([]string{"Name", "Age", "City"})
-	table.Append([]string{"Bøb", "30", "Tōkyō"})
-	table.Append([]string{"José", "28", "México"})
-	table.Append([]string{"张三", "35", "北京"})
-	table.Render()
-
-	expected := `
-| NAME | AGE |  CITY  |
-|:-----|:----|:-------|
-| Bøb  | 30  | Tōkyō  |
-| José | 28  | México |
-| 张三 | 35  | 北京   |
-`
-	if !visualCheck(t, "MarkdownUnicode", buf.String(), expected) {
-		t.Error(table.Debug())
-	}
-}
-
-func TestMarkdownLongHeaders(t *testing.T) {
-	var buf bytes.Buffer
-	c := tablewriter.Config{
-		Header: tw.CellConfig{
-			Formatting: tw.CellFormatting{
-				AutoWrap: tw.WrapTruncate,
-			},
-			ColMaxWidths: tw.CellWidth{Global: 20},
-		},
-	}
-	table := tablewriter.NewTable(&buf,
-		tablewriter.WithConfig(c),
-		tablewriter.WithRenderer(renderer.NewMarkdown()),
-	)
-	table.Header([]string{"Name", "Age", "Very Long Header That Needs Truncation"})
-	table.Append([]string{"Alice", "25", "New York"})
-	table.Append([]string{"Bob", "30", "Boston"})
-	table.Render()
-
-	expected := `
-| NAME  | AGE | VERY LONG HEADER… |
-|:------|:----|:------------------|
-| Alice | 25  | New York          |
-| Bob   | 30  | Boston            |
-`
-	if !visualCheck(t, "MarkdownLongHeaders", buf.String(), expected) {
-		t.Error(table.Debug())
-	}
-}
-
-func TestMarkdownLongValues(t *testing.T) {
-	var buf bytes.Buffer
-	c := tablewriter.Config{
-		Row: tw.CellConfig{
-			Formatting: tw.CellFormatting{
-				AutoWrap: tw.WrapNormal,
-			},
-			Alignment:    tw.CellAlignment{Global: tw.AlignLeft},
-			ColMaxWidths: tw.CellWidth{Global: 20},
-		},
-	}
-	table := tablewriter.NewTable(&buf,
-		tablewriter.WithConfig(c),
-		tablewriter.WithRenderer(renderer.NewMarkdown()),
-	)
-	table.Header([]string{"No", "Description", "Note"})
-	table.Append([]string{"1", "This is a very long description that should wrap", "Short"})
-	table.Append([]string{"2", "Short desc", "Another note"})
-	table.Render()
-
-	expected := `
-| NO |   DESCRIPTION    |     NOTE     |
-|:---|:-----------------|:-------------|
-| 1  | This is a very   | Short        |
-|    | long description |              |
-|    | that should wrap |              |
-| 2  | Short desc       | Another note |
-`
-	if !visualCheck(t, "MarkdownLongValues", buf.String(), expected) {
-		t.Error(table.Debug())
-	}
-}
-
-func TestMarkdownCustomPadding(t *testing.T) {
-	var buf bytes.Buffer
-	c := tablewriter.Config{
-		Header: tw.CellConfig{
-			Padding: tw.CellPadding{
-				Global: tw.Padding{Left: "*", Right: "*", Top: "", Bottom: ""},
-			},
-		},
-		Row: tw.CellConfig{
-			Padding: tw.CellPadding{
-				Global: tw.Padding{Left: ">", Right: "<", Top: "", Bottom: ""},
-			},
-			Alignment: tw.CellAlignment{Global: tw.AlignLeft},
-		},
-	}
-	table := tablewriter.NewTable(&buf,
-		tablewriter.WithConfig(c),
-		tablewriter.WithRenderer(renderer.NewMarkdown()),
-	)
-	table.Header([]string{"Name", "Age", "City"})
-	table.Append([]string{"Alice", "25", "New York"})
-	table.Append([]string{"Bob", "30", "Boston"})
-	table.Render()
-
-	expected := `
-|*NAME**|*AGE*|***CITY***|
-|:------|:----|:---------|
-|>Alice<|>25<<|>New York<|
-|>Bob<<<|>30<<|>Boston<<<|
-`
-	if !visualCheck(t, "MarkdownCustomPadding", buf.String(), expected) {
-		t.Error(table.Debug())
-	}
-}
-
-func TestMarkdownWidePaddingPreservesContent(t *testing.T) {
-	for _, align := range []tw.Align{tw.AlignLeft, tw.AlignCenter, tw.AlignRight} {
-		t.Run(string(align), func(t *testing.T) {
-			var buf bytes.Buffer
-			table := tablewriter.NewTable(&buf,
-				tablewriter.WithRenderer(renderer.NewMarkdown()),
-				tablewriter.WithHeaderAlignment(align),
-				tablewriter.WithRowAlignment(align),
-				tablewriter.WithFooterAlignmentConfig(tw.CellAlignment{Global: align}),
-				tablewriter.WithPadding(tw.Padding{Left: "界", Right: "界"}),
-			)
-			table.Header("Item", "Count")
-			if err := table.Append("Tea", "42"); err != nil {
-				t.Fatal(err)
-			}
-			if err := table.Append("Coffee", "5"); err != nil {
-				t.Fatal(err)
-			}
-			table.Footer("Total", "47")
-			if err := table.Render(); err != nil {
-				t.Fatal(err)
-			}
-
-			wantRows := [][]string{{"ITEM", "COUNT"}, nil, {"Tea", "42"}, {"Coffee", "5"}, {"Total", "47"}}
-			lines := strings.Split(strings.TrimSuffix(buf.String(), "\n"), "\n")
-			if len(lines) != len(wantRows) {
-				t.Fatalf("got %d lines, want %d:\n%s", len(lines), len(wantRows), buf.String())
-			}
-			width := twwidth.Width(lines[1])
-			for i, line := range lines {
-				for _, value := range wantRows[i] {
-					if !strings.Contains(line, value) {
-						t.Errorf("line %d lost cell %q: %s", i+1, value, line)
-					}
-				}
-				if got := twwidth.Width(line); got != width {
-					t.Errorf("line %d has display width %d, want %d: %s", i+1, got, width, line)
-				}
-			}
+func TestMarkdownAlignmentNone(t *testing.T) {
+	t.Run("AlignNone", func(t *testing.T) {
+		var buf bytes.Buffer
+		table := tablewriter.NewTable(&buf, tablewriter.WithRenderer(renderer.NewMarkdown()))
+		table.Configure(func(cfg *tablewriter.Config) {
+			cfg.Header.Alignment.PerColumn = []tw.Align{tw.AlignNone}
+			cfg.Row.Alignment.PerColumn = []tw.Align{tw.AlignNone}
+			cfg.Debug = true
 		})
-	}
+		table.Header([]string{"Header"})
+		table.Append([]string{"Data"})
+		table.Render()
+
+		expected := `
+| HEADER |
+|:------:|
+|  Data  |
+`
+		if !visualCheck(t, "AlignNone", buf.String(), expected) {
+			t.Fatal(table.Debug())
+		}
+	})
 }
 
 func TestMarkdownAsymmetricWidePadding(t *testing.T) {
@@ -514,6 +188,149 @@ func TestMarkdownAsymmetricWidePadding(t *testing.T) {
 	}
 }
 
+func TestMarkdownBasicTable(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf,
+		tablewriter.WithRenderer(renderer.NewMarkdown()),
+	)
+	table.Header([]string{"Name", "Age", "City"})
+	table.Append([]string{"Alice", "25", "New York"})
+	table.Append([]string{"Bob", "30", "Boston"})
+	table.Render()
+
+	expected := `
+| NAME  | AGE |   CITY   |
+|:------|:----|:---------|
+| Alice | 25  | New York |
+| Bob   | 30  | Boston   |
+`
+	if !visualCheck(t, "MarkdownBasicTable", buf.String(), expected) {
+		t.Error(table.Debug())
+	}
+}
+
+func TestMarkdownCenterAlignment(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf,
+		tablewriter.WithRenderer(renderer.NewMarkdown()),
+		tablewriter.WithConfig(tablewriter.Config{
+			Header: tw.CellConfig{
+				Alignment: tw.CellAlignment{Global: tw.AlignCenter},
+			},
+			Row: tw.CellConfig{
+				Alignment: tw.CellAlignment{Global: tw.AlignCenter},
+			},
+		}),
+	)
+	table.Header([]string{"Name", "Age"})
+	table.Append([]string{"Alice", "25"})
+	table.Render()
+
+	expected := `
+| NAME  | AGE |
+|:-----:|:---:|
+| Alice | 25  |
+`
+	if !visualCheck(t, "TestMarkdownCenterAlignment", buf.String(), expected) {
+		t.Error(table.Debug())
+	}
+}
+
+func TestMarkdownCustomPadding(t *testing.T) {
+	var buf bytes.Buffer
+	c := tablewriter.Config{
+		Header: tw.CellConfig{
+			Padding: tw.CellPadding{
+				Global: tw.Padding{Left: "*", Right: "*", Top: "", Bottom: ""},
+			},
+		},
+		Row: tw.CellConfig{
+			Padding: tw.CellPadding{
+				Global: tw.Padding{Left: ">", Right: "<", Top: "", Bottom: ""},
+			},
+			Alignment: tw.CellAlignment{Global: tw.AlignLeft},
+		},
+	}
+	table := tablewriter.NewTable(&buf,
+		tablewriter.WithConfig(c),
+		tablewriter.WithRenderer(renderer.NewMarkdown()),
+	)
+	table.Header([]string{"Name", "Age", "City"})
+	table.Append([]string{"Alice", "25", "New York"})
+	table.Append([]string{"Bob", "30", "Boston"})
+	table.Render()
+
+	expected := `
+|*NAME**|*AGE*|***CITY***|
+|:------|:----|:---------|
+|>Alice<|>25<<|>New York<|
+|>Bob<<<|>30<<|>Boston<<<|
+`
+	if !visualCheck(t, "MarkdownCustomPadding", buf.String(), expected) {
+		t.Error(table.Debug())
+	}
+}
+
+func TestMarkdownEmptyTable(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf,
+		tablewriter.WithRenderer(renderer.NewMarkdown()),
+	)
+	table.Render()
+
+	expected := ""
+	if !visualCheck(t, "MarkdownEmptyTable", buf.String(), expected) {
+		t.Error(table.Debug())
+	}
+}
+
+func TestMarkdownEscapesPipes(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf,
+		tablewriter.WithRenderer(renderer.NewMarkdown()),
+	)
+	table.Header([]string{"Flag", "Values"})
+	table.Append([]string{"--mode", "fast|slow"})
+	table.Append([]string{"--sep", `a\|b`})
+	table.Append([]string{"--even", `a\\|b`})
+	table.Append([]string{"--odd", `a\\\|b`})
+	table.Append([]string{"--level", "one of 1, 2 or 3"})
+	table.Footer([]string{"Total", "x|y"})
+	table.Render()
+
+	expected := `
+|  FLAG   |      VALUES      |
+|:--------|:-----------------|
+| --mode  | fast\|slow       |
+| --sep   | a\|b             |
+| --even  | a\\\|b           |
+| --odd   | a\\\|b           |
+| --level | one of 1, 2 or 3 |
+| Total   | x\|y             |
+`
+	if !visualCheck(t, "MarkdownEscapesPipes", buf.String(), expected) {
+		t.Error(table.Debug())
+	}
+}
+
+func TestMarkdownHeaderOnlyTable(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf,
+		tablewriter.WithRenderer(renderer.NewMarkdown()),
+	)
+	table.Header([]string{"Name", "Age", "City"})
+	// No Append, no Footer - just headers
+	table.Render()
+
+	expected := `
+	| NAME | AGE | CITY |
+	|:----:|:---:|:----:|
+`
+	if !visualCheck(t, "MarkdownHeaderOnlyTable", buf.String(), expected) {
+		t.Error(table.Debug())
+	}
+}
+
 func TestMarkdownHorizontalMerge(t *testing.T) {
 	var buf bytes.Buffer
 	c := tablewriter.Config{
@@ -546,70 +363,67 @@ func TestMarkdownHorizontalMerge(t *testing.T) {
 	}
 }
 
-func TestMarkdownEmptyTable(t *testing.T) {
-	var buf bytes.Buffer
-	table := tablewriter.NewTable(&buf,
-		tablewriter.WithRenderer(renderer.NewMarkdown()),
-	)
-	table.Render()
-
-	expected := ""
-	if !visualCheck(t, "MarkdownEmptyTable", buf.String(), expected) {
-		t.Error(table.Debug())
-	}
-}
-
-func TestMarkdownWithFooter(t *testing.T) {
+func TestMarkdownLongHeaders(t *testing.T) {
 	var buf bytes.Buffer
 	c := tablewriter.Config{
-		Footer: tw.CellConfig{
-			Alignment: tw.CellAlignment{Global: tw.AlignRight},
+		Header: tw.CellConfig{
+			Formatting: tw.CellFormatting{
+				AutoWrap: tw.WrapTruncate,
+			},
+			ColMaxWidths: tw.CellWidth{Global: 20},
 		},
 	}
 	table := tablewriter.NewTable(&buf,
 		tablewriter.WithConfig(c),
 		tablewriter.WithRenderer(renderer.NewMarkdown()),
 	)
-	table.Header([]string{"Name", "Age", "City"})
+	table.Header([]string{"Name", "Age", "Very Long Header That Needs Truncation"})
 	table.Append([]string{"Alice", "25", "New York"})
 	table.Append([]string{"Bob", "30", "Boston"})
-	table.Footer([]string{"Total", "2", ""})
 	table.Render()
 
 	expected := `
-| NAME  | AGE |   CITY   |
-|:------|:----|:---------|
-| Alice | 25  | New York |
-| Bob   | 30  | Boston   |
-| Total | 2   |          |
+| NAME  | AGE | VERY LONG HEADER… |
+|:------|:----|:------------------|
+| Alice | 25  | New York          |
+| Bob   | 30  | Boston            |
 `
-	if !visualCheck(t, "MarkdownWithFooter", buf.String(), expected) {
+	if !visualCheck(t, "MarkdownLongHeaders", buf.String(), expected) {
 		t.Error(table.Debug())
 	}
 }
 
-func TestMarkdownAlignmentNone(t *testing.T) {
-	t.Run("AlignNone", func(t *testing.T) {
-		var buf bytes.Buffer
-		table := tablewriter.NewTable(&buf, tablewriter.WithRenderer(renderer.NewMarkdown()))
-		table.Configure(func(cfg *tablewriter.Config) {
-			cfg.Header.Alignment.PerColumn = []tw.Align{tw.AlignNone}
-			cfg.Row.Alignment.PerColumn = []tw.Align{tw.AlignNone}
-			cfg.Debug = true
-		})
-		table.Header([]string{"Header"})
-		table.Append([]string{"Data"})
-		table.Render()
+func TestMarkdownLongValues(t *testing.T) {
+	var buf bytes.Buffer
+	c := tablewriter.Config{
+		Row: tw.CellConfig{
+			Formatting: tw.CellFormatting{
+				AutoWrap: tw.WrapNormal,
+			},
+			Alignment:    tw.CellAlignment{Global: tw.AlignLeft},
+			ColMaxWidths: tw.CellWidth{Global: 20},
+		},
+	}
+	table := tablewriter.NewTable(&buf,
+		tablewriter.WithConfig(c),
+		tablewriter.WithRenderer(renderer.NewMarkdown()),
+	)
+	table.Header([]string{"No", "Description", "Note"})
+	table.Append([]string{"1", "This is a very long description that should wrap", "Short"})
+	table.Append([]string{"2", "Short desc", "Another note"})
+	table.Render()
 
-		expected := `
-| HEADER |
-|:------:|
-|  Data  |
+	expected := `
+| NO |   DESCRIPTION    |     NOTE     |
+|:---|:-----------------|:-------------|
+| 1  | This is a very   | Short        |
+|    | long description |              |
+|    | that should wrap |              |
+| 2  | Short desc       | Another note |
 `
-		if !visualCheck(t, "AlignNone", buf.String(), expected) {
-			t.Fatal(table.Debug())
-		}
-	})
+	if !visualCheck(t, "MarkdownLongValues", buf.String(), expected) {
+		t.Error(table.Debug())
+	}
 }
 
 func TestMarkdownMixedAlignments(t *testing.T) {
@@ -639,47 +453,59 @@ func TestMarkdownMixedAlignments(t *testing.T) {
 	}
 }
 
-func TestMarkdownCenterAlignment(t *testing.T) {
+func TestMarkdownNoBorders(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf,
+		tablewriter.WithRenderer(renderer.NewMarkdown(tw.Rendition{
+			Borders: tw.Border{Left: tw.Off, Right: tw.Off, Top: tw.Off, Bottom: tw.Off},
+		})),
+		tablewriter.WithConfig(tablewriter.Config{
+			Header: tw.CellConfig{
+				Alignment: tw.CellAlignment{PerColumn: []tw.Align{tw.AlignLeft}},
+			},
+		}),
+	)
+
+	table.Header([]string{"Name", "Age", "City"})
+	table.Append([]string{"Alice", "25", "New York"})
+	table.Append([]string{"Bob", "30", "Boston"})
+	table.Render()
+
+	expected := `
+NAME  | AGE |   CITY   
+:------|:----|:---------
+Alice | 25  | New York 
+Bob   | 30  | Boston   
+`
+	if !visualCheck(t, "MarkdownNoBorders", buf.String(), expected) {
+		t.Error(table.Debug())
+	}
+}
+
+func TestMarkdownPerColumnAlignment(t *testing.T) {
 	var buf bytes.Buffer
 	table := tablewriter.NewTable(&buf,
 		tablewriter.WithRenderer(renderer.NewMarkdown()),
 		tablewriter.WithConfig(tablewriter.Config{
 			Header: tw.CellConfig{
-				Alignment: tw.CellAlignment{Global: tw.AlignCenter},
+				Alignment: tw.CellAlignment{PerColumn: []tw.Align{tw.AlignLeft, tw.AlignCenter, tw.AlignRight}},
 			},
 			Row: tw.CellConfig{
-				Alignment: tw.CellAlignment{Global: tw.AlignCenter},
+				Alignment: tw.CellAlignment{PerColumn: []tw.Align{tw.AlignRight, tw.AlignLeft, tw.AlignCenter}},
 			},
+			Debug: true,
 		}),
 	)
-	table.Header([]string{"Name", "Age"})
-	table.Append([]string{"Alice", "25"})
-	table.Render()
-
-	expected := `
-| NAME  | AGE |
-|:-----:|:---:|
-| Alice | 25  |
-`
-	if !visualCheck(t, "TestMarkdownCenterAlignment", buf.String(), expected) {
-		t.Error(table.Debug())
-	}
-}
-
-func TestMarkdownHeaderOnlyTable(t *testing.T) {
-	var buf bytes.Buffer
-	table := tablewriter.NewTable(&buf,
-		tablewriter.WithRenderer(renderer.NewMarkdown()),
-	)
 	table.Header([]string{"Name", "Age", "City"})
-	// No Append, no Footer - just headers
+	table.Append([]string{"Alice", "25", "New York"})
 	table.Render()
 
 	expected := `
-	| NAME | AGE | CITY |
-	|:----:|:---:|:----:|
+| NAME  | AGE |     CITY |
+|------:|:----|:--------:|
+| Alice | 25  | New York |
 `
-	if !visualCheck(t, "MarkdownHeaderOnlyTable", buf.String(), expected) {
+	if !visualCheck(t, "TestMarkdownPerColumnAlignment", buf.String(), expected) {
 		t.Error(table.Debug())
 	}
 }
@@ -723,35 +549,6 @@ func TestMarkdownRendererCloseFlushesSeparator(t *testing.T) {
 	}
 }
 
-func TestMarkdownEscapesPipes(t *testing.T) {
-	var buf bytes.Buffer
-	table := tablewriter.NewTable(&buf,
-		tablewriter.WithRenderer(renderer.NewMarkdown()),
-	)
-	table.Header([]string{"Flag", "Values"})
-	table.Append([]string{"--mode", "fast|slow"})
-	table.Append([]string{"--sep", `a\|b`})
-	table.Append([]string{"--even", `a\\|b`})
-	table.Append([]string{"--odd", `a\\\|b`})
-	table.Append([]string{"--level", "one of 1, 2 or 3"})
-	table.Footer([]string{"Total", "x|y"})
-	table.Render()
-
-	expected := `
-|  FLAG   |      VALUES      |
-|:--------|:-----------------|
-| --mode  | fast\|slow       |
-| --sep   | a\|b             |
-| --even  | a\\\|b           |
-| --odd   | a\\\|b           |
-| --level | one of 1, 2 or 3 |
-| Total   | x\|y             |
-`
-	if !visualCheck(t, "MarkdownEscapesPipes", buf.String(), expected) {
-		t.Error(table.Debug())
-	}
-}
-
 func TestMarkdownRenditionMatchesConstructorRules(t *testing.T) {
 	override := tw.Rendition{
 		Settings: tw.Settings{
@@ -775,5 +572,208 @@ func TestMarkdownRenditionMatchesConstructorRules(t *testing.T) {
 		if !cfg.Settings.Separators.BetweenColumns.Enabled() {
 			t.Errorf("%s: Markdown column separators should stay enabled", name)
 		}
+	}
+}
+
+func TestMarkdownRule1NoExplicitAlignment(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf,
+		tablewriter.WithRenderer(renderer.NewMarkdown()),
+		tablewriter.WithConfig(tablewriter.Config{
+			Debug: true,
+		}),
+	)
+	table.Header([]string{"Change", "Resource Type", "Resource Name", "Address"})
+	table.Append([]string{"CREATE", "myresource", "foo", "myresource.foo"})
+	table.Append([]string{"REPLACE", "myresource", "foobar", "myresource.foobar"})
+	table.Render()
+
+	expected := `
+| CHANGE  | RESOURCE TYPE | RESOURCE NAME |      ADDRESS      |
+|:--------|:--------------|:--------------|:------------------|
+| CREATE  | myresource    | foo           | myresource.foo    |
+| REPLACE | myresource    | foobar        | myresource.foobar |
+`
+	if !visualCheck(t, "TestMarkdownRule1NoExplicitAlignment", buf.String(), expected) {
+		t.Error(table.Debug())
+	}
+}
+
+func TestMarkdownRule2BodyOnly(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf,
+		tablewriter.WithRenderer(renderer.NewMarkdown()),
+		tablewriter.WithConfig(tablewriter.Config{
+			Row: tw.CellConfig{
+				Alignment: tw.CellAlignment{Global: tw.AlignLeft},
+			},
+			Debug: true,
+		}),
+	)
+	table.Header([]string{"Change", "Resource Type", "Resource Name", "Address"})
+	table.Append([]string{"CREATE", "myresource", "foo", "myresource.foo"})
+	table.Append([]string{"REPLACE", "myresource", "foobar", "myresource.foobar"})
+	table.Render()
+
+	expected := `
+| CHANGE  | RESOURCE TYPE | RESOURCE NAME |      ADDRESS      |
+|:--------|:--------------|:--------------|:------------------|
+| CREATE  | myresource    | foo           | myresource.foo    |
+| REPLACE | myresource    | foobar        | myresource.foobar |
+`
+	if !visualCheck(t, "TestMarkdownRule2BodyOnly", buf.String(), expected) {
+		t.Error(table.Debug())
+	}
+}
+
+func TestMarkdownRule3BothSet(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf,
+		tablewriter.WithRenderer(renderer.NewMarkdown()),
+		tablewriter.WithConfig(tablewriter.Config{
+			Header: tw.CellConfig{
+				Alignment: tw.CellAlignment{Global: tw.AlignLeft},
+			},
+			Row: tw.CellConfig{
+				Alignment: tw.CellAlignment{Global: tw.AlignRight},
+			},
+			Debug: true,
+		}),
+	)
+	table.Header([]string{"Name", "Age", "City"})
+	table.Append([]string{"Alice", "25", "New York"})
+	table.Append([]string{"Bob", "30", "Boston"})
+	table.Render()
+
+	expected := `
+| NAME  | AGE | CITY     |
+|------:|----:|---------:|
+| Alice |  25 | New York |
+|   Bob |  30 |   Boston |
+`
+	if !visualCheck(t, "TestMarkdownRule3BothSet", buf.String(), expected) {
+		t.Error(table.Debug())
+	}
+}
+
+func TestMarkdownRule4HeaderOnly(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf,
+		tablewriter.WithRenderer(renderer.NewMarkdown()),
+		tablewriter.WithConfig(tablewriter.Config{
+			Header: tw.CellConfig{
+				Alignment: tw.CellAlignment{Global: tw.AlignLeft},
+			},
+			Debug: true,
+		}),
+	)
+	table.Header([]string{"Name", "Age", "City"})
+	table.Append([]string{"Alice", "25", "New York"})
+	table.Append([]string{"Bob", "30", "Boston"})
+	table.Render()
+
+	expected := `
+| NAME  | AGE | CITY     |
+|:------|:----|:---------|
+| Alice | 25  | New York |
+| Bob   | 30  | Boston   |
+`
+	if !visualCheck(t, "TestMarkdownRule4HeaderOnly", buf.String(), expected) {
+		t.Error(table.Debug())
+	}
+}
+
+func TestMarkdownUnicode(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf,
+		tablewriter.WithRenderer(renderer.NewMarkdown()),
+	)
+	table.Header([]string{"Name", "Age", "City"})
+	table.Append([]string{"Bøb", "30", "Tōkyō"})
+	table.Append([]string{"José", "28", "México"})
+	table.Append([]string{"张三", "35", "北京"})
+	table.Render()
+
+	expected := `
+| NAME | AGE |  CITY  |
+|:-----|:----|:-------|
+| Bøb  | 30  | Tōkyō  |
+| José | 28  | México |
+| 张三 | 35  | 北京   |
+`
+	if !visualCheck(t, "MarkdownUnicode", buf.String(), expected) {
+		t.Error(table.Debug())
+	}
+}
+
+func TestMarkdownWidePaddingPreservesContent(t *testing.T) {
+	for _, align := range []tw.Align{tw.AlignLeft, tw.AlignCenter, tw.AlignRight} {
+		t.Run(string(align), func(t *testing.T) {
+			var buf bytes.Buffer
+			table := tablewriter.NewTable(&buf,
+				tablewriter.WithRenderer(renderer.NewMarkdown()),
+				tablewriter.WithHeaderAlignment(align),
+				tablewriter.WithRowAlignment(align),
+				tablewriter.WithFooterAlignmentConfig(tw.CellAlignment{Global: align}),
+				tablewriter.WithPadding(tw.Padding{Left: "界", Right: "界"}),
+			)
+			table.Header("Item", "Count")
+			if err := table.Append("Tea", "42"); err != nil {
+				t.Fatal(err)
+			}
+			if err := table.Append("Coffee", "5"); err != nil {
+				t.Fatal(err)
+			}
+			table.Footer("Total", "47")
+			if err := table.Render(); err != nil {
+				t.Fatal(err)
+			}
+
+			wantRows := [][]string{{"ITEM", "COUNT"}, nil, {"Tea", "42"}, {"Coffee", "5"}, {"Total", "47"}}
+			lines := strings.Split(strings.TrimSuffix(buf.String(), "\n"), "\n")
+			if len(lines) != len(wantRows) {
+				t.Fatalf("got %d lines, want %d:\n%s", len(lines), len(wantRows), buf.String())
+			}
+			width := twwidth.Width(lines[1])
+			for i, line := range lines {
+				for _, value := range wantRows[i] {
+					if !strings.Contains(line, value) {
+						t.Errorf("line %d lost cell %q: %s", i+1, value, line)
+					}
+				}
+				if got := twwidth.Width(line); got != width {
+					t.Errorf("line %d has display width %d, want %d: %s", i+1, got, width, line)
+				}
+			}
+		})
+	}
+}
+
+func TestMarkdownWithFooter(t *testing.T) {
+	var buf bytes.Buffer
+	c := tablewriter.Config{
+		Footer: tw.CellConfig{
+			Alignment: tw.CellAlignment{Global: tw.AlignRight},
+		},
+	}
+	table := tablewriter.NewTable(&buf,
+		tablewriter.WithConfig(c),
+		tablewriter.WithRenderer(renderer.NewMarkdown()),
+	)
+	table.Header([]string{"Name", "Age", "City"})
+	table.Append([]string{"Alice", "25", "New York"})
+	table.Append([]string{"Bob", "30", "Boston"})
+	table.Footer([]string{"Total", "2", ""})
+	table.Render()
+
+	expected := `
+| NAME  | AGE |   CITY   |
+|:------|:----|:---------|
+| Alice | 25  | New York |
+| Bob   | 30  | Boston   |
+| Total | 2   |          |
+`
+	if !visualCheck(t, "MarkdownWithFooter", buf.String(), expected) {
+		t.Error(table.Debug())
 	}
 }

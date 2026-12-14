@@ -4,11 +4,14 @@ import (
 	"io"
 	"strings"
 
-	"github.com/olekukonko/tablewriter/pkg/twwidth"
-
 	"github.com/olekukonko/ll"
+
+	"github.com/olekukonko/tablewriter/pkg/twwidth"
 	"github.com/olekukonko/tablewriter/tw"
 )
+
+// Ensure Blueprint implements tw.Renditioning
+var _ tw.Renditioning = (*Ocean)(nil)
 
 // OceanConfig defines configuration specific to the Ocean renderer.
 type OceanConfig struct{}
@@ -41,42 +44,41 @@ func NewOcean(oceanConfig ...OceanConfig) *Ocean {
 	return r
 }
 
-func (o *Ocean) resetState() {
-	o.fixedWidths = tw.NewMapper[int, int]()
-	o.widthsFinalized = false
-	o.tableOutputStarted = false
-	o.headerContentRendered = false
-	o.logger.Debug("State reset.")
-}
-
-func (o *Ocean) Logger(logger *ll.Logger) {
-	o.logger = logger.Namespace("ocean")
+func (o *Ocean) Close() error {
+	o.logger.Debug("Ocean.Close() called.")
+	o.resetState()
+	return nil
 }
 
 func (o *Ocean) Config() tw.Rendition {
 	return o.config
 }
 
-func (o *Ocean) tryFinalizeWidths(ctx tw.Formatting) {
-	if o.widthsFinalized {
+func (o *Ocean) Footer(footers [][]string, ctx tw.Formatting) {
+	o.logger.Debugf("Ocean.Footer called: IsSubRow=%v, Location=%v, NumLines=%d", ctx.IsSubRow, ctx.Row.Location, len(footers))
+
+	if !o.widthsFinalized {
+		o.tryFinalizeWidths(ctx)
+		o.logger.Warn("Ocean.Footer: Widths finalized at Footer stage (unusual).")
+	}
+	if !o.widthsFinalized {
+		o.logger.Error("Ocean.Footer: Cannot render content, widths are not finalized.")
 		return
 	}
-	if ctx.Row.Widths != nil && ctx.Row.Widths.Len() > 0 {
-		o.fixedWidths = ctx.Row.Widths.Clone()
-		o.widthsFinalized = true
-		o.logger.Debugf("Widths finalized from context: %v", o.fixedWidths)
-	} else {
-		o.logger.Warn("Attempted to finalize widths, but no width data in context.")
-	}
-}
 
-func (o *Ocean) Start(w io.Writer) error {
-	o.w = w
-	o.logger.Debug("Start() called.")
-	o.resetState()
-	// Top border is drawn by the first component (Header or Row) that has widths
-	// OR by an explicit Line() call from table.go's batch renderer.
-	return nil
+	if len(footers) > 0 && len(footers[0]) > 0 {
+		for i, footerLineData := range footers {
+			currentLineCtx := ctx
+			currentLineCtx.Row.Widths = o.fixedWidths
+			if i > 0 {
+				currentLineCtx.IsSubRow = true
+			}
+			o.renderContentLine(currentLineCtx, footerLineData)
+			o.tableOutputStarted = true
+		}
+	} else {
+		o.logger.Debug("Ocean.Footer: No actual footer content lines to render.")
+	}
 }
 
 func (o *Ocean) Header(headers [][]string, ctx tw.Formatting) {
@@ -104,49 +106,6 @@ func (o *Ocean) Header(headers [][]string, ctx tw.Formatting) {
 		o.headerContentRendered = true
 	} else {
 		o.logger.Debug("Ocean.Header: No actual header content lines to render.")
-	}
-}
-
-func (o *Ocean) Row(row []string, ctx tw.Formatting) {
-	o.logger.Debugf("Ocean.Row called: IsSubRow=%v, Location=%v, DataItems=%d", ctx.IsSubRow, ctx.Row.Location, len(row))
-
-	if !o.widthsFinalized {
-		o.tryFinalizeWidths(ctx)
-	}
-	if !o.widthsFinalized {
-		o.logger.Error("Ocean.Row: Cannot render content, widths are not finalized.")
-		return
-	}
-
-	ctx.Row.Widths = o.fixedWidths
-	o.renderContentLine(ctx, row)
-	o.tableOutputStarted = true
-}
-
-func (o *Ocean) Footer(footers [][]string, ctx tw.Formatting) {
-	o.logger.Debugf("Ocean.Footer called: IsSubRow=%v, Location=%v, NumLines=%d", ctx.IsSubRow, ctx.Row.Location, len(footers))
-
-	if !o.widthsFinalized {
-		o.tryFinalizeWidths(ctx)
-		o.logger.Warn("Ocean.Footer: Widths finalized at Footer stage (unusual).")
-	}
-	if !o.widthsFinalized {
-		o.logger.Error("Ocean.Footer: Cannot render content, widths are not finalized.")
-		return
-	}
-
-	if len(footers) > 0 && len(footers[0]) > 0 {
-		for i, footerLineData := range footers {
-			currentLineCtx := ctx
-			currentLineCtx.Row.Widths = o.fixedWidths
-			if i > 0 {
-				currentLineCtx.IsSubRow = true
-			}
-			o.renderContentLine(currentLineCtx, footerLineData)
-			o.tableOutputStarted = true
-		}
-	} else {
-		o.logger.Debug("Ocean.Footer: No actual footer content lines to render.")
 	}
 }
 
@@ -245,10 +204,54 @@ func (o *Ocean) Line(ctx tw.Formatting) {
 	o.logger.Debugf("Line rendered by explicit call: %s", strings.TrimSuffix(line, tw.NewLine))
 }
 
-func (o *Ocean) Close() error {
-	o.logger.Debug("Ocean.Close() called.")
+func (o *Ocean) Logger(logger *ll.Logger) {
+	o.logger = logger.Namespace("ocean")
+}
+
+func (o *Ocean) Rendition(config tw.Rendition) {
+	o.config = mergeRendition(o.config, config)
+	o.logger.Debugf("Ocean.Rendition updated. New internal config: %+v", o.config)
+}
+
+func (o *Ocean) Row(row []string, ctx tw.Formatting) {
+	o.logger.Debugf("Ocean.Row called: IsSubRow=%v, Location=%v, DataItems=%d", ctx.IsSubRow, ctx.Row.Location, len(row))
+
+	if !o.widthsFinalized {
+		o.tryFinalizeWidths(ctx)
+	}
+	if !o.widthsFinalized {
+		o.logger.Error("Ocean.Row: Cannot render content, widths are not finalized.")
+		return
+	}
+
+	ctx.Row.Widths = o.fixedWidths
+	o.renderContentLine(ctx, row)
+	o.tableOutputStarted = true
+}
+
+func (o *Ocean) Start(w io.Writer) error {
+	o.w = w
+	o.logger.Debug("Start() called.")
 	o.resetState()
+	// Top border is drawn by the first component (Header or Row) that has widths
+	// OR by an explicit Line() call from table.go's batch renderer.
 	return nil
+}
+
+func (o *Ocean) formatCellContent(content string, cellVisualWidth int, padding tw.Padding, align tw.Align) string {
+	if cellVisualWidth <= 0 {
+		return tw.Empty
+	}
+
+	parts := formatCellParts(content, cellVisualWidth, padding, align, cellFormatOptions{
+		emptyPaddingAsSpace:    true,
+		fillAlignmentWithSpace: true,
+	})
+	raw := parts.String()
+	if currentFormattedWidth := twwidth.Width(raw); currentFormattedWidth > cellVisualWidth {
+		o.logger.Warnf("formatCellContent: Final string '%s' (width %d) exceeded target %d. Force truncated.", raw, currentFormattedWidth, cellVisualWidth)
+	}
+	return fitCellWidth(raw, cellVisualWidth, align, true, nil)
 }
 
 func (o *Ocean) renderContentLine(ctx tw.Formatting, lineData []string) {
@@ -307,26 +310,23 @@ func (o *Ocean) renderContentLine(ctx tw.Formatting, lineData []string) {
 	})
 }
 
-func (o *Ocean) formatCellContent(content string, cellVisualWidth int, padding tw.Padding, align tw.Align) string {
-	if cellVisualWidth <= 0 {
-		return tw.Empty
-	}
-
-	parts := formatCellParts(content, cellVisualWidth, padding, align, cellFormatOptions{
-		emptyPaddingAsSpace:    true,
-		fillAlignmentWithSpace: true,
-	})
-	raw := parts.String()
-	if currentFormattedWidth := twwidth.Width(raw); currentFormattedWidth > cellVisualWidth {
-		o.logger.Warnf("formatCellContent: Final string '%s' (width %d) exceeded target %d. Force truncated.", raw, currentFormattedWidth, cellVisualWidth)
-	}
-	return fitCellWidth(raw, cellVisualWidth, align, true, nil)
+func (o *Ocean) resetState() {
+	o.fixedWidths = tw.NewMapper[int, int]()
+	o.widthsFinalized = false
+	o.tableOutputStarted = false
+	o.headerContentRendered = false
+	o.logger.Debug("State reset.")
 }
 
-func (o *Ocean) Rendition(config tw.Rendition) {
-	o.config = mergeRendition(o.config, config)
-	o.logger.Debugf("Ocean.Rendition updated. New internal config: %+v", o.config)
+func (o *Ocean) tryFinalizeWidths(ctx tw.Formatting) {
+	if o.widthsFinalized {
+		return
+	}
+	if ctx.Row.Widths != nil && ctx.Row.Widths.Len() > 0 {
+		o.fixedWidths = ctx.Row.Widths.Clone()
+		o.widthsFinalized = true
+		o.logger.Debugf("Widths finalized from context: %v", o.fixedWidths)
+	} else {
+		o.logger.Warn("Attempted to finalize widths, but no width data in context.")
+	}
 }
-
-// Ensure Blueprint implements tw.Renditioning
-var _ tw.Renditioning = (*Ocean)(nil)

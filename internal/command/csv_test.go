@@ -6,6 +6,52 @@ import (
 	"testing"
 )
 
+func TestNewCSVReaderStreaming(t *testing.T) {
+	cfg := CSVConfig{Delimiter: "|", HasHeader: true, InferColumns: true}
+	reader := NewCSVReader(strings.NewReader("Name|Age\nAlice|30\nBob|24\n"), cfg)
+
+	header, err := reader.Read()
+	if err != nil {
+		t.Fatalf("Read() header error: %v", err)
+	}
+	if strings.Join(header, ",") != "Name,Age" {
+		t.Fatalf("header=%#v, want Name,Age", header)
+	}
+	for _, want := range []string{"Alice,30", "Bob,24"} {
+		row, err := reader.Read()
+		if err != nil {
+			t.Fatalf("Read() row error: %v", err)
+		}
+		if strings.Join(row, ",") != want {
+			t.Fatalf("row=%#v, want %s", row, want)
+		}
+	}
+	if _, err := reader.Read(); err != io.EOF {
+		t.Fatalf("final Read() error=%v, want EOF", err)
+	}
+}
+
+func TestParseDelimiter(t *testing.T) {
+	tests := []struct {
+		in       string
+		wantRune rune
+		wantOK   bool
+	}{
+		{in: ",", wantRune: ',', wantOK: true},
+		{in: "|", wantRune: '|', wantOK: true},
+		{in: "\\t", wantRune: '\t', wantOK: true},
+		{in: "\t", wantRune: '\t', wantOK: true},
+		{in: "ab", wantRune: 'a', wantOK: true},
+		{in: "", wantRune: ',', wantOK: false},
+	}
+	for _, tc := range tests {
+		gotRune, gotOK := parseDelimiter(tc.in)
+		if gotRune != tc.wantRune || gotOK != tc.wantOK {
+			t.Fatalf("parseDelimiter(%q)=(%q,%v), want (%q,%v)", tc.in, gotRune, gotOK, tc.wantRune, tc.wantOK)
+		}
+	}
+}
+
 func TestReadCSV(t *testing.T) {
 	tests := []struct {
 		name string
@@ -110,52 +156,6 @@ func TestReadCSVRaggedWithoutInference(t *testing.T) {
 	}
 	if !got.HasHeader {
 		t.Fatalf("HasHeader=false, want true")
-	}
-}
-
-func TestNewCSVReaderStreaming(t *testing.T) {
-	cfg := CSVConfig{Delimiter: "|", HasHeader: true, InferColumns: true}
-	reader := NewCSVReader(strings.NewReader("Name|Age\nAlice|30\nBob|24\n"), cfg)
-
-	header, err := reader.Read()
-	if err != nil {
-		t.Fatalf("Read() header error: %v", err)
-	}
-	if strings.Join(header, ",") != "Name,Age" {
-		t.Fatalf("header=%#v, want Name,Age", header)
-	}
-	for _, want := range []string{"Alice,30", "Bob,24"} {
-		row, err := reader.Read()
-		if err != nil {
-			t.Fatalf("Read() row error: %v", err)
-		}
-		if strings.Join(row, ",") != want {
-			t.Fatalf("row=%#v, want %s", row, want)
-		}
-	}
-	if _, err := reader.Read(); err != io.EOF {
-		t.Fatalf("final Read() error=%v, want EOF", err)
-	}
-}
-
-func TestParseDelimiter(t *testing.T) {
-	tests := []struct {
-		in       string
-		wantRune rune
-		wantOK   bool
-	}{
-		{in: ",", wantRune: ',', wantOK: true},
-		{in: "|", wantRune: '|', wantOK: true},
-		{in: "\\t", wantRune: '\t', wantOK: true},
-		{in: "\t", wantRune: '\t', wantOK: true},
-		{in: "ab", wantRune: 'a', wantOK: true},
-		{in: "", wantRune: ',', wantOK: false},
-	}
-	for _, tc := range tests {
-		gotRune, gotOK := parseDelimiter(tc.in)
-		if gotRune != tc.wantRune || gotOK != tc.wantOK {
-			t.Fatalf("parseDelimiter(%q)=(%q,%v), want (%q,%v)", tc.in, gotRune, gotOK, tc.wantRune, tc.wantOK)
-		}
 	}
 }
 

@@ -2,6 +2,7 @@ package renderer
 
 import (
 	"github.com/fatih/color"
+
 	"github.com/olekukonko/tablewriter/tw"
 )
 
@@ -106,44 +107,6 @@ func defaultOceanRendererConfig() tw.Rendition {
 	}
 }
 
-// mergeSettings combines default and override settings, preserving defaults for unset (zero) overrides.
-func mergeSettings(defaults, overrides tw.Settings) tw.Settings {
-	if overrides.Separators.ShowHeader != tw.Unknown {
-		defaults.Separators.ShowHeader = overrides.Separators.ShowHeader
-	}
-	if overrides.Separators.ShowFooter != tw.Unknown {
-		defaults.Separators.ShowFooter = overrides.Separators.ShowFooter
-	}
-	if overrides.Separators.BetweenRows != tw.Unknown {
-		defaults.Separators.BetweenRows = overrides.Separators.BetweenRows
-	}
-	if overrides.Separators.BetweenColumns != tw.Unknown {
-		defaults.Separators.BetweenColumns = overrides.Separators.BetweenColumns
-	}
-	if overrides.Lines.ShowTop != tw.Unknown {
-		defaults.Lines.ShowTop = overrides.Lines.ShowTop
-	}
-	if overrides.Lines.ShowBottom != tw.Unknown {
-		defaults.Lines.ShowBottom = overrides.Lines.ShowBottom
-	}
-	if overrides.Lines.ShowHeaderLine != tw.Unknown {
-		defaults.Lines.ShowHeaderLine = overrides.Lines.ShowHeaderLine
-	}
-	if overrides.Lines.ShowFooterLine != tw.Unknown {
-		defaults.Lines.ShowFooterLine = overrides.Lines.ShowFooterLine
-	}
-
-	if overrides.CompactMode != tw.Unknown {
-		defaults.CompactMode = overrides.CompactMode
-	}
-
-	// if overrides.Cushion != tw.Unknown {
-	//	defaults.Cushion = overrides.Cushion
-	//}
-
-	return defaults
-}
-
 // MergeRendition merges the 'override' rendition into the 'current' rendition.
 // It only updates fields in 'current' if they are explicitly set (non-zero/non-nil) in 'override'.
 // This allows for partial updates to a renderer's configuration.
@@ -180,4 +143,42 @@ func mergeRendition(current, override tw.Rendition) tw.Rendition {
 	// current.Streaming = override.Streaming // Or keep current.Streaming
 
 	return current
+}
+
+// mergeSettings combines default and override settings, preserving defaults for unset (zero) overrides.
+func mergeSettings(defaults, overrides tw.Settings) tw.Settings {
+	if overrides.Separators.ShowHeader != tw.Unknown {
+		defaults.Separators.ShowHeader = overrides.Separators.ShowHeader
+	}
+	if overrides.Separators.ShowFooter != tw.Unknown {
+		defaults.Separators.ShowFooter = overrides.Separators.ShowFooter
+	}
+	if overrides.Separators.BetweenRows != tw.Unknown {
+		defaults.Separators.BetweenRows = overrides.Separators.BetweenRows
+	}
+	if overrides.Separators.BetweenColumns != tw.Unknown {
+		defaults.Separators.BetweenColumns = overrides.Separators.BetweenColumns
+	}
+	if overrides.Lines.ShowTop != tw.Unknown {
+		defaults.Lines.ShowTop = overrides.Lines.ShowTop
+	}
+	if overrides.Lines.ShowBottom != tw.Unknown {
+		defaults.Lines.ShowBottom = overrides.Lines.ShowBottom
+	}
+	if overrides.Lines.ShowHeaderLine != tw.Unknown {
+		defaults.Lines.ShowHeaderLine = overrides.Lines.ShowHeaderLine
+	}
+	if overrides.Lines.ShowFooterLine != tw.Unknown {
+		defaults.Lines.ShowFooterLine = overrides.Lines.ShowFooterLine
+	}
+
+	if overrides.CompactMode != tw.Unknown {
+		defaults.CompactMode = overrides.CompactMode
+	}
+
+	// if overrides.Cushion != tw.Unknown {
+	//	defaults.Cushion = overrides.Cushion
+	//}
+
+	return defaults
 }

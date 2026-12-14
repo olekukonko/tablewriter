@@ -4,9 +4,95 @@ import (
 	"strings"
 
 	"github.com/olekukonko/ll"
+
 	"github.com/olekukonko/tablewriter/pkg/twwidth"
 	"github.com/olekukonko/tablewriter/tw"
 )
+
+func (t *Table) applyFooterLeadMerge(position tw.Position, content [][]string, result [][]string, numCols int, mergeMap map[int]tw.MergeState, horzMergeMap map[int]bool) {
+	// Special handling for footer lead merge (often for "TOTAL" spanning empty cells)
+	// This logic only applies if it's a footer and typically to the first (often only) visual line.
+	if position == tw.Footer && len(content) > 0 {
+		lineIdx := 0                                       // Assume footer lead merge applies to the first visual line primarily
+		originalLine := padLine(content[lineIdx], numCols) // Use original content for decision
+		currentLineResult := result[lineIdx]               // Modify the result line
+
+		firstContentIdx := -1
+		var firstContent string
+		for c := 0; c < numCols; c++ {
+			if c >= len(originalLine) {
+				break
+			}
+			trimmedVal := t.Trimmer(originalLine[c])
+
+			if trimmedVal != "" && trimmedVal != "-" { // "-" is often a placeholder not to merge over
+				firstContentIdx = c
+				firstContent = originalLine[c] // Store the raw content for placement
+				break
+			} else if trimmedVal == "-" { // Stop if we hit a hard non-mergeable placeholder
+				break
+			}
+		}
+
+		if firstContentIdx > 0 { // If content starts after the first column
+			span := firstContentIdx + 1 // Merge from col 0 up to and including firstContentIdx
+			startCol := 0
+
+			allEmptyBefore := true
+			for c := 0; c < firstContentIdx; c++ {
+				originalLine[c] = t.Trimmer(originalLine[c])
+				if c >= len(originalLine) || originalLine[c] != "" {
+					allEmptyBefore = false
+					break
+				}
+			}
+
+			if allEmptyBefore {
+				t.logger.Debugf("Footer lead-merge applied line %d: content '%s' from col %d moved to col %d, span %d",
+					lineIdx, firstContent, firstContentIdx, startCol, span)
+
+				if startCol < len(currentLineResult) {
+					currentLineResult[startCol] = firstContent // Place the original content
+				}
+				for k := startCol + 1; k < startCol+span; k++ { // Clear out other cells in the span
+					if k < len(currentLineResult) {
+						currentLineResult[k] = tw.Empty
+					}
+				}
+
+				// Update mergeMap for all visual lines of this logical row
+				for visualLine := 0; visualLine < len(result); visualLine++ {
+					// Only apply the data move to the line where it was detected,
+					// but the merge state should apply to the logical cell (all its visual lines).
+					if visualLine != lineIdx { // For other visual lines, just clear the cells in the span
+						if startCol < len(result[visualLine]) {
+							result[visualLine][startCol] = tw.Empty // Typically empty for other lines in a lead merge
+						}
+						for k := startCol + 1; k < startCol+span; k++ {
+							if k < len(result[visualLine]) {
+								result[visualLine][k] = tw.Empty
+							}
+						}
+					}
+				}
+
+				// Set merge state for the starting column
+				startState := mergeMap[startCol]
+				startState.Horizontal = tw.MergeStateOption{Present: true, Span: span, Start: true, End: (span == 1)}
+				mergeMap[startCol] = startState
+				horzMergeMap[startCol] = true // Mark this column as processed by a merge
+
+				// Set merge state for subsequent columns in the span
+				for k := startCol + 1; k < startCol+span; k++ {
+					colState := mergeMap[k]
+					colState.Horizontal = tw.MergeStateOption{Present: true, Span: span, Start: false, End: k == startCol+span-1}
+					mergeMap[k] = colState
+					horzMergeMap[k] = true // Mark as processed
+				}
+			}
+		}
+	}
+}
 
 // applyHierarchicalMerges applies hierarchical merges to row content.
 // Parameters ctx and mctx hold rendering and merge state.
@@ -162,52 +248,6 @@ func (t *Table) applyHorizontalMerges(position tw.Position, ctx *renderContext, 
 
 	ctx.widths[position] = t.horizontalMergedWidths(ctx.widths[position], mergeStates, ctx.numCols)
 	ctx.logger.Debugf("applyHorizontalMerges: Final widths for %s: %v", position, ctx.widths[position])
-}
-
-// horizontalMergedWidths returns a copy of baseWidths with horizontal merge
-// spans applied.
-func (t *Table) horizontalMergedWidths(baseWidths tw.Mapper[int, int], mergeStates map[int]tw.MergeState, numCols int) tw.Mapper[int, int] {
-	adjusted := tw.NewMapper[int, int]()
-	for i := 0; i < numCols; i++ {
-		adjusted.Set(i, baseWidths.Get(i))
-	}
-	if len(mergeStates) == 0 {
-		return adjusted
-	}
-
-	separatorWidth := 0
-	if t.renderer != nil {
-		rendererConfig := t.renderer.Config()
-		if rendererConfig.Settings.Separators.BetweenColumns.Enabled() {
-			separatorWidth = twwidth.Width(rendererConfig.Symbols.Column())
-		}
-	}
-
-	processed := make(map[int]bool)
-	for col := 0; col < numCols; col++ {
-		if processed[col] {
-			continue
-		}
-		state, exists := mergeStates[col]
-		if !exists || !state.Horizontal.Present || !state.Horizontal.Start {
-			continue
-		}
-		totalWidth := 0
-		span := state.Horizontal.Span
-		for i := 0; i < span && col+i < numCols; i++ {
-			totalWidth += baseWidths.Get(col + i)
-			if i > 0 && separatorWidth > 0 {
-				totalWidth += separatorWidth
-			}
-		}
-		adjusted.Set(col, totalWidth)
-		processed[col] = true
-		for i := 1; i < span && col+i < numCols; i++ {
-			adjusted.Set(col+i, 0)
-			processed[col+i] = true
-		}
-	}
-	return adjusted
 }
 
 // applyVerticalMerges applies vertical merges to row content.
@@ -367,33 +407,6 @@ func (t *Table) applyVerticalMerges(ctx *renderContext, mctx *mergeContext) {
 	ctx.logger.Debug("Vertical merges completed")
 }
 
-// horizontalWidth returns the number of columns a cell covers in its row.
-func horizontalWidth(state tw.MergeState) int {
-	if state.Horizontal.Present && state.Horizontal.Start && state.Horizontal.Span > 1 {
-		return state.Horizontal.Span
-	}
-	return 1
-}
-
-// cellText returns the text of column col across the visual lines of a cell.
-// The lines are joined with newlines, so cells such as "ab\nc" and "a\nbc"
-// do not compare as equal when merges are detected. Empty lines at the end,
-// which only pad the cell to the height of the row, are left out.
-func cellText(lines [][]string, col int) string {
-	parts := make([]string, 0, len(lines))
-	for _, line := range lines {
-		if col < len(line) {
-			parts = append(parts, line[col])
-		} else {
-			parts = append(parts, tw.Empty)
-		}
-	}
-	for len(parts) > 0 && parts[len(parts)-1] == tw.Empty {
-		parts = parts[:len(parts)-1]
-	}
-	return strings.Join(parts, tw.NewLine)
-}
-
 // finalizeHierarchicalMergeBlock sets Span and End for hierarchical merges.
 // Parameters include ctx, mctx, col, startRow, and endRow.
 // No return value.
@@ -454,6 +467,52 @@ func (t *Table) finalizeHierarchicalMergeBlock(ctx *renderContext, mctx *mergeCo
 	} else {
 		ctx.logger.Debugf(" -> Span is 1, startRow is also endRow.")
 	}
+}
+
+// horizontalMergedWidths returns a copy of baseWidths with horizontal merge
+// spans applied.
+func (t *Table) horizontalMergedWidths(baseWidths tw.Mapper[int, int], mergeStates map[int]tw.MergeState, numCols int) tw.Mapper[int, int] {
+	adjusted := tw.NewMapper[int, int]()
+	for i := 0; i < numCols; i++ {
+		adjusted.Set(i, baseWidths.Get(i))
+	}
+	if len(mergeStates) == 0 {
+		return adjusted
+	}
+
+	separatorWidth := 0
+	if t.renderer != nil {
+		rendererConfig := t.renderer.Config()
+		if rendererConfig.Settings.Separators.BetweenColumns.Enabled() {
+			separatorWidth = twwidth.Width(rendererConfig.Symbols.Column())
+		}
+	}
+
+	processed := make(map[int]bool)
+	for col := 0; col < numCols; col++ {
+		if processed[col] {
+			continue
+		}
+		state, exists := mergeStates[col]
+		if !exists || !state.Horizontal.Present || !state.Horizontal.Start {
+			continue
+		}
+		totalWidth := 0
+		span := state.Horizontal.Span
+		for i := 0; i < span && col+i < numCols; i++ {
+			totalWidth += baseWidths.Get(col + i)
+			if i > 0 && separatorWidth > 0 {
+				totalWidth += separatorWidth
+			}
+		}
+		adjusted.Set(col, totalWidth)
+		processed[col] = true
+		for i := 1; i < span && col+i < numCols; i++ {
+			adjusted.Set(col+i, 0)
+			processed[col+i] = true
+		}
+	}
+	return adjusted
 }
 
 // prepareFooter processes footer content and applies merges.
@@ -610,87 +669,29 @@ func (t *Table) prepareWithMerges(content [][]string, config tw.CellConfig, posi
 	return result, mergeMap
 }
 
-func (t *Table) applyFooterLeadMerge(position tw.Position, content [][]string, result [][]string, numCols int, mergeMap map[int]tw.MergeState, horzMergeMap map[int]bool) {
-	// Special handling for footer lead merge (often for "TOTAL" spanning empty cells)
-	// This logic only applies if it's a footer and typically to the first (often only) visual line.
-	if position == tw.Footer && len(content) > 0 {
-		lineIdx := 0                                       // Assume footer lead merge applies to the first visual line primarily
-		originalLine := padLine(content[lineIdx], numCols) // Use original content for decision
-		currentLineResult := result[lineIdx]               // Modify the result line
-
-		firstContentIdx := -1
-		var firstContent string
-		for c := 0; c < numCols; c++ {
-			if c >= len(originalLine) {
-				break
-			}
-			trimmedVal := t.Trimmer(originalLine[c])
-
-			if trimmedVal != "" && trimmedVal != "-" { // "-" is often a placeholder not to merge over
-				firstContentIdx = c
-				firstContent = originalLine[c] // Store the raw content for placement
-				break
-			} else if trimmedVal == "-" { // Stop if we hit a hard non-mergeable placeholder
-				break
-			}
-		}
-
-		if firstContentIdx > 0 { // If content starts after the first column
-			span := firstContentIdx + 1 // Merge from col 0 up to and including firstContentIdx
-			startCol := 0
-
-			allEmptyBefore := true
-			for c := 0; c < firstContentIdx; c++ {
-				originalLine[c] = t.Trimmer(originalLine[c])
-				if c >= len(originalLine) || originalLine[c] != "" {
-					allEmptyBefore = false
-					break
-				}
-			}
-
-			if allEmptyBefore {
-				t.logger.Debugf("Footer lead-merge applied line %d: content '%s' from col %d moved to col %d, span %d",
-					lineIdx, firstContent, firstContentIdx, startCol, span)
-
-				if startCol < len(currentLineResult) {
-					currentLineResult[startCol] = firstContent // Place the original content
-				}
-				for k := startCol + 1; k < startCol+span; k++ { // Clear out other cells in the span
-					if k < len(currentLineResult) {
-						currentLineResult[k] = tw.Empty
-					}
-				}
-
-				// Update mergeMap for all visual lines of this logical row
-				for visualLine := 0; visualLine < len(result); visualLine++ {
-					// Only apply the data move to the line where it was detected,
-					// but the merge state should apply to the logical cell (all its visual lines).
-					if visualLine != lineIdx { // For other visual lines, just clear the cells in the span
-						if startCol < len(result[visualLine]) {
-							result[visualLine][startCol] = tw.Empty // Typically empty for other lines in a lead merge
-						}
-						for k := startCol + 1; k < startCol+span; k++ {
-							if k < len(result[visualLine]) {
-								result[visualLine][k] = tw.Empty
-							}
-						}
-					}
-				}
-
-				// Set merge state for the starting column
-				startState := mergeMap[startCol]
-				startState.Horizontal = tw.MergeStateOption{Present: true, Span: span, Start: true, End: (span == 1)}
-				mergeMap[startCol] = startState
-				horzMergeMap[startCol] = true // Mark this column as processed by a merge
-
-				// Set merge state for subsequent columns in the span
-				for k := startCol + 1; k < startCol+span; k++ {
-					colState := mergeMap[k]
-					colState.Horizontal = tw.MergeStateOption{Present: true, Span: span, Start: false, End: k == startCol+span-1}
-					mergeMap[k] = colState
-					horzMergeMap[k] = true // Mark as processed
-				}
-			}
+// cellText returns the text of column col across the visual lines of a cell.
+// The lines are joined with newlines, so cells such as "ab\nc" and "a\nbc"
+// do not compare as equal when merges are detected. Empty lines at the end,
+// which only pad the cell to the height of the row, are left out.
+func cellText(lines [][]string, col int) string {
+	parts := make([]string, 0, len(lines))
+	for _, line := range lines {
+		if col < len(line) {
+			parts = append(parts, line[col])
+		} else {
+			parts = append(parts, tw.Empty)
 		}
 	}
+	for len(parts) > 0 && parts[len(parts)-1] == tw.Empty {
+		parts = parts[:len(parts)-1]
+	}
+	return strings.Join(parts, tw.NewLine)
+}
+
+// horizontalWidth returns the number of columns a cell covers in its row.
+func horizontalWidth(state tw.MergeState) int {
+	if state.Horizontal.Present && state.Horizontal.Start && state.Horizontal.Span > 1 {
+		return state.Horizontal.Span
+	}
+	return 1
 }

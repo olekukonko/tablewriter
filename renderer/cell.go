@@ -7,67 +7,6 @@ import (
 	"github.com/olekukonko/tablewriter/tw"
 )
 
-// defaultAlignForPosition returns the default alignment for a table section.
-func defaultAlignForPosition(pos tw.Position) tw.Align {
-	switch pos {
-	case tw.Header:
-		return tw.AlignCenter
-	case tw.Footer:
-		return tw.AlignRight
-	default:
-		return tw.AlignLeft
-	}
-}
-
-// isExplicitAlign reports whether align names a concrete alignment rather than
-// an unset value such as AlignNone or Skip.
-func isExplicitAlign(align tw.Align) bool {
-	switch align {
-	case tw.AlignLeft, tw.AlignRight, tw.AlignCenter:
-		return true
-	}
-	return false
-}
-
-// resolveCellAlign returns align when it is explicit, otherwise the default
-// alignment for pos. AlignNone, Skip, and malformed values all resolve to the
-// section default.
-func resolveCellAlign(align tw.Align, pos tw.Position) tw.Align {
-	if isExplicitAlign(align) {
-		return align
-	}
-	return defaultAlignForPosition(pos)
-}
-
-// maxColumnCount returns one plus the highest column index present in m.
-// It returns zero for an empty map.
-func maxColumnCount[V any](m map[int]V) int {
-	maxKey := -1
-	for k := range m {
-		if k > maxKey {
-			maxKey = k
-		}
-	}
-	return maxKey + 1
-}
-
-// columnCountFromCells uses the cell contexts when present, otherwise fallback.
-func columnCountFromCells(cells map[int]tw.CellContext, fallback int) int {
-	if len(cells) > 0 {
-		return maxColumnCount(cells)
-	}
-	return fallback
-}
-
-// columnSeparatorWidth returns the display width reserved for the separator
-// between columns, or zero when column separators are disabled.
-func columnSeparatorWidth(settings tw.Settings, symbols tw.Symbols) int {
-	if !settings.Separators.BetweenColumns.Enabled() {
-		return 0
-	}
-	return twwidth.Width(symbols.Column())
-}
-
 // horizontalMergeWidthOptions configures horizontal merge width accounting.
 type horizontalMergeWidthOptions struct {
 	// columnLimit is the exclusive upper bound on column indices. A
@@ -81,28 +20,6 @@ type horizontalMergeWidthOptions struct {
 	// width.
 	separatorAfterZeroWidth bool
 	clampNegative           bool
-}
-
-// horizontalMergeWidth returns the combined display width of a horizontal
-// merge starting at start and spanning span columns, including the separators
-// between the merged columns.
-func horizontalMergeWidth(widths tw.Mapper[int, int], start, span int, opts horizontalMergeWidthOptions) int {
-	total := 0
-	for k := 0; k < span; k++ {
-		col := start + k
-		if opts.columnLimit > 0 && col >= opts.columnLimit {
-			break
-		}
-		w := widths.Get(col)
-		if opts.clampNegative && w < 0 {
-			w = 0
-		}
-		total += w
-		if k > 0 && opts.separatorWidth > 0 && (opts.separatorAfterZeroWidth || w > 0) {
-			total += opts.separatorWidth
-		}
-	}
-	return total
 }
 
 // cellFormatOptions controls the renderer-specific parts of shared cell
@@ -145,6 +62,56 @@ type cellParts struct {
 
 func (p cellParts) String() string {
 	return p.leftPad + p.leftFill + p.content + p.rightFill + p.rightPad
+}
+
+// columnCountFromCells uses the cell contexts when present, otherwise fallback.
+func columnCountFromCells(cells map[int]tw.CellContext, fallback int) int {
+	if len(cells) > 0 {
+		return maxColumnCount(cells)
+	}
+	return fallback
+}
+
+// columnSeparatorWidth returns the display width reserved for the separator
+// between columns, or zero when column separators are disabled.
+func columnSeparatorWidth(settings tw.Settings, symbols tw.Symbols) int {
+	if !settings.Separators.BetweenColumns.Enabled() {
+		return 0
+	}
+	return twwidth.Width(symbols.Column())
+}
+
+// defaultAlignForPosition returns the default alignment for a table section.
+func defaultAlignForPosition(pos tw.Position) tw.Align {
+	switch pos {
+	case tw.Header:
+		return tw.AlignCenter
+	case tw.Footer:
+		return tw.AlignRight
+	default:
+		return tw.AlignLeft
+	}
+}
+
+// fitCellWidth pads or truncates a formatted cell to its target width.
+// When prependShortfall is set, right-aligned shortfalls are padded on the
+// left so the content stays right-aligned. pad applies to corrective spaces.
+func fitCellWidth(output string, width int, align tw.Align, prependShortfall bool, pad func(string) string) string {
+	current := twwidth.Width(output)
+	if current > width {
+		return twwidth.Truncate(output, width)
+	}
+	if current < width {
+		spaces := strings.Repeat(tw.Space, width-current)
+		if pad != nil {
+			spaces = pad(spaces)
+		}
+		if prependShortfall && align == tw.AlignRight {
+			return spaces + output
+		}
+		return output + spaces
+	}
+	return output
 }
 
 // formatCellParts lays out a cell's content, padding, and alignment in a
@@ -245,23 +212,56 @@ func formatCellParts(content string, width int, padding tw.Padding, align tw.Ali
 	return parts
 }
 
-// fitCellWidth pads or truncates a formatted cell to its target width.
-// When prependShortfall is set, right-aligned shortfalls are padded on the
-// left so the content stays right-aligned. pad applies to corrective spaces.
-func fitCellWidth(output string, width int, align tw.Align, prependShortfall bool, pad func(string) string) string {
-	current := twwidth.Width(output)
-	if current > width {
-		return twwidth.Truncate(output, width)
-	}
-	if current < width {
-		spaces := strings.Repeat(tw.Space, width-current)
-		if pad != nil {
-			spaces = pad(spaces)
+// horizontalMergeWidth returns the combined display width of a horizontal
+// merge starting at start and spanning span columns, including the separators
+// between the merged columns.
+func horizontalMergeWidth(widths tw.Mapper[int, int], start, span int, opts horizontalMergeWidthOptions) int {
+	total := 0
+	for k := 0; k < span; k++ {
+		col := start + k
+		if opts.columnLimit > 0 && col >= opts.columnLimit {
+			break
 		}
-		if prependShortfall && align == tw.AlignRight {
-			return spaces + output
+		w := widths.Get(col)
+		if opts.clampNegative && w < 0 {
+			w = 0
 		}
-		return output + spaces
+		total += w
+		if k > 0 && opts.separatorWidth > 0 && (opts.separatorAfterZeroWidth || w > 0) {
+			total += opts.separatorWidth
+		}
 	}
-	return output
+	return total
+}
+
+// isExplicitAlign reports whether align names a concrete alignment rather than
+// an unset value such as AlignNone or Skip.
+func isExplicitAlign(align tw.Align) bool {
+	switch align {
+	case tw.AlignLeft, tw.AlignRight, tw.AlignCenter:
+		return true
+	}
+	return false
+}
+
+// maxColumnCount returns one plus the highest column index present in m.
+// It returns zero for an empty map.
+func maxColumnCount[V any](m map[int]V) int {
+	maxKey := -1
+	for k := range m {
+		if k > maxKey {
+			maxKey = k
+		}
+	}
+	return maxKey + 1
+}
+
+// resolveCellAlign returns align when it is explicit, otherwise the default
+// alignment for pos. AlignNone, Skip, and malformed values all resolve to the
+// section default.
+func resolveCellAlign(align tw.Align, pos tw.Position) tw.Align {
+	if isExplicitAlign(align) {
+		return align
+	}
+	return defaultAlignForPosition(pos)
 }

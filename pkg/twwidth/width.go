@@ -9,21 +9,13 @@ import (
 
 	"github.com/clipperhouse/displaywidth"
 	"github.com/mattn/go-runewidth"
+
 	"github.com/olekukonko/tablewriter/pkg/twcache"
 )
 
 const (
 	cacheCapacity = 8192
 )
-
-// Options allows for configuring width calculation on a per-call basis.
-type Options struct {
-	EastAsianWidth bool
-
-	// Explicitly force box drawing chars to be narrow
-	// regardless of EastAsianWidth setting.
-	ForceNarrowBorders bool
-}
 
 // globalOptions holds the global displaywidth configuration, including East Asian width settings.
 var globalOptions Options
@@ -33,6 +25,15 @@ var mu sync.Mutex
 
 // ansi is a compiled regular expression for stripping ANSI escape codes from strings.
 var ansi = Filter()
+
+// Options allows for configuring width calculation on a per-call basis.
+type Options struct {
+	EastAsianWidth bool
+
+	// Explicitly force box drawing chars to be narrow
+	// regardless of EastAsianWidth setting.
+	ForceNarrowBorders bool
+}
 
 func init() {
 	isEastAsian := EastAsianDetect()
@@ -51,17 +52,6 @@ func init() {
 	}
 
 	widthCache = twcache.NewLRU[cacheKey, int](cacheCapacity)
-}
-
-// Display calculates the visual width of a string using a specific runewidth.Condition.
-// Deprecated: use WidthWithOptions with the new twwidth.Options struct instead.
-// This function is kept for backward compatibility.
-func Display(cond *runewidth.Condition, str string) int {
-	if cond == nil {
-		return Width(str)
-	}
-	opts := Options{EastAsianWidth: cond.EastAsianWidth}
-	return WidthWithOptions(str, opts)
 }
 
 // Filter compiles and returns a regular expression for matching ANSI escape sequences,
@@ -105,22 +95,6 @@ func IsEastAsian() bool {
 	mu.Lock()
 	defer mu.Unlock()
 	return globalOptions.EastAsianWidth
-}
-
-// SetCondition sets the global East Asian width setting based on a runewidth.Condition.
-// Deprecated: use SetOptions with the new twwidth.Options struct instead.
-// This function is kept for backward compatibility.
-func SetCondition(cond *runewidth.Condition) {
-	if cond == nil {
-		return
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	newEastAsianWidth := cond.EastAsianWidth
-	if globalOptions.EastAsianWidth != newEastAsianWidth {
-		globalOptions.EastAsianWidth = newEastAsianWidth
-		widthCache.Purge()
-	}
 }
 
 // SetEastAsian enables or disables East Asian width handling globally.
@@ -341,16 +315,6 @@ func Truncate(s string, maxWidth int, suffix ...string) string {
 	return result
 }
 
-// oscBody splits a terminated OSC sequence into its content (without the
-// leading ESC ]) and its string terminator (BEL or ESC \\).
-func oscBody(seq string) (body, term string) {
-	body = strings.TrimPrefix(seq, "\x1b]")
-	if strings.HasSuffix(body, "\x07") {
-		return strings.TrimSuffix(body, "\x07"), "\x07"
-	}
-	return strings.TrimSuffix(body, "\x1b\\"), "\x1b\\"
-}
-
 // Width calculates the visual width of a string using the global cache for performance.
 // It excludes ANSI escape sequences and accounts for the global East Asian width setting.
 // This function is thread-safe.
@@ -453,6 +417,11 @@ func calculateWidth(str string, opts Options) int {
 	return calculatedWidth
 }
 
+// isBoxDrawingChar checks if a rune is within the Unicode Box Drawing range.
+func isBoxDrawingChar(r rune) bool {
+	return r >= 0x2500 && r <= 0x257F
+}
+
 // isPrintableASCII reports whether every byte of s is in 0x20..0x7E.
 func isPrintableASCII(s string) bool {
 	for i := 0; i < len(s); i++ {
@@ -463,9 +432,14 @@ func isPrintableASCII(s string) bool {
 	return true
 }
 
-// isBoxDrawingChar checks if a rune is within the Unicode Box Drawing range.
-func isBoxDrawingChar(r rune) bool {
-	return r >= 0x2500 && r <= 0x257F
+// oscBody splits a terminated OSC sequence into its content (without the
+// leading ESC ]) and its string terminator (BEL or ESC \\).
+func oscBody(seq string) (body, term string) {
+	body = strings.TrimPrefix(seq, "\x1b]")
+	if strings.HasSuffix(body, "\x07") {
+		return strings.TrimSuffix(body, "\x07"), "\x07"
+	}
+	return strings.TrimSuffix(body, "\x1b\\"), "\x1b\\"
 }
 
 func strip(s string) string {
@@ -473,4 +447,31 @@ func strip(s string) string {
 		return s
 	}
 	return ansi.ReplaceAllLiteralString(s, "")
+}
+
+// Display calculates the visual width of a string using a specific runewidth.Condition.
+// Deprecated: use WidthWithOptions with the new twwidth.Options struct instead.
+// This function is kept for backward compatibility.
+func Display(cond *runewidth.Condition, str string) int {
+	if cond == nil {
+		return Width(str)
+	}
+	opts := Options{EastAsianWidth: cond.EastAsianWidth}
+	return WidthWithOptions(str, opts)
+}
+
+// SetCondition sets the global East Asian width setting based on a runewidth.Condition.
+// Deprecated: use SetOptions with the new twwidth.Options struct instead.
+// This function is kept for backward compatibility.
+func SetCondition(cond *runewidth.Condition) {
+	if cond == nil {
+		return
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	newEastAsianWidth := cond.EastAsianWidth
+	if globalOptions.EastAsianWidth != newEastAsianWidth {
+		globalOptions.EastAsianWidth = newEastAsianWidth
+		widthCache.Purge()
+	}
 }

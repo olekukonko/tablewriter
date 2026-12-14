@@ -14,11 +14,10 @@ import (
 	"github.com/olekukonko/tablewriter/tw"
 )
 
-func wasmArg(args []js.Value, index int, fallback string) string {
-	if index < len(args) {
-		return args[index].String()
-	}
-	return fallback
+func main() {
+	js.Global().Get("console").Call("log", "Go WASM Initialized: CSV/JSON to Table")
+	js.Global().Set("goProcessCSV", js.FuncOf(processCSV))
+	select {}
 }
 
 // processCSV function will be callable from JavaScript.
@@ -154,8 +153,9 @@ func processCSV(this js.Value, args []js.Value) interface{} {
 	return outputBuffer.String()
 }
 
-func main() {
-	js.Global().Get("console").Call("log", "Go WASM Initialized: CSV/JSON to Table")
-	js.Global().Set("goProcessCSV", js.FuncOf(processCSV))
-	select {}
+func wasmArg(args []js.Value, index int, fallback string) string {
+	if index < len(args) {
+		return args[index].String()
+	}
+	return fallback
 }

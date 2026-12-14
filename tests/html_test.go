@@ -36,45 +36,112 @@ func TestHTMLBasicTable(t *testing.T) {
 	}
 }
 
-// TestHTMLWithFooterAndAlignment tests an HTML table with a footer and custom column alignments.
-func TestHTMLWithFooterAndAlignment(t *testing.T) {
+// TestHTMLCombinedMerge verifies HTML table rendering with both horizontal and vertical cell merges.
+func TestHTMLCombinedMerge(t *testing.T) {
 	var buf bytes.Buffer
 	table := tablewriter.NewTable(&buf,
 		tablewriter.WithRenderer(renderer.NewHTML()),
-		tablewriter.WithHeaderConfig(tw.CellConfig{
-			Formatting: tw.CellFormatting{
-				AutoFormat: tw.Off,
-			},
-			Alignment: tw.CellAlignment{Global: tw.AlignCenter},
-		}),
-		tablewriter.WithRowConfig(tw.CellConfig{
-			Alignment: tw.CellAlignment{PerColumn: []tw.Align{tw.AlignLeft, tw.AlignRight, tw.AlignCenter}},
-		}),
-		tablewriter.WithFooterConfig(tw.CellConfig{
-			Alignment: tw.CellAlignment{Global: tw.AlignRight},
+		tablewriter.WithConfig(tablewriter.Config{
+			Row: tw.CellConfig{Merging: tw.CellMerging{Mode: tw.MergeBoth}},
 		}),
 	)
-	table.Header([]string{"Item", "Qty", "Price"})
-	table.Append([]string{"Apple", "5", "1.20"})
-	table.Append([]string{"Banana", "12", "0.35"})
-	table.Footer([]string{"", "Total", "7.20"})
+	table.Header([]string{"Region", "Quarter", "Sales", "Target"})
+	table.Append([]string{"North", "Q1", "1000", "900"})
+	table.Append([]string{"North", "Q2", "1200", "1100"})
+	table.Append([]string{"South", "Q1+Q2", "Q1+Q2", "2000"})
+	table.Append([]string{"East", "Q1", "800", "850"})
+	table.Append([]string{"East", "Q2", "950", "850"})
 	table.Render()
 
 	expected := `
 <table>
 <thead>
-<tr><th style="text-align: center;">Item</th><th style="text-align: center;">Qty</th><th style="text-align: center;">Price</th></tr>
+<tr><th style="text-align: center;">REGION</th><th style="text-align: center;">QUARTER</th><th style="text-align: center;">SALES</th><th style="text-align: center;">TARGET</th></tr>
 </thead>
 <tbody>
-<tr><td style="text-align: left;">Apple</td><td style="text-align: right;">5</td><td style="text-align: center;">1.20</td></tr>
-<tr><td style="text-align: left;">Banana</td><td style="text-align: right;">12</td><td style="text-align: center;">0.35</td></tr>
+<tr><td rowspan="2" style="text-align: left;">North</td><td style="text-align: left;">Q1</td><td style="text-align: left;">1000</td><td style="text-align: left;">900</td></tr>
+<tr><td style="text-align: left;">Q2</td><td style="text-align: left;">1200</td><td style="text-align: left;">1100</td></tr>
+<tr><td style="text-align: left;">South</td><td colspan="2" style="text-align: left;">Q1+Q2</td><td style="text-align: left;">2000</td></tr>
+<tr><td rowspan="2" style="text-align: left;">East</td><td style="text-align: left;">Q1</td><td style="text-align: left;">800</td><td rowspan="2" style="text-align: left;">850</td></tr>
+<tr><td style="text-align: left;">Q2</td><td style="text-align: left;">950</td></tr>
 </tbody>
-<tfoot>
-<tr><td style="text-align: right;"></td><td style="text-align: right;">Total</td><td style="text-align: right;">7.20</td></tr>
+</table>`
+	if !visualCheckHTML(t, "HTMLCombinedMerge", buf.String(), expected) {
+		t.Logf("Combined Merge Output: %s", buf.String())
+		t.Error(table.Debug())
+	}
+}
+
+// TestHTMLCSSClasses tests HTML table rendering with custom CSS classes for table, sections, and rows.
+func TestHTMLCSSClasses(t *testing.T) {
+	var buf bytes.Buffer
+	htmlCfg := renderer.HTMLConfig{
+		TableClass: "my-table", HeaderClass: "my-thead", BodyClass: "my-tbody",
+		FooterClass: "my-tfoot", RowClass: "my-row", HeaderRowClass: "my-header-row",
+		FooterRowClass: "my-footer-row",
+	}
+	table := tablewriter.NewTable(&buf,
+		tablewriter.WithRenderer(renderer.NewHTML(htmlCfg)),
+		tablewriter.WithHeaderConfig(tw.CellConfig{
+			Formatting: tw.CellFormatting{AutoFormat: tw.Off},
+			Alignment:  tw.CellAlignment{Global: tw.AlignCenter},
+		}),
+	)
+	table.Header([]string{"H1"})
+	table.Append([]string{"R1"})
+	table.Footer([]string{"F1"})
+	table.Render()
+
+	expected := `
+<table class="my-table">
+<thead class="my-thead">
+<tr class="my-header-row"><th style="text-align: center;">H1</th></tr>
+</thead>
+<tbody class="my-tbody">
+<tr class="my-row"><td style="text-align: left;">R1</td></tr>
+</tbody>
+<tfoot class="my-tfoot">
+<tr class="my-footer-row"><td style="text-align: right;">F1</td></tr>
 </tfoot>
 </table>`
-	if !visualCheckHTML(t, "HTMLWithFooterAndAlignment", buf.String(), expected) {
+	if !visualCheckHTML(t, "HTMLCSSClasses", buf.String(), expected) {
 		t.Error(table.Debug())
+	}
+}
+
+// TestHTMLEmptyTable verifies HTML rendering for empty tables and tables with only headers.
+func TestHTMLEmptyTable(t *testing.T) {
+	// Test case 1: Completely empty table
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf,
+		tablewriter.WithRenderer(renderer.NewHTML()),
+	)
+	table.Render()
+
+	expected := `
+<table>
+</table>`
+	if !visualCheckHTML(t, "HTMLEmptyTable", buf.String(), expected) {
+		t.Logf("Empty table output: '%s'", buf.String())
+		t.Error(table.Debug())
+	}
+
+	// Test case 2: Header-only table
+	buf.Reset()
+	tableHeaderOnly := tablewriter.NewTable(&buf,
+		tablewriter.WithRenderer(renderer.NewHTML()),
+	)
+	tableHeaderOnly.Header([]string{"Col A"})
+	tableHeaderOnly.Render()
+
+	expectedHeaderOnly := `
+<table>
+<thead>
+<tr><th style="text-align: center;">COL A</th></tr>
+</thead>
+</table>`
+	if !visualCheckHTML(t, "HTMLEmptyTable_HeaderOnly", buf.String(), expectedHeaderOnly) {
+		t.Log(table.Debug())
 	}
 }
 
@@ -126,6 +193,210 @@ func TestHTMLEscaping(t *testing.T) {
 		t.Log("--- Debug Log for HTMLEscaping_Disabled ---")
 		t.Log(table.Debug())
 	}
+}
+
+func TestHTMLFooterSkipsVerticalMergeColumns(t *testing.T) {
+	var buf bytes.Buffer
+	htmlRenderer := renderer.NewHTML()
+	if err := htmlRenderer.Start(&buf); err != nil {
+		t.Fatalf("Start failed: %v", err)
+	}
+
+	firstCtx := tw.Formatting{Row: tw.RowContext{Current: map[int]tw.CellContext{
+		0: {
+			Data:  "A",
+			Align: tw.AlignLeft,
+			Merge: tw.MergeState{Vertical: tw.MergeStateOption{Present: true, Span: 2, Start: true}},
+		},
+		1: {Data: "B", Align: tw.AlignLeft},
+	}}}
+	htmlRenderer.Footer([][]string{{"A", "B"}}, firstCtx)
+
+	secondCtx := tw.Formatting{Row: tw.RowContext{Current: map[int]tw.CellContext{
+		0: {Data: "", Align: tw.AlignLeft},
+		1: {Data: "C", Align: tw.AlignLeft},
+	}}}
+	htmlRenderer.Footer([][]string{{"", "C"}}, secondCtx)
+
+	if err := htmlRenderer.Close(); err != nil {
+		t.Fatalf("Close failed: %v", err)
+	}
+
+	out := buf.String()
+	if !strings.Contains(out, `<tr><td rowspan="2" style="text-align: left;">A</td><td style="text-align: left;">B</td></tr>`) {
+		t.Fatalf("first footer row does not carry the rowspan cell:\n%s", out)
+	}
+	if !strings.Contains(out, `<tr><td style="text-align: left;">C</td></tr>`) {
+		t.Fatalf("second footer row did not skip the vertically merged column:\n%s", out)
+	}
+}
+
+// TestHTMLHierarchicalMerge tests HTML table rendering with hierarchical cell merges.
+func TestHTMLHierarchicalMerge(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf,
+		tablewriter.WithRenderer(renderer.NewHTML()),
+		tablewriter.WithConfig(tablewriter.Config{
+			Row: tw.CellConfig{Merging: tw.CellMerging{Mode: tw.MergeHierarchical}},
+		}),
+		tablewriter.WithHeaderConfig(tw.CellConfig{
+			Formatting: tw.CellFormatting{
+				AutoFormat: tw.Off,
+			},
+			Alignment: tw.CellAlignment{Global: tw.AlignCenter},
+		}),
+	)
+	table.Header([]string{"L1", "L2", "L3"})
+	table.Append([]string{"A", "a", "1"})
+	table.Append([]string{"A", "b", "2"})
+	table.Append([]string{"A", "b", "3"})
+	table.Append([]string{"B", "c", "4"})
+	table.Render()
+
+	expected := `
+<table>
+<thead>
+<tr><th style="text-align: center;">L1</th><th style="text-align: center;">L2</th><th style="text-align: center;">L3</th></tr>
+</thead>
+<tbody>
+<tr><td rowspan="3" style="text-align: left;">A</td><td style="text-align: left;">a</td><td style="text-align: left;">1</td></tr>
+<tr><td rowspan="2" style="text-align: left;">b</td><td style="text-align: left;">2</td></tr>
+<tr><td style="text-align: left;">3</td></tr>
+<tr><td style="text-align: left;">B</td><td style="text-align: left;">c</td><td style="text-align: left;">4</td></tr>
+</tbody>
+</table>`
+	if !visualCheckHTML(t, "HTMLHierarchicalMerge", buf.String(), expected) {
+		t.Error(table.Debug())
+	}
+}
+
+// TestHTMLHorizontalMerge verifies HTML table rendering with horizontal cell merges in headers, rows, and footers.
+func TestHTMLHorizontalMerge(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf,
+		tablewriter.WithRenderer(renderer.NewHTML()),
+		tablewriter.WithConfig(tablewriter.Config{
+			Header: tw.CellConfig{Merging: tw.CellMerging{Mode: tw.MergeHorizontal}},
+			Row:    tw.CellConfig{Merging: tw.CellMerging{Mode: tw.MergeHorizontal}},
+			Footer: tw.CellConfig{Merging: tw.CellMerging{Mode: tw.MergeHorizontal}},
+		}),
+	)
+	table.Header([]string{"A", "Merged Header", "Merged Header"})
+	table.Append([]string{"Data 1", "Data 2", "Data 2"})
+	table.Append([]string{"Merged Row", "Merged Row", "Data 3"})
+	table.Footer([]string{"Footer 1", "Merged Footer", "Merged Footer"})
+	table.Render()
+
+	expected := `
+<table>
+<thead>
+<tr><th style="text-align: center;">A</th><th colspan="2" style="text-align: center;">MERGED HEADER</th></tr>
+</thead>
+<tbody>
+<tr><td style="text-align: left;">Data 1</td><td colspan="2" style="text-align: left;">Data 2</td></tr>
+<tr><td colspan="2" style="text-align: left;">Merged Row</td><td style="text-align: left;">Data 3</td></tr>
+</tbody>
+<tfoot>
+<tr><td style="text-align: right;">Footer 1</td><td colspan="2" style="text-align: right;">Merged Footer</td></tr>
+</tfoot>
+</table>`
+	if !visualCheckHTML(t, "HTMLHorizontalMerge", buf.String(), expected) {
+		t.Error(table.Debug())
+	}
+}
+
+// TestHTMLMergeBothBlock verifies that a cell merged across columns and rows
+// is skipped in every column it covers in the rows below.
+func TestHTMLMergeBothBlock(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf,
+		tablewriter.WithRenderer(renderer.NewHTML()),
+		tablewriter.WithConfig(tablewriter.Config{
+			Row: tw.CellConfig{Merging: tw.CellMerging{Mode: tw.MergeBoth}},
+		}),
+	)
+	table.Header([]string{"Date", "Description", "Status"})
+	table.Append([]string{"Holiday", "Holiday", "Closed"})
+	table.Append([]string{"Holiday", "Holiday", "Open"})
+	table.Append([]string{"1/2/2014", "Domain name", "Open"})
+	table.Append([]string{"1/2/2014", "Hosting", "Paid"})
+	table.Append([]string{"Holiday", "Domain name", "Paid"})
+	table.Render()
+
+	expected := `
+<table>
+<thead>
+<tr><th style="text-align: center;">DATE</th><th style="text-align: center;">DESCRIPTION</th><th style="text-align: center;">STATUS</th></tr>
+</thead>
+<tbody>
+<tr><td colspan="2" rowspan="2" style="text-align: left;">Holiday</td><td style="text-align: left;">Closed</td></tr>
+<tr><td rowspan="2" style="text-align: left;">Open</td></tr>
+<tr><td rowspan="2" style="text-align: left;">1/2/2014</td><td style="text-align: left;">Domain name</td></tr>
+<tr><td style="text-align: left;">Hosting</td><td rowspan="2" style="text-align: left;">Paid</td></tr>
+<tr><td style="text-align: left;">Holiday</td><td style="text-align: left;">Domain name</td></tr>
+</tbody>
+</table>`
+	if !visualCheckHTML(t, "HTMLMergeBothBlock", buf.String(), expected) {
+		t.Error(table.Debug())
+	}
+}
+
+// TestHTMLMergeBothBlockWins verifies that a covered column's own run of the
+// same value above or below a block stays a cell of its own.
+func TestHTMLMergeBothBlockWins(t *testing.T) {
+	render := func(rows [][]string) string {
+		var buf bytes.Buffer
+		table := tablewriter.NewTable(&buf,
+			tablewriter.WithRenderer(renderer.NewHTML()),
+			tablewriter.WithConfig(tablewriter.Config{
+				Row: tw.CellConfig{Merging: tw.CellMerging{Mode: tw.MergeBoth}},
+			}),
+		)
+		table.Header([]string{"Date", "Description", "Status"})
+		for _, row := range rows {
+			table.Append(row)
+		}
+		table.Render()
+		return buf.String()
+	}
+
+	above := render([][]string{
+		{"1/1/2014", "Holiday", "Closed"},
+		{"Holiday", "Holiday", "Open"},
+		{"Holiday", "Holiday", "Paid"},
+	})
+	expectedAbove := `
+<table>
+<thead>
+<tr><th style="text-align: center;">DATE</th><th style="text-align: center;">DESCRIPTION</th><th style="text-align: center;">STATUS</th></tr>
+</thead>
+<tbody>
+<tr><td style="text-align: left;">1/1/2014</td><td style="text-align: left;">Holiday</td><td style="text-align: left;">Closed</td></tr>
+<tr><td colspan="2" rowspan="2" style="text-align: left;">Holiday</td><td style="text-align: left;">Open</td></tr>
+<tr><td style="text-align: left;">Paid</td></tr>
+</tbody>
+</table>`
+	visualCheckHTML(t, "HTMLMergeBothBlockWins-above", above, expectedAbove)
+
+	below := render([][]string{
+		{"Holiday", "Holiday", "Closed"},
+		{"Holiday", "Holiday", "Open"},
+		{"1/2/2014", "Holiday", "Open"},
+		{"1/3/2014", "Holiday", "Paid"},
+	})
+	expectedBelow := `
+<table>
+<thead>
+<tr><th style="text-align: center;">DATE</th><th style="text-align: center;">DESCRIPTION</th><th style="text-align: center;">STATUS</th></tr>
+</thead>
+<tbody>
+<tr><td colspan="2" rowspan="2" style="text-align: left;">Holiday</td><td style="text-align: left;">Closed</td></tr>
+<tr><td rowspan="2" style="text-align: left;">Open</td></tr>
+<tr><td style="text-align: left;">1/2/2014</td><td rowspan="2" style="text-align: left;">Holiday</td></tr>
+<tr><td style="text-align: left;">1/3/2014</td><td style="text-align: left;">Paid</td></tr>
+</tbody>
+</table>`
+	visualCheckHTML(t, "HTMLMergeBothBlockWins-below", below, expectedBelow)
 }
 
 // TestHTMLMultiLine tests HTML table rendering with multiline cell content, noting that newlines create separate rows.
@@ -229,38 +500,26 @@ func TestHTMLMultiLineHeaderFooter(t *testing.T) {
 	}
 }
 
-// TestHTMLHorizontalMerge verifies HTML table rendering with horizontal cell merges in headers, rows, and footers.
-func TestHTMLHorizontalMerge(t *testing.T) {
+// TestHTMLStructureStrict verifies the exact HTML structure of a table without whitespace or formatting variations.
+func TestHTMLStructureStrict(t *testing.T) {
 	var buf bytes.Buffer
 	table := tablewriter.NewTable(&buf,
 		tablewriter.WithRenderer(renderer.NewHTML()),
-		tablewriter.WithConfig(tablewriter.Config{
-			Header: tw.CellConfig{Merging: tw.CellMerging{Mode: tw.MergeHorizontal}},
-			Row:    tw.CellConfig{Merging: tw.CellMerging{Mode: tw.MergeHorizontal}},
-			Footer: tw.CellConfig{Merging: tw.CellMerging{Mode: tw.MergeHorizontal}},
-		}),
 	)
-	table.Header([]string{"A", "Merged Header", "Merged Header"})
-	table.Append([]string{"Data 1", "Data 2", "Data 2"})
-	table.Append([]string{"Merged Row", "Merged Row", "Data 3"})
-	table.Footer([]string{"Footer 1", "Merged Footer", "Merged Footer"})
+	table.Header([]string{"A", "B"})
+	table.Append([]string{"1", "2"})
+	table.Append([]string{"3", "4"})
+	table.Footer([]string{"F1", "F2"})
 	table.Render()
 
-	expected := `
-<table>
-<thead>
-<tr><th style="text-align: center;">A</th><th colspan="2" style="text-align: center;">MERGED HEADER</th></tr>
-</thead>
-<tbody>
-<tr><td style="text-align: left;">Data 1</td><td colspan="2" style="text-align: left;">Data 2</td></tr>
-<tr><td colspan="2" style="text-align: left;">Merged Row</td><td style="text-align: left;">Data 3</td></tr>
-</tbody>
-<tfoot>
-<tr><td style="text-align: right;">Footer 1</td><td colspan="2" style="text-align: right;">Merged Footer</td></tr>
-</tfoot>
-</table>`
-	if !visualCheckHTML(t, "HTMLHorizontalMerge", buf.String(), expected) {
-		t.Error(table.Debug())
+	expectedStructure := `<table><thead><tr><th style="text-align: center;">A</th><th style="text-align: center;">B</th></tr></thead><tbody><tr><td style="text-align: left;">1</td><td style="text-align: left;">2</td></tr><tr><td style="text-align: left;">3</td><td style="text-align: left;">4</td></tr></tbody><tfoot><tr><td style="text-align: right;">F1</td><td style="text-align: right;">F2</td></tr></tfoot></table>`
+
+	outputNormalized := normalizeHTMLStrict(buf.String())
+	if outputNormalized != expectedStructure {
+		t.Errorf("HTMLStructureStrict: Mismatch")
+		t.Errorf("Expected Structure:\n%s", expectedStructure)
+		t.Errorf("Got Normalized Output:\n%s", outputNormalized)
+		t.Errorf("Got Raw Output:\n%s", buf.String())
 	}
 }
 
@@ -301,303 +560,44 @@ func TestHTMLVerticalMerge(t *testing.T) {
 	}
 }
 
-// TestHTMLCombinedMerge verifies HTML table rendering with both horizontal and vertical cell merges.
-func TestHTMLCombinedMerge(t *testing.T) {
+// TestHTMLWithFooterAndAlignment tests an HTML table with a footer and custom column alignments.
+func TestHTMLWithFooterAndAlignment(t *testing.T) {
 	var buf bytes.Buffer
 	table := tablewriter.NewTable(&buf,
 		tablewriter.WithRenderer(renderer.NewHTML()),
-		tablewriter.WithConfig(tablewriter.Config{
-			Row: tw.CellConfig{Merging: tw.CellMerging{Mode: tw.MergeBoth}},
-		}),
-	)
-	table.Header([]string{"Region", "Quarter", "Sales", "Target"})
-	table.Append([]string{"North", "Q1", "1000", "900"})
-	table.Append([]string{"North", "Q2", "1200", "1100"})
-	table.Append([]string{"South", "Q1+Q2", "Q1+Q2", "2000"})
-	table.Append([]string{"East", "Q1", "800", "850"})
-	table.Append([]string{"East", "Q2", "950", "850"})
-	table.Render()
-
-	expected := `
-<table>
-<thead>
-<tr><th style="text-align: center;">REGION</th><th style="text-align: center;">QUARTER</th><th style="text-align: center;">SALES</th><th style="text-align: center;">TARGET</th></tr>
-</thead>
-<tbody>
-<tr><td rowspan="2" style="text-align: left;">North</td><td style="text-align: left;">Q1</td><td style="text-align: left;">1000</td><td style="text-align: left;">900</td></tr>
-<tr><td style="text-align: left;">Q2</td><td style="text-align: left;">1200</td><td style="text-align: left;">1100</td></tr>
-<tr><td style="text-align: left;">South</td><td colspan="2" style="text-align: left;">Q1+Q2</td><td style="text-align: left;">2000</td></tr>
-<tr><td rowspan="2" style="text-align: left;">East</td><td style="text-align: left;">Q1</td><td style="text-align: left;">800</td><td rowspan="2" style="text-align: left;">850</td></tr>
-<tr><td style="text-align: left;">Q2</td><td style="text-align: left;">950</td></tr>
-</tbody>
-</table>`
-	if !visualCheckHTML(t, "HTMLCombinedMerge", buf.String(), expected) {
-		t.Logf("Combined Merge Output: %s", buf.String())
-		t.Error(table.Debug())
-	}
-}
-
-// TestHTMLMergeBothBlock verifies that a cell merged across columns and rows
-// is skipped in every column it covers in the rows below.
-func TestHTMLMergeBothBlock(t *testing.T) {
-	var buf bytes.Buffer
-	table := tablewriter.NewTable(&buf,
-		tablewriter.WithRenderer(renderer.NewHTML()),
-		tablewriter.WithConfig(tablewriter.Config{
-			Row: tw.CellConfig{Merging: tw.CellMerging{Mode: tw.MergeBoth}},
-		}),
-	)
-	table.Header([]string{"Date", "Description", "Status"})
-	table.Append([]string{"Holiday", "Holiday", "Closed"})
-	table.Append([]string{"Holiday", "Holiday", "Open"})
-	table.Append([]string{"1/2/2014", "Domain name", "Open"})
-	table.Append([]string{"1/2/2014", "Hosting", "Paid"})
-	table.Append([]string{"Holiday", "Domain name", "Paid"})
-	table.Render()
-
-	expected := `
-<table>
-<thead>
-<tr><th style="text-align: center;">DATE</th><th style="text-align: center;">DESCRIPTION</th><th style="text-align: center;">STATUS</th></tr>
-</thead>
-<tbody>
-<tr><td colspan="2" rowspan="2" style="text-align: left;">Holiday</td><td style="text-align: left;">Closed</td></tr>
-<tr><td rowspan="2" style="text-align: left;">Open</td></tr>
-<tr><td rowspan="2" style="text-align: left;">1/2/2014</td><td style="text-align: left;">Domain name</td></tr>
-<tr><td style="text-align: left;">Hosting</td><td rowspan="2" style="text-align: left;">Paid</td></tr>
-<tr><td style="text-align: left;">Holiday</td><td style="text-align: left;">Domain name</td></tr>
-</tbody>
-</table>`
-	if !visualCheckHTML(t, "HTMLMergeBothBlock", buf.String(), expected) {
-		t.Error(table.Debug())
-	}
-}
-
-// TestHTMLHierarchicalMerge tests HTML table rendering with hierarchical cell merges.
-func TestHTMLHierarchicalMerge(t *testing.T) {
-	var buf bytes.Buffer
-	table := tablewriter.NewTable(&buf,
-		tablewriter.WithRenderer(renderer.NewHTML()),
-		tablewriter.WithConfig(tablewriter.Config{
-			Row: tw.CellConfig{Merging: tw.CellMerging{Mode: tw.MergeHierarchical}},
-		}),
 		tablewriter.WithHeaderConfig(tw.CellConfig{
 			Formatting: tw.CellFormatting{
 				AutoFormat: tw.Off,
 			},
 			Alignment: tw.CellAlignment{Global: tw.AlignCenter},
 		}),
-	)
-	table.Header([]string{"L1", "L2", "L3"})
-	table.Append([]string{"A", "a", "1"})
-	table.Append([]string{"A", "b", "2"})
-	table.Append([]string{"A", "b", "3"})
-	table.Append([]string{"B", "c", "4"})
-	table.Render()
-
-	expected := `
-<table>
-<thead>
-<tr><th style="text-align: center;">L1</th><th style="text-align: center;">L2</th><th style="text-align: center;">L3</th></tr>
-</thead>
-<tbody>
-<tr><td rowspan="3" style="text-align: left;">A</td><td style="text-align: left;">a</td><td style="text-align: left;">1</td></tr>
-<tr><td rowspan="2" style="text-align: left;">b</td><td style="text-align: left;">2</td></tr>
-<tr><td style="text-align: left;">3</td></tr>
-<tr><td style="text-align: left;">B</td><td style="text-align: left;">c</td><td style="text-align: left;">4</td></tr>
-</tbody>
-</table>`
-	if !visualCheckHTML(t, "HTMLHierarchicalMerge", buf.String(), expected) {
-		t.Error(table.Debug())
-	}
-}
-
-// TestHTMLEmptyTable verifies HTML rendering for empty tables and tables with only headers.
-func TestHTMLEmptyTable(t *testing.T) {
-	// Test case 1: Completely empty table
-	var buf bytes.Buffer
-	table := tablewriter.NewTable(&buf,
-		tablewriter.WithRenderer(renderer.NewHTML()),
-	)
-	table.Render()
-
-	expected := `
-<table>
-</table>`
-	if !visualCheckHTML(t, "HTMLEmptyTable", buf.String(), expected) {
-		t.Logf("Empty table output: '%s'", buf.String())
-		t.Error(table.Debug())
-	}
-
-	// Test case 2: Header-only table
-	buf.Reset()
-	tableHeaderOnly := tablewriter.NewTable(&buf,
-		tablewriter.WithRenderer(renderer.NewHTML()),
-	)
-	tableHeaderOnly.Header([]string{"Col A"})
-	tableHeaderOnly.Render()
-
-	expectedHeaderOnly := `
-<table>
-<thead>
-<tr><th style="text-align: center;">COL A</th></tr>
-</thead>
-</table>`
-	if !visualCheckHTML(t, "HTMLEmptyTable_HeaderOnly", buf.String(), expectedHeaderOnly) {
-		t.Log(table.Debug())
-	}
-}
-
-// TestHTMLCSSClasses tests HTML table rendering with custom CSS classes for table, sections, and rows.
-func TestHTMLCSSClasses(t *testing.T) {
-	var buf bytes.Buffer
-	htmlCfg := renderer.HTMLConfig{
-		TableClass: "my-table", HeaderClass: "my-thead", BodyClass: "my-tbody",
-		FooterClass: "my-tfoot", RowClass: "my-row", HeaderRowClass: "my-header-row",
-		FooterRowClass: "my-footer-row",
-	}
-	table := tablewriter.NewTable(&buf,
-		tablewriter.WithRenderer(renderer.NewHTML(htmlCfg)),
-		tablewriter.WithHeaderConfig(tw.CellConfig{
-			Formatting: tw.CellFormatting{AutoFormat: tw.Off},
-			Alignment:  tw.CellAlignment{Global: tw.AlignCenter},
+		tablewriter.WithRowConfig(tw.CellConfig{
+			Alignment: tw.CellAlignment{PerColumn: []tw.Align{tw.AlignLeft, tw.AlignRight, tw.AlignCenter}},
+		}),
+		tablewriter.WithFooterConfig(tw.CellConfig{
+			Alignment: tw.CellAlignment{Global: tw.AlignRight},
 		}),
 	)
-	table.Header([]string{"H1"})
-	table.Append([]string{"R1"})
-	table.Footer([]string{"F1"})
+	table.Header([]string{"Item", "Qty", "Price"})
+	table.Append([]string{"Apple", "5", "1.20"})
+	table.Append([]string{"Banana", "12", "0.35"})
+	table.Footer([]string{"", "Total", "7.20"})
 	table.Render()
 
 	expected := `
-<table class="my-table">
-<thead class="my-thead">
-<tr class="my-header-row"><th style="text-align: center;">H1</th></tr>
+<table>
+<thead>
+<tr><th style="text-align: center;">Item</th><th style="text-align: center;">Qty</th><th style="text-align: center;">Price</th></tr>
 </thead>
-<tbody class="my-tbody">
-<tr class="my-row"><td style="text-align: left;">R1</td></tr>
+<tbody>
+<tr><td style="text-align: left;">Apple</td><td style="text-align: right;">5</td><td style="text-align: center;">1.20</td></tr>
+<tr><td style="text-align: left;">Banana</td><td style="text-align: right;">12</td><td style="text-align: center;">0.35</td></tr>
 </tbody>
-<tfoot class="my-tfoot">
-<tr class="my-footer-row"><td style="text-align: right;">F1</td></tr>
+<tfoot>
+<tr><td style="text-align: right;"></td><td style="text-align: right;">Total</td><td style="text-align: right;">7.20</td></tr>
 </tfoot>
 </table>`
-	if !visualCheckHTML(t, "HTMLCSSClasses", buf.String(), expected) {
+	if !visualCheckHTML(t, "HTMLWithFooterAndAlignment", buf.String(), expected) {
 		t.Error(table.Debug())
-	}
-}
-
-// TestHTMLStructureStrict verifies the exact HTML structure of a table without whitespace or formatting variations.
-func TestHTMLStructureStrict(t *testing.T) {
-	var buf bytes.Buffer
-	table := tablewriter.NewTable(&buf,
-		tablewriter.WithRenderer(renderer.NewHTML()),
-	)
-	table.Header([]string{"A", "B"})
-	table.Append([]string{"1", "2"})
-	table.Append([]string{"3", "4"})
-	table.Footer([]string{"F1", "F2"})
-	table.Render()
-
-	expectedStructure := `<table><thead><tr><th style="text-align: center;">A</th><th style="text-align: center;">B</th></tr></thead><tbody><tr><td style="text-align: left;">1</td><td style="text-align: left;">2</td></tr><tr><td style="text-align: left;">3</td><td style="text-align: left;">4</td></tr></tbody><tfoot><tr><td style="text-align: right;">F1</td><td style="text-align: right;">F2</td></tr></tfoot></table>`
-
-	outputNormalized := normalizeHTMLStrict(buf.String())
-	if outputNormalized != expectedStructure {
-		t.Errorf("HTMLStructureStrict: Mismatch")
-		t.Errorf("Expected Structure:\n%s", expectedStructure)
-		t.Errorf("Got Normalized Output:\n%s", outputNormalized)
-		t.Errorf("Got Raw Output:\n%s", buf.String())
-	}
-}
-
-// TestHTMLMergeBothBlockWins verifies that a covered column's own run of the
-// same value above or below a block stays a cell of its own.
-func TestHTMLMergeBothBlockWins(t *testing.T) {
-	render := func(rows [][]string) string {
-		var buf bytes.Buffer
-		table := tablewriter.NewTable(&buf,
-			tablewriter.WithRenderer(renderer.NewHTML()),
-			tablewriter.WithConfig(tablewriter.Config{
-				Row: tw.CellConfig{Merging: tw.CellMerging{Mode: tw.MergeBoth}},
-			}),
-		)
-		table.Header([]string{"Date", "Description", "Status"})
-		for _, row := range rows {
-			table.Append(row)
-		}
-		table.Render()
-		return buf.String()
-	}
-
-	above := render([][]string{
-		{"1/1/2014", "Holiday", "Closed"},
-		{"Holiday", "Holiday", "Open"},
-		{"Holiday", "Holiday", "Paid"},
-	})
-	expectedAbove := `
-<table>
-<thead>
-<tr><th style="text-align: center;">DATE</th><th style="text-align: center;">DESCRIPTION</th><th style="text-align: center;">STATUS</th></tr>
-</thead>
-<tbody>
-<tr><td style="text-align: left;">1/1/2014</td><td style="text-align: left;">Holiday</td><td style="text-align: left;">Closed</td></tr>
-<tr><td colspan="2" rowspan="2" style="text-align: left;">Holiday</td><td style="text-align: left;">Open</td></tr>
-<tr><td style="text-align: left;">Paid</td></tr>
-</tbody>
-</table>`
-	visualCheckHTML(t, "HTMLMergeBothBlockWins-above", above, expectedAbove)
-
-	below := render([][]string{
-		{"Holiday", "Holiday", "Closed"},
-		{"Holiday", "Holiday", "Open"},
-		{"1/2/2014", "Holiday", "Open"},
-		{"1/3/2014", "Holiday", "Paid"},
-	})
-	expectedBelow := `
-<table>
-<thead>
-<tr><th style="text-align: center;">DATE</th><th style="text-align: center;">DESCRIPTION</th><th style="text-align: center;">STATUS</th></tr>
-</thead>
-<tbody>
-<tr><td colspan="2" rowspan="2" style="text-align: left;">Holiday</td><td style="text-align: left;">Closed</td></tr>
-<tr><td rowspan="2" style="text-align: left;">Open</td></tr>
-<tr><td style="text-align: left;">1/2/2014</td><td rowspan="2" style="text-align: left;">Holiday</td></tr>
-<tr><td style="text-align: left;">1/3/2014</td><td style="text-align: left;">Paid</td></tr>
-</tbody>
-</table>`
-	visualCheckHTML(t, "HTMLMergeBothBlockWins-below", below, expectedBelow)
-}
-
-func TestHTMLFooterSkipsVerticalMergeColumns(t *testing.T) {
-	var buf bytes.Buffer
-	htmlRenderer := renderer.NewHTML()
-	if err := htmlRenderer.Start(&buf); err != nil {
-		t.Fatalf("Start failed: %v", err)
-	}
-
-	firstCtx := tw.Formatting{Row: tw.RowContext{Current: map[int]tw.CellContext{
-		0: {
-			Data:  "A",
-			Align: tw.AlignLeft,
-			Merge: tw.MergeState{Vertical: tw.MergeStateOption{Present: true, Span: 2, Start: true}},
-		},
-		1: {Data: "B", Align: tw.AlignLeft},
-	}}}
-	htmlRenderer.Footer([][]string{{"A", "B"}}, firstCtx)
-
-	secondCtx := tw.Formatting{Row: tw.RowContext{Current: map[int]tw.CellContext{
-		0: {Data: "", Align: tw.AlignLeft},
-		1: {Data: "C", Align: tw.AlignLeft},
-	}}}
-	htmlRenderer.Footer([][]string{{"", "C"}}, secondCtx)
-
-	if err := htmlRenderer.Close(); err != nil {
-		t.Fatalf("Close failed: %v", err)
-	}
-
-	out := buf.String()
-	if !strings.Contains(out, `<tr><td rowspan="2" style="text-align: left;">A</td><td style="text-align: left;">B</td></tr>`) {
-		t.Fatalf("first footer row does not carry the rowspan cell:\n%s", out)
-	}
-	if !strings.Contains(out, `<tr><td style="text-align: left;">C</td></tr>`) {
-		t.Fatalf("second footer row did not skip the vertically merged column:\n%s", out)
 	}
 }

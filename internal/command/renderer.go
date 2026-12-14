@@ -22,6 +22,42 @@ func (cfg RendererConfig) warnf(format string, args ...any) {
 	}
 }
 
+// IsGraphicalRenderer reports whether the renderer manages its own output
+// structure without surrounding CLI newlines.
+func IsGraphicalRenderer(rendererName string) bool {
+	name := strings.ToLower(rendererName)
+	return name == "html" || name == "svg"
+}
+
+// NewRenderer builds the renderer selected by Type with the shared rendition.
+func NewRenderer(cfg RendererConfig) tw.Renderer {
+	rendition := NewRendition(cfg)
+
+	switch strings.ToLower(cfg.Type) {
+	case "markdown":
+		return renderer.NewMarkdown(rendition)
+	case "html":
+		return renderer.NewHTML(renderer.HTMLConfig{EscapeContent: true})
+	case "svg":
+		return renderer.NewSVG(renderer.SVGConfig{FontSize: 12, Padding: 5, Debug: cfg.Debug})
+	case "colorized":
+		selectedRenderer := renderer.NewColorized()
+		selectedRenderer.Rendition(rendition)
+		return selectedRenderer
+	case "ocean":
+		selectedRenderer := renderer.NewOcean()
+		selectedRenderer.Rendition(rendition)
+		return selectedRenderer
+	case "blueprint":
+		fallthrough
+	default:
+		if cfg.Type != "" && strings.ToLower(cfg.Type) != "blueprint" {
+			cfg.warnf("Default renderer type '%s', using Blueprint.", cfg.Type)
+		}
+		return renderer.NewBlueprint(rendition)
+	}
+}
+
 // NewRendition builds the base rendition for the requested symbol style,
 // border mode, and renderer type.
 func NewRendition(cfg RendererConfig) tw.Rendition {
@@ -64,40 +100,4 @@ func NewRendition(cfg RendererConfig) tw.Rendition {
 		Settings: tw.Settings{Separators: separatorsCfg, Lines: linesCfg, CompactMode: tw.Off},
 		Symbols:  selectedSymbols,
 	}
-}
-
-// NewRenderer builds the renderer selected by Type with the shared rendition.
-func NewRenderer(cfg RendererConfig) tw.Renderer {
-	rendition := NewRendition(cfg)
-
-	switch strings.ToLower(cfg.Type) {
-	case "markdown":
-		return renderer.NewMarkdown(rendition)
-	case "html":
-		return renderer.NewHTML(renderer.HTMLConfig{EscapeContent: true})
-	case "svg":
-		return renderer.NewSVG(renderer.SVGConfig{FontSize: 12, Padding: 5, Debug: cfg.Debug})
-	case "colorized":
-		selectedRenderer := renderer.NewColorized()
-		selectedRenderer.Rendition(rendition)
-		return selectedRenderer
-	case "ocean":
-		selectedRenderer := renderer.NewOcean()
-		selectedRenderer.Rendition(rendition)
-		return selectedRenderer
-	case "blueprint":
-		fallthrough
-	default:
-		if cfg.Type != "" && strings.ToLower(cfg.Type) != "blueprint" {
-			cfg.warnf("Default renderer type '%s', using Blueprint.", cfg.Type)
-		}
-		return renderer.NewBlueprint(rendition)
-	}
-}
-
-// IsGraphicalRenderer reports whether the renderer manages its own output
-// structure without surrounding CLI newlines.
-func IsGraphicalRenderer(rendererName string) bool {
-	name := strings.ToLower(rendererName)
-	return name == "html" || name == "svg"
 }

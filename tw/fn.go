@@ -10,12 +10,52 @@ import (
 	"unicode/utf8"
 
 	"github.com/olekukonko/tablewriter/pkg/twwidth"
-	// For mathematical operations like ceiling
-	// For string-to-number conversions
-	// For string manipulation utilities
-	// For Unicode character classification
-	// For UTF-8 rune handling
 )
+
+// IsIsNumericOrSpace checks if a rune is a digit or space character.
+// Used in formatting logic to determine safe character replacements.
+func IsIsNumericOrSpace(r rune) bool {
+	return ('0' <= r && r <= '9') || r == ' '
+}
+
+// IsNumeric checks if a string represents a valid integer or floating-point number.
+func IsNumeric(s string) bool {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return false
+	}
+	// Try parsing as integer first
+	if _, err := strconv.Atoi(s); err == nil {
+		return true
+	}
+	// Then try parsing as float
+	_, err := strconv.ParseFloat(s, 64)
+	return err == nil
+}
+
+func MakeAlign(l int, align Align) Alignment {
+	aa := make(Alignment, l)
+	for i := 0; i < l; i++ {
+		aa[i] = align
+	}
+	return aa
+}
+
+// Max returns the greater of two integers.
+func Max(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+// Min returns the smaller of two integers.
+func Min(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}
 
 // NormalizeNewLines replaces Windows line endings (CRLF) with NewLine, so text
 // with either kind of line ending is split into the same lines.
@@ -26,66 +66,12 @@ func NormalizeNewLines(s string) string {
 	return strings.ReplaceAll(s, CRLF, NewLine)
 }
 
-// Title normalizes and uppercases a label string for use in headers.
-// It replaces underscores and certain dots with spaces and trims whitespace.
-func Title(name string) string {
-	origLen := len(name)
-	rs := []rune(name)
-	for i, r := range rs {
-		switch r {
-		case '_':
-			rs[i] = ' ' // Replace underscores with spaces
-		case '.':
-			// Replace dots with spaces unless they are between numeric or space characters
-			if (i != 0 && !IsIsNumericOrSpace(rs[i-1])) || (i != len(rs)-1 && !IsIsNumericOrSpace(rs[i+1])) {
-				rs[i] = ' '
-			}
-		}
+// Or provides a ternary-like operation for strings, returning 'valid' if cond is true, else 'inValid'.
+func Or(cond bool, valid, inValid string) string {
+	if cond {
+		return valid
 	}
-	name = string(rs)
-	name = strings.TrimSpace(name)
-	// If the input was non-empty but trimmed to empty, return a single space
-	if len(name) == 0 && origLen > 0 {
-		name = " "
-	}
-	// Convert to uppercase for header formatting
-	return strings.ToUpper(name)
-}
-
-// PadCenter centers a string within a specified width using a padding character.
-// Extra padding is split between left and right, with slight preference to left if uneven.
-func PadCenter(s, pad string, width int) string {
-	gap := width - twwidth.Width(s)
-	if gap > 0 {
-		// Calculate left and right padding; ceil ensures left gets extra if gap is odd
-		gapLeft := int(math.Ceil(float64(gap) / 2))
-		gapRight := gap - gapLeft
-		return strings.Repeat(pad, gapLeft) + s + strings.Repeat(pad, gapRight)
-	}
-	// If no padding needed or string is too wide, return as is
-	return s
-}
-
-// PadRight left-aligns a string within a specified width, filling remaining space on the right with padding.
-func PadRight(s, pad string, width int) string {
-	gap := width - twwidth.Width(s)
-	if gap > 0 {
-		// Append padding to the right
-		return s + strings.Repeat(pad, gap)
-	}
-	// If no padding needed or string is too wide, return as is
-	return s
-}
-
-// PadLeft right-aligns a string within a specified width, filling remaining space on the left with padding.
-func PadLeft(s, pad string, width int) string {
-	gap := width - twwidth.Width(s)
-	if gap > 0 {
-		// Prepend padding to the left
-		return strings.Repeat(pad, gap) + s
-	}
-	// If no padding needed or string is too wide, return as is
-	return s
+	return inValid
 }
 
 // Pad aligns a string within a specified width using a padding character.
@@ -107,25 +93,40 @@ func Pad(s, padChar string, totalWidth int, alignment Align) string {
 	}
 }
 
-// IsIsNumericOrSpace checks if a rune is a digit or space character.
-// Used in formatting logic to determine safe character replacements.
-func IsIsNumericOrSpace(r rune) bool {
-	return ('0' <= r && r <= '9') || r == ' '
+// PadCenter centers a string within a specified width using a padding character.
+// Extra padding is split between left and right, with slight preference to left if uneven.
+func PadCenter(s, pad string, width int) string {
+	gap := width - twwidth.Width(s)
+	if gap > 0 {
+		// Calculate left and right padding; ceil ensures left gets extra if gap is odd
+		gapLeft := int(math.Ceil(float64(gap) / 2))
+		gapRight := gap - gapLeft
+		return strings.Repeat(pad, gapLeft) + s + strings.Repeat(pad, gapRight)
+	}
+	// If no padding needed or string is too wide, return as is
+	return s
 }
 
-// IsNumeric checks if a string represents a valid integer or floating-point number.
-func IsNumeric(s string) bool {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return false
+// PadLeft right-aligns a string within a specified width, filling remaining space on the left with padding.
+func PadLeft(s, pad string, width int) string {
+	gap := width - twwidth.Width(s)
+	if gap > 0 {
+		// Prepend padding to the left
+		return strings.Repeat(pad, gap) + s
 	}
-	// Try parsing as integer first
-	if _, err := strconv.Atoi(s); err == nil {
-		return true
+	// If no padding needed or string is too wide, return as is
+	return s
+}
+
+// PadRight left-aligns a string within a specified width, filling remaining space on the right with padding.
+func PadRight(s, pad string, width int) string {
+	gap := width - twwidth.Width(s)
+	if gap > 0 {
+		// Append padding to the right
+		return s + strings.Repeat(pad, gap)
 	}
-	// Then try parsing as float
-	_, err := strconv.ParseFloat(s, 64)
-	return err == nil
+	// If no padding needed or string is too wide, return as is
+	return s
 }
 
 // SplitCamelCase splits a camelCase or PascalCase or snake_case string into separate words.
@@ -177,34 +178,28 @@ func SplitCamelCase(src string) (entries []string) {
 	return
 }
 
-// Or provides a ternary-like operation for strings, returning 'valid' if cond is true, else 'inValid'.
-func Or(cond bool, valid, inValid string) string {
-	if cond {
-		return valid
+// Title normalizes and uppercases a label string for use in headers.
+// It replaces underscores and certain dots with spaces and trims whitespace.
+func Title(name string) string {
+	origLen := len(name)
+	rs := []rune(name)
+	for i, r := range rs {
+		switch r {
+		case '_':
+			rs[i] = ' ' // Replace underscores with spaces
+		case '.':
+			// Replace dots with spaces unless they are between numeric or space characters
+			if (i != 0 && !IsIsNumericOrSpace(rs[i-1])) || (i != len(rs)-1 && !IsIsNumericOrSpace(rs[i+1])) {
+				rs[i] = ' '
+			}
+		}
 	}
-	return inValid
-}
-
-// Max returns the greater of two integers.
-func Max(a, b int) int {
-	if a > b {
-		return a
+	name = string(rs)
+	name = strings.TrimSpace(name)
+	// If the input was non-empty but trimmed to empty, return a single space
+	if len(name) == 0 && origLen > 0 {
+		name = " "
 	}
-	return b
-}
-
-// Min returns the smaller of two integers.
-func Min(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
-}
-
-func MakeAlign(l int, align Align) Alignment {
-	aa := make(Alignment, l)
-	for i := 0; i < l; i++ {
-		aa[i] = align
-	}
-	return aa
+	// Convert to uppercase for header formatting
+	return strings.ToUpper(name)
 }

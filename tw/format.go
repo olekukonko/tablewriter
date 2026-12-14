@@ -9,39 +9,17 @@ import (
 	"github.com/olekukonko/tablewriter/pkg/twwidth"
 )
 
-// joinCaseWords joins the words produced by SplitCamelCase with a space,
-// except next to punctuation or symbols, which stay attached to the text around
-// them so a header such as "Size (MB)" or "e-mail" keeps its shape.
-func joinCaseWords(words []string) string {
-	var sb strings.Builder
-	var prev rune
-	for i, word := range words {
-		first, _ := utf8.DecodeRuneInString(word)
-		if i > 0 && isWordRune(prev) && isWordRune(first) {
-			sb.WriteString(Space)
-		}
-		sb.WriteString(word)
-		prev, _ = utf8.DecodeLastRuneInString(word)
-	}
-	return sb.String()
-}
-
-// isWordRune reports whether r is a letter or a digit.
-func isWordRune(r rune) bool {
-	return unicode.IsLetter(r) || unicode.IsDigit(r)
-}
-
-// ansiSequenceFilter matches ANSI escape sequences. Compiled once because
-// twwidth.Filter compiles a new regexp per call.
-var ansiSequenceFilter = twwidth.Filter()
-
 // ansiPlaceholderStart and ansiPlaceholderEnd bracket placeholders that stand
 // in for ANSI escape sequences during header auto-formatting. Private-use
 // runes have no case mapping and are not split by SplitCamelCase or Title.
 const (
-	ansiPlaceholderStart = '\uE000'
 	ansiPlaceholderEnd   = '\uE001'
+	ansiPlaceholderStart = '\uE000'
 )
+
+// ansiSequenceFilter matches ANSI escape sequences. Compiled once because
+// twwidth.Filter compiles a new regexp per call.
+var ansiSequenceFilter = twwidth.Filter()
 
 // FormatHeaderCell camel-cases and title-cases the visible text of a header
 // cell, leaving ANSI escape sequences byte-for-byte unchanged.
@@ -89,6 +67,28 @@ func formatHeaderCellPerRun(cellContent string, sequences []string) string {
 	}
 	if prev < len(cellContent) {
 		sb.WriteString(Title(joinCaseWords(SplitCamelCase(cellContent[prev:]))))
+	}
+	return sb.String()
+}
+
+// isWordRune reports whether r is a letter or a digit.
+func isWordRune(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsDigit(r)
+}
+
+// joinCaseWords joins the words produced by SplitCamelCase with a space,
+// except next to punctuation or symbols, which stay attached to the text around
+// them so a header such as "Size (MB)" or "e-mail" keeps its shape.
+func joinCaseWords(words []string) string {
+	var sb strings.Builder
+	var prev rune
+	for i, word := range words {
+		first, _ := utf8.DecodeRuneInString(word)
+		if i > 0 && isWordRune(prev) && isWordRune(first) {
+			sb.WriteString(Space)
+		}
+		sb.WriteString(word)
+		prev, _ = utf8.DecodeLastRuneInString(word)
 	}
 	return sb.String()
 }

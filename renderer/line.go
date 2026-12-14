@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/olekukonko/ll"
+
 	"github.com/olekukonko/tablewriter/pkg/twwidth"
 	"github.com/olekukonko/tablewriter/tw"
 )
@@ -51,6 +52,21 @@ type contentLineOptions struct {
 	mergeWidthEveryPosition      bool
 
 	callbacks contentLineCallbacks
+}
+
+// horizontalLineSpec configures the shared horizontal separator-line loop.
+type horizontalLineSpec struct {
+	jr                *Junction
+	keys              []int
+	widths            tw.Mapper[int, int]
+	prefix            string
+	suffix            string
+	separatorsEnabled bool
+	newline           string
+	// segment renders the segment at the i-th key using the given target width.
+	segment func(index, colIdx, width int) string
+	// junction renders the junction between the i-th and (i+1)-th keys.
+	junction func(index, leftColIdx, rightColIdx int) string
 }
 
 // renderContentLine renders one header, row, or footer content line using the
@@ -236,21 +252,6 @@ func renderContentLine(w io.Writer, opts contentLineOptions) {
 			l.Debugf("%s: Final rendered line: '%s' (total width %d)", logPrefix, strings.TrimSuffix(output.String(), opts.newline), totalLineWidth)
 		})
 	}
-}
-
-// horizontalLineSpec configures the shared horizontal separator-line loop.
-type horizontalLineSpec struct {
-	jr                *Junction
-	keys              []int
-	widths            tw.Mapper[int, int]
-	prefix            string
-	suffix            string
-	separatorsEnabled bool
-	newline           string
-	// segment renders the segment at the i-th key using the given target width.
-	segment func(index, colIdx, width int) string
-	// junction renders the junction between the i-th and (i+1)-th keys.
-	junction func(index, leftColIdx, rightColIdx int) string
 }
 
 // renderHorizontalLine renders a horizontal separator line through the shared

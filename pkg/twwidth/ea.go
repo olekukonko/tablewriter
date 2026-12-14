@@ -35,26 +35,26 @@ import (
 
 // Environment Variable Constants
 const (
+	EnvAlacritty          = "ALACRITTY_LOG" // Alacritty
+	EnvConEmuANSI         = "ConEmuANSI"    // ConEmu
+	EnvLang               = "LANG"
 	EnvLCAll              = "LC_ALL"
 	EnvLCCtype            = "LC_CTYPE"
-	EnvLang               = "LANG"
 	EnvRuneWidthEastAsian = "RUNEWIDTH_EASTASIAN"
 	EnvTerm               = "TERM"
 	EnvTermProgram        = "TERM_PROGRAM"
 	EnvTermProgramWsl     = "TERM_PROGRAM_WSL"
-	EnvWTProfile          = "WT_PROFILE_ID" // Windows Terminal
-	EnvConEmuANSI         = "ConEmuANSI"    // ConEmu
-	EnvAlacritty          = "ALACRITTY_LOG" // Alacritty
 	EnvVTEVersion         = "VTE_VERSION"   // GNOME/VTE
+	EnvWTProfile          = "WT_PROFILE_ID" // Windows Terminal
 )
 
 const (
-	overwriteOn  = "override_on"
-	overwriteOff = "override_off"
+	envAscii = "default_ascii"
+	envCjk   = "locale_cjk"
 
-	envModern = "modern_env"
-	envCjk    = "locale_cjk"
-	envAscii  = "default_ascii"
+	envModern    = "modern_env"
+	overwriteOff = "override_off"
+	overwriteOn  = "override_on"
 )
 
 // CJK Language Codes (Prefixes)
@@ -95,12 +95,12 @@ var modernEnvironments = map[string]bool{
 }
 
 var (
-	eastAsianOnce sync.Once
-	eastAsianVal  bool
-
 	// Legacy override control
 	// Renamed to cfgMu to avoid conflict with width.go's mu
-	cfgMu                sync.RWMutex
+	cfgMu         sync.RWMutex
+	eastAsianOnce sync.Once
+
+	eastAsianVal         bool
 	forceLegacyEastAsian = false
 )
 
@@ -130,25 +130,34 @@ type Detection struct {
 	Derived          State      `json:"derived"`
 }
 
-// EastAsianForceLegacy forces the detection logic to ignore modern environment checks.
-// It relies solely on Locale detection. This is useful for applications that need
-// strict backward compatibility.
-//
-// Note: This does NOT override RUNEWIDTH_EASTASIAN. User environment variables take precedence.
-// This should be called before the first table render.
-func EastAsianForceLegacy(force bool) {
-	cfgMu.Lock()
-	defer cfgMu.Unlock()
-	forceLegacyEastAsian = force
-}
+// Debugging returns detailed information about the detection decision.
+// Useful for users to include in Github issues.
+func Debugging() Detection {
+	locale := getNormalizedLocale()
 
-// EastAsianDetect checks the environment variables to determine if
-// East Asian width calculations should be enabled.
-func EastAsianDetect() bool {
-	eastAsianOnce.Do(func() {
-		eastAsianVal = detectEastAsian()
-	})
-	return eastAsianVal
+	cfgMu.RLock()
+	legacy := forceLegacyEastAsian
+	cfgMu.RUnlock()
+
+	return Detection{
+		AutoUseEastAsian: EastAsianDetect(),
+		DetectionMode:    EastAsianMode(),
+		Raw: Enviroment{
+			GOOS:                runtime.GOOS,
+			LC_ALL:              os.Getenv(EnvLCAll),
+			LC_CTYPE:            os.Getenv(EnvLCCtype),
+			LANG:                os.Getenv(EnvLang),
+			RUNEWIDTH_EASTASIAN: os.Getenv(EnvRuneWidthEastAsian),
+			TERM:                os.Getenv(EnvTerm),
+			TERM_PROGRAM:        os.Getenv(EnvTermProgram),
+		},
+		Derived: State{
+			NormalizedLocale:   locale,
+			IsCJKLocale:        isCJKLocale(locale),
+			IsModernEnv:        isModernEnvironment(),
+			LegacyOverrideMode: legacy,
+		},
+	}
 }
 
 // EastAsianConservative is a stricter version that only defaults to Narrow
@@ -167,6 +176,27 @@ func EastAsianConservative() bool {
 
 	// Fall back to locale
 	return checkLocale()
+}
+
+// EastAsianDetect checks the environment variables to determine if
+// East Asian width calculations should be enabled.
+func EastAsianDetect() bool {
+	eastAsianOnce.Do(func() {
+		eastAsianVal = detectEastAsian()
+	})
+	return eastAsianVal
+}
+
+// EastAsianForceLegacy forces the detection logic to ignore modern environment checks.
+// It relies solely on Locale detection. This is useful for applications that need
+// strict backward compatibility.
+//
+// Note: This does NOT override RUNEWIDTH_EASTASIAN. User environment variables take precedence.
+// This should be called before the first table render.
+func EastAsianForceLegacy(force bool) {
+	cfgMu.Lock()
+	defer cfgMu.Unlock()
+	forceLegacyEastAsian = force
 }
 
 // EastAsianMode returns the decision path used for the current environment.
@@ -202,34 +232,27 @@ func EastAsianMode() string {
 	return envAscii
 }
 
-// Debugging returns detailed information about the detection decision.
-// Useful for users to include in Github issues.
-func Debugging() Detection {
+// checkLocale performs the string analysis on LANG/LC_ALL
+func checkLocale() bool {
 	locale := getNormalizedLocale()
-
-	cfgMu.RLock()
-	legacy := forceLegacyEastAsian
-	cfgMu.RUnlock()
-
-	return Detection{
-		AutoUseEastAsian: EastAsianDetect(),
-		DetectionMode:    EastAsianMode(),
-		Raw: Enviroment{
-			GOOS:                runtime.GOOS,
-			LC_ALL:              os.Getenv(EnvLCAll),
-			LC_CTYPE:            os.Getenv(EnvLCCtype),
-			LANG:                os.Getenv(EnvLang),
-			RUNEWIDTH_EASTASIAN: os.Getenv(EnvRuneWidthEastAsian),
-			TERM:                os.Getenv(EnvTerm),
-			TERM_PROGRAM:        os.Getenv(EnvTermProgram),
-		},
-		Derived: State{
-			NormalizedLocale:   locale,
-			IsCJKLocale:        isCJKLocale(locale),
-			IsModernEnv:        isModernEnvironment(),
-			LegacyOverrideMode: legacy,
-		},
+	if locale == "" {
+		return false
 	}
+	return isCJKLocale(locale)
+}
+
+// checkOverrides looks for RUNEWIDTH_EASTASIAN
+func checkOverrides() (bool, bool) {
+	if rw := os.Getenv(EnvRuneWidthEastAsian); rw != "" {
+		rw = strings.ToLower(rw)
+		if rw == "0" || rw == "off" || rw == "false" || rw == "no" {
+			return false, true
+		}
+		if rw == "1" || rw == "on" || rw == "true" || rw == "yes" {
+			return true, true
+		}
+	}
+	return false, false
 }
 
 // detectEastAsian evaluates the environment and locale settings to determine if East Asian width rules should apply.
@@ -260,27 +283,79 @@ func detectEastAsian() bool {
 	return checkLocale()
 }
 
-// checkOverrides looks for RUNEWIDTH_EASTASIAN
-func checkOverrides() (bool, bool) {
-	if rw := os.Getenv(EnvRuneWidthEastAsian); rw != "" {
-		rw = strings.ToLower(rw)
-		if rw == "0" || rw == "off" || rw == "false" || rw == "no" {
-			return false, true
-		}
-		if rw == "1" || rw == "on" || rw == "true" || rw == "yes" {
-			return true, true
-		}
+// getNormalizedLocale returns the normalized locale by inspecting environment variables LC_ALL, LC_CTYPE, and LANG.
+func getNormalizedLocale() string {
+	var locale string
+	if loc := os.Getenv(EnvLCAll); loc != "" {
+		locale = loc
+	} else if loc := os.Getenv(EnvLCCtype); loc != "" {
+		locale = loc
+	} else if loc := os.Getenv(EnvLang); loc != "" {
+		locale = loc
 	}
-	return false, false
+
+	// Fast fail for empty or standard C/POSIX locales
+	if locale == "" || locale == "C" || locale == "POSIX" {
+		return ""
+	}
+
+	// Strip encoding and modifiers
+	if idx := strings.IndexByte(locale, '.'); idx != -1 {
+		locale = locale[:idx]
+	}
+	if idx := strings.IndexByte(locale, '@'); idx != -1 {
+		locale = locale[:idx]
+	}
+
+	return strings.ToLower(locale)
 }
 
-// checkLocale performs the string analysis on LANG/LC_ALL
-func checkLocale() bool {
-	locale := getNormalizedLocale()
-	if locale == "" {
-		return false
+// isCJKLocale determines if a given locale string corresponds to a CJK (Chinese, Japanese, Korean) language or region.
+func isCJKLocale(locale string) bool {
+	// Check Language Prefix
+	for _, prefix := range cjkPrefixes {
+		if strings.HasPrefix(locale, prefix) {
+			return true
+		}
 	}
-	return isCJKLocale(locale)
+
+	// Check Regions
+	parts := strings.Split(locale, "_")
+	if len(parts) > 1 {
+		for _, part := range parts[1:] {
+			if cjkRegions[part] {
+				return true
+			}
+		}
+	}
+
+	return false
+}
+
+// isConservativeModernEnvironment performs strict checks only for known modern terminals.
+func isConservativeModernEnvironment() bool {
+	termProg := strings.ToLower(os.Getenv(EnvTermProgram))
+
+	// Allow-list of definitely modern terminals
+	switch termProg {
+	case "vscode", "visual studio code":
+		return true
+	case "iterm.app", "iterm2":
+		return true
+	case "windows terminal", "windowsterminal":
+		return true
+	case "alacritty", "wezterm", "kitty", "ghostty":
+		return true
+	case "warp", "tabby", "hyper":
+		return true
+	}
+
+	// Windows Terminal via specific Env
+	if os.Getenv(EnvWTProfile) != "" {
+		return true
+	}
+
+	return false
 }
 
 // isModernEnvironment performs comprehensive checks for modern terminal capabilities.
@@ -346,79 +421,4 @@ func isModernEnvironment() bool {
 	}
 
 	return false
-}
-
-// isConservativeModernEnvironment performs strict checks only for known modern terminals.
-func isConservativeModernEnvironment() bool {
-	termProg := strings.ToLower(os.Getenv(EnvTermProgram))
-
-	// Allow-list of definitely modern terminals
-	switch termProg {
-	case "vscode", "visual studio code":
-		return true
-	case "iterm.app", "iterm2":
-		return true
-	case "windows terminal", "windowsterminal":
-		return true
-	case "alacritty", "wezterm", "kitty", "ghostty":
-		return true
-	case "warp", "tabby", "hyper":
-		return true
-	}
-
-	// Windows Terminal via specific Env
-	if os.Getenv(EnvWTProfile) != "" {
-		return true
-	}
-
-	return false
-}
-
-// isCJKLocale determines if a given locale string corresponds to a CJK (Chinese, Japanese, Korean) language or region.
-func isCJKLocale(locale string) bool {
-	// Check Language Prefix
-	for _, prefix := range cjkPrefixes {
-		if strings.HasPrefix(locale, prefix) {
-			return true
-		}
-	}
-
-	// Check Regions
-	parts := strings.Split(locale, "_")
-	if len(parts) > 1 {
-		for _, part := range parts[1:] {
-			if cjkRegions[part] {
-				return true
-			}
-		}
-	}
-
-	return false
-}
-
-// getNormalizedLocale returns the normalized locale by inspecting environment variables LC_ALL, LC_CTYPE, and LANG.
-func getNormalizedLocale() string {
-	var locale string
-	if loc := os.Getenv(EnvLCAll); loc != "" {
-		locale = loc
-	} else if loc := os.Getenv(EnvLCCtype); loc != "" {
-		locale = loc
-	} else if loc := os.Getenv(EnvLang); loc != "" {
-		locale = loc
-	}
-
-	// Fast fail for empty or standard C/POSIX locales
-	if locale == "" || locale == "C" || locale == "POSIX" {
-		return ""
-	}
-
-	// Strip encoding and modifiers
-	if idx := strings.IndexByte(locale, '.'); idx != -1 {
-		locale = locale[:idx]
-	}
-	if idx := strings.IndexByte(locale, '@'); idx != -1 {
-		locale = locale[:idx]
-	}
-
-	return strings.ToLower(locale)
 }

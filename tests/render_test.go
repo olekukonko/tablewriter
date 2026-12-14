@@ -31,6 +31,17 @@ func (w *failingTableWriter) Write(p []byte) (int, error) {
 	return w.Buffer.Write(p)
 }
 
+// A cleanup error must not hide an earlier failure to write the table.
+type closeErrorRenderer struct {
+	tw.Renderer
+	err error
+}
+
+func (r closeErrorRenderer) Close() error {
+	_ = r.Renderer.Close()
+	return r.err
+}
+
 func TestRenderPropagatesWriteErrors(t *testing.T) {
 	broken := errors.New("output unavailable")
 	for _, kind := range []string{"blueprint", "markdown", "html", "svg"} {
@@ -84,16 +95,6 @@ func TestRenderPropagatesWriteErrors(t *testing.T) {
 	}
 }
 
-// A cleanup error must not hide an earlier failure to write the table.
-type closeErrorRenderer struct {
-	tw.Renderer
-	err error
-}
-
-func (r closeErrorRenderer) Close() error {
-	_ = r.Renderer.Close()
-	return r.err
-}
 func TestRenderWriteErrorBeforeCloseError(t *testing.T) {
 	writeErr := errors.New("write failed")
 	closeErr := errors.New("close failed")

@@ -7,12 +7,12 @@ import (
 	"strings"
 )
 
+type jsonObject []jsonField
+
 type jsonField struct {
 	key   string
 	value any
 }
-
-type jsonObject []jsonField
 
 // ParseJSONTable decodes JSON input into a header and rows. Supported shapes
 // are arrays of objects, arrays of arrays, objects with "headers"/"columns"
@@ -82,6 +82,67 @@ func decodeJSONValue(decoder *json.Decoder) (any, error) {
 	}
 }
 
+func jsonArrayToCells(value any) ([]string, error) {
+	array, ok := value.([]any)
+	if !ok {
+		return nil, fmt.Errorf("expected a JSON array")
+	}
+	cells := make([]string, len(array))
+	for i, item := range array {
+		cells[i] = jsonValueToCell(item)
+	}
+	return cells, nil
+}
+
+func jsonArrayToTable(values []any, useHeader bool) ([]string, [][]string, bool, error) {
+	if len(values) == 0 {
+		return nil, nil, useHeader, nil
+	}
+	if _, ok := values[0].(jsonObject); ok {
+		headers := make([]string, 0)
+		seen := make(map[string]bool)
+		for _, value := range values {
+			object, ok := value.(jsonObject)
+			if !ok {
+				return nil, nil, true, fmt.Errorf("JSON array must contain only objects or only arrays")
+			}
+			for _, field := range object {
+				if !seen[field.key] {
+					seen[field.key] = true
+					headers = append(headers, field.key)
+				}
+			}
+		}
+		rows := make([][]string, 0, len(values))
+		for _, value := range values {
+			object := value.(jsonObject)
+			lookup := make(map[string]any, len(object))
+			for _, field := range object {
+				lookup[field.key] = field.value
+			}
+			row := make([]string, len(headers))
+			for i, header := range headers {
+				row[i] = jsonValueToCell(lookup[header])
+			}
+			rows = append(rows, row)
+		}
+		return headers, rows, true, nil
+	}
+
+	rows := make([][]string, 0, len(values))
+	for i, value := range values {
+		cells, err := jsonArrayToCells(value)
+		if err != nil {
+			return nil, nil, useHeader, fmt.Errorf("row %d: %w", i+1, err)
+		}
+		rows = append(rows, cells)
+	}
+	if useHeader && len(rows) > 0 {
+		return rows[0], rows[1:], true, nil
+	}
+	return nil, rows, useHeader, nil
+}
+
 func jsonObjectLookup(object jsonObject, key string) (any, bool) {
 	for _, field := range object {
 		if field.key == key {
@@ -89,6 +150,47 @@ func jsonObjectLookup(object jsonObject, key string) (any, bool) {
 		}
 	}
 	return nil, false
+}
+
+func jsonValueToCell(value any) string {
+	switch value := value.(type) {
+	case nil:
+		return ""
+	case string:
+		return value
+	case json.Number:
+		return value.String()
+	case bool:
+		if value {
+			return "true"
+		}
+		return "false"
+	default:
+		encoded, err := json.Marshal(jsonValueToPlain(value))
+		if err != nil {
+			return fmt.Sprint(value)
+		}
+		return string(encoded)
+	}
+}
+
+func jsonValueToPlain(value any) any {
+	switch value := value.(type) {
+	case jsonObject:
+		object := make(map[string]any, len(value))
+		for _, field := range value {
+			object[field.key] = jsonValueToPlain(field.value)
+		}
+		return object
+	case []any:
+		array := make([]any, len(value))
+		for i, item := range value {
+			array[i] = jsonValueToPlain(item)
+		}
+		return array
+	default:
+		return value
+	}
 }
 
 func jsonValueToTable(value any, useHeader bool) ([]string, [][]string, bool, error) {
@@ -153,107 +255,5 @@ func jsonValueToTable(value any, useHeader bool) ([]string, [][]string, bool, er
 		return headers, [][]string{row}, true, nil
 	default:
 		return nil, nil, useHeader, fmt.Errorf("JSON input must be an object or array")
-	}
-}
-
-func jsonArrayToTable(values []any, useHeader bool) ([]string, [][]string, bool, error) {
-	if len(values) == 0 {
-		return nil, nil, useHeader, nil
-	}
-	if _, ok := values[0].(jsonObject); ok {
-		headers := make([]string, 0)
-		seen := make(map[string]bool)
-		for _, value := range values {
-			object, ok := value.(jsonObject)
-			if !ok {
-				return nil, nil, true, fmt.Errorf("JSON array must contain only objects or only arrays")
-			}
-			for _, field := range object {
-				if !seen[field.key] {
-					seen[field.key] = true
-					headers = append(headers, field.key)
-				}
-			}
-		}
-		rows := make([][]string, 0, len(values))
-		for _, value := range values {
-			object := value.(jsonObject)
-			lookup := make(map[string]any, len(object))
-			for _, field := range object {
-				lookup[field.key] = field.value
-			}
-			row := make([]string, len(headers))
-			for i, header := range headers {
-				row[i] = jsonValueToCell(lookup[header])
-			}
-			rows = append(rows, row)
-		}
-		return headers, rows, true, nil
-	}
-
-	rows := make([][]string, 0, len(values))
-	for i, value := range values {
-		cells, err := jsonArrayToCells(value)
-		if err != nil {
-			return nil, nil, useHeader, fmt.Errorf("row %d: %w", i+1, err)
-		}
-		rows = append(rows, cells)
-	}
-	if useHeader && len(rows) > 0 {
-		return rows[0], rows[1:], true, nil
-	}
-	return nil, rows, useHeader, nil
-}
-
-func jsonArrayToCells(value any) ([]string, error) {
-	array, ok := value.([]any)
-	if !ok {
-		return nil, fmt.Errorf("expected a JSON array")
-	}
-	cells := make([]string, len(array))
-	for i, item := range array {
-		cells[i] = jsonValueToCell(item)
-	}
-	return cells, nil
-}
-
-func jsonValueToCell(value any) string {
-	switch value := value.(type) {
-	case nil:
-		return ""
-	case string:
-		return value
-	case json.Number:
-		return value.String()
-	case bool:
-		if value {
-			return "true"
-		}
-		return "false"
-	default:
-		encoded, err := json.Marshal(jsonValueToPlain(value))
-		if err != nil {
-			return fmt.Sprint(value)
-		}
-		return string(encoded)
-	}
-}
-
-func jsonValueToPlain(value any) any {
-	switch value := value.(type) {
-	case jsonObject:
-		object := make(map[string]any, len(value))
-		for _, field := range value {
-			object[field.key] = jsonValueToPlain(field.value)
-		}
-		return object
-	case []any:
-		array := make([]any, len(value))
-		for i, item := range value {
-			array[i] = jsonValueToPlain(item)
-		}
-		return array
-	default:
-		return value
 	}
 }

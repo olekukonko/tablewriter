@@ -6,6 +6,34 @@ import (
 	"testing"
 )
 
+func TestParseJSONTableErrors(t *testing.T) {
+	tests := []struct {
+		name    string
+		in      string
+		wantErr string
+	}{
+		{name: "invalid json", in: `{`, wantErr: "unexpected end of JSON input"},
+		{name: "trailing data", in: `[1] [2]`, wantErr: "unexpected trailing JSON data"},
+		{name: "rows not array", in: `{"rows":"nope"}`, wantErr: `"rows" must be a JSON array`},
+		{name: "headers not array", in: `{"headers":"nope","rows":[]}`, wantErr: "headers: expected a JSON array"},
+		{name: "bad row type", in: `{"headers":["a"],"rows":[123]}`, wantErr: "row 1 must be an array or object"},
+		{name: "mixed array objects and arrays", in: `[{"a":1},[2]]`, wantErr: "JSON array must contain only objects or only arrays"},
+		{name: "mixed array rows", in: `[[1],2]`, wantErr: "row 2: expected a JSON array"},
+		{name: "scalar input", in: `123`, wantErr: "JSON input must be an object or array"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, _, err := ParseJSONTable(tc.in, true)
+			if err == nil {
+				t.Fatalf("ParseJSONTable() error=nil, want %q", tc.wantErr)
+			}
+			if !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("ParseJSONTable() error=%q, want %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
 func TestParseJSONTableShapes(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -104,34 +132,6 @@ func TestParseJSONTableShapes(t *testing.T) {
 			}
 			if useHeader != tc.wantUseHead {
 				t.Fatalf("useHeader=%v, want %v", useHeader, tc.wantUseHead)
-			}
-		})
-	}
-}
-
-func TestParseJSONTableErrors(t *testing.T) {
-	tests := []struct {
-		name    string
-		in      string
-		wantErr string
-	}{
-		{name: "invalid json", in: `{`, wantErr: "unexpected end of JSON input"},
-		{name: "trailing data", in: `[1] [2]`, wantErr: "unexpected trailing JSON data"},
-		{name: "rows not array", in: `{"rows":"nope"}`, wantErr: `"rows" must be a JSON array`},
-		{name: "headers not array", in: `{"headers":"nope","rows":[]}`, wantErr: "headers: expected a JSON array"},
-		{name: "bad row type", in: `{"headers":["a"],"rows":[123]}`, wantErr: "row 1 must be an array or object"},
-		{name: "mixed array objects and arrays", in: `[{"a":1},[2]]`, wantErr: "JSON array must contain only objects or only arrays"},
-		{name: "mixed array rows", in: `[[1],2]`, wantErr: "row 2: expected a JSON array"},
-		{name: "scalar input", in: `123`, wantErr: "JSON input must be an object or array"},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			_, _, _, err := ParseJSONTable(tc.in, true)
-			if err == nil {
-				t.Fatalf("ParseJSONTable() error=nil, want %q", tc.wantErr)
-			}
-			if !strings.Contains(err.Error(), tc.wantErr) {
-				t.Fatalf("ParseJSONTable() error=%q, want %q", err, tc.wantErr)
 			}
 		})
 	}

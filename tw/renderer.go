@@ -9,14 +9,14 @@ import (
 // Renderer defines the interface for rendering tables to an io.Writer.
 // Implementations must handle headers, rows, footers, and separator lines.
 type Renderer interface {
-	Start(w io.Writer) error
-	Header(headers [][]string, ctx Formatting) // Renders table header
-	Row(row []string, ctx Formatting)          // Renders a single row
-	Footer(footers [][]string, ctx Formatting) // Renders table footer
-	Line(ctx Formatting)                       // Renders separator line
-	Config() Rendition                         // Returns renderer config
 	Close() error                              // Gets Rendition form Blueprint
+	Config() Rendition                         // Returns renderer config
+	Footer(footers [][]string, ctx Formatting) // Renders table footer
+	Header(headers [][]string, ctx Formatting) // Renders table header
+	Line(ctx Formatting)                       // Renders separator line
 	Logger(logger *ll.Logger)                  // send logger to renderers
+	Row(row []string, ctx Formatting)          // Renders a single row
+	Start(w io.Writer) error
 }
 
 // Rendition holds the configuration for the default renderer.
@@ -67,22 +67,6 @@ type MergeStateOption struct {
 	End     bool // True if this cell is the ending point of the merge
 }
 
-// RowContext manages layout properties and relationships for a row and its columns.
-// It maintains state about the current row and its neighbors for proper rendering.
-type RowContext struct {
-	Position     Position            // Section of the table (Header, Row, Footer)
-	Location     Location            // Boundary position (First, Middle, End)
-	Current      map[int]CellContext // Cells in this row, indexed by column
-	Previous     map[int]CellContext // Cells from the row above; nil if none
-	Next         map[int]CellContext // Cells from the row below; nil if none
-	Widths       Mapper[int, int]    // Computed widths for each column
-	ColMaxWidths CellWidth           // Maximum allowed width per column
-}
-
-func (r RowContext) GetCell(col int) CellContext {
-	return r.Current[col]
-}
-
 // Separators controls the visibility of separators in the table.
 type Separators struct {
 	ShowHeader     State // Controls header separator visibility
@@ -125,4 +109,20 @@ type StreamConfig struct {
 	// If false (default), rows with mismatched column counts will be
 	// padded or truncated with a warning log.
 	StrictColumns bool
+}
+
+// RowContext manages layout properties and relationships for a row and its columns.
+// It maintains state about the current row and its neighbors for proper rendering.
+type RowContext struct {
+	Position     Position            // Section of the table (Header, Row, Footer)
+	Location     Location            // Boundary position (First, Middle, End)
+	Current      map[int]CellContext // Cells in this row, indexed by column
+	Previous     map[int]CellContext // Cells from the row above; nil if none
+	Next         map[int]CellContext // Cells from the row below; nil if none
+	Widths       Mapper[int, int]    // Computed widths for each column
+	ColMaxWidths CellWidth           // Maximum allowed width per column
+}
+
+func (r RowContext) GetCell(col int) CellContext {
+	return r.Current[col]
 }

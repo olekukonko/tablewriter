@@ -18,26 +18,19 @@ import (
 // choice. What these constants buy us is refactor-safety on the parsing
 // side: renaming a key is a one-line change instead of a grep-and-pray.
 const (
-	twTagSkip = "-" // valid as the entire tag, or as a bare key/part
+	twKeyAlign = "align"
 
-	twKeyName        = "name"
-	twKeyAlign       = "align"
+	twKeyAutoFormat  = "auto_format"
 	twKeyHeaderAlign = "header_align"
 	twKeyMaxWidth    = "max_width"
+	twKeyName        = "name"
 	twKeyPadLeft     = "pad_left"
 	twKeyPadRight    = "pad_right"
 	twKeyTrimSpace   = "trim_space"
 	twKeyTrimTab     = "trim_tab"
-	twKeyAutoFormat  = "auto_format"
 	twKeyWrap        = "wrap"
+	twTagSkip        = "-" // valid as the entire tag, or as a bare key/part
 )
-
-// extractHeadersFromStruct is a thin wrapper around the unified extraction
-// function below. It only cares about the header names.
-func (t *Table) extractHeadersFromStruct(sample interface{}) []string {
-	headers, _ := t.extractFieldsAndValuesFromStruct(sample)
-	return headers
-}
 
 // extractFieldsAndValuesFromStruct is the single source of truth for struct
 // reflection. It initiates recursive extraction starting at column offset 0.
@@ -52,6 +45,13 @@ func (t *Table) extractFieldsAndValuesFromStruct(sample interface{}) ([]string, 
 // width, padding) addressed correctly within the parent's column layout.
 func (t *Table) extractFieldsAndValuesFromStructWithOffset(sample interface{}, colOffset int) ([]string, []string) {
 	return t.extractStructFields(reflect.ValueOf(sample), colOffset, make(map[reflect.Type]bool))
+}
+
+// extractHeadersFromStruct is a thin wrapper around the unified extraction
+// function below. It only cares about the header names.
+func (t *Table) extractHeadersFromStruct(sample interface{}) []string {
+	headers, _ := t.extractFieldsAndValuesFromStruct(sample)
+	return headers
 }
 
 // nilTypes prevents recursive embedded pointer types from expanding forever

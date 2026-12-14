@@ -18,9 +18,89 @@ Charlie,Engineering,135000
 Diana,HR,70000
 `
 
+// Assume csvTestData and getCSVReaderFromString are defined as in previous examples:
+const csvTestDataForPartial = `Name,Department,Salary
+Alice,Engineering,120000
+Bob,Marketing,85000
+`
+
+// Assume csvTestDataForPartial and getCSVReaderFromStringForPartial are defined
+const csvTestDataForPartialUpdate = `Name,Department,Salary
+Alice,Engineering,120000
+Bob,Marketing,85000
+`
+
 func getCSVReaderFromString(data string) *csv.Reader {
 	stringReader := strings.NewReader(data)
 	return csv.NewReader(stringReader)
+}
+
+func getCSVReaderFromStringForPartial(data string) *csv.Reader {
+	stringReader := strings.NewReader(data)
+	return csv.NewReader(stringReader)
+}
+
+func getCSVReaderFromStringForPartialUpdate(data string) *csv.Reader {
+	stringReader := strings.NewReader(data)
+	return csv.NewReader(stringReader)
+}
+
+func TestAppendReusedRowSlice(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf, tablewriter.WithRowFilter(tw.CellFilter{
+		PerColumn: []func(string) string{strings.ToUpper},
+	}))
+	table.Header([]string{"Name", "Age"})
+
+	row := make([]string, 2)
+	for _, r := range [][]string{{"alice", "25"}, {"bob", "30"}} {
+		copy(row, r)
+		table.Append(row)
+	}
+	table.Render()
+
+	expected := `
+	┌───────┬─────┐
+	│ NAME  │ AGE │
+	├───────┼─────┤
+	│ ALICE │ 25  │
+	│ BOB   │ 30  │
+	└───────┴─────┘
+`
+	if !visualCheck(t, "AppendReusedRowSlice", buf.String(), expected) {
+		t.Log(table.Debug())
+	}
+	if row[0] != "bob" {
+		t.Errorf("row filter changed the caller's slice: got %q, want %q", row[0], "bob")
+	}
+}
+
+func TestNewCSVReaderReuseRecord(t *testing.T) {
+	var buf bytes.Buffer
+	csvReader := getCSVReaderFromString(csvTestData)
+	csvReader.ReuseRecord = true
+
+	table, err := tablewriter.NewCSVReader(&buf, csvReader, true)
+	if err != nil {
+		t.Fatalf("NewCSVReader failed: %v", err)
+	}
+	if err := table.Render(); err != nil {
+		t.Fatalf("Render failed: %v", err)
+	}
+
+	expected := `
+	┌─────────┬─────────────┬────────┐
+	│  NAME   │ DEPARTMENT  │ SALARY │
+	├─────────┼─────────────┼────────┤
+	│ Alice   │ Engineering │ 120000 │
+	│ Bob     │ Marketing   │ 85000  │
+	│ Charlie │ Engineering │ 135000 │
+	│ Diana   │ HR          │ 70000  │
+	└─────────┴─────────────┴────────┘
+`
+	if !visualCheck(t, "NewCSVReaderReuseRecord", buf.String(), expected) {
+		t.Log(table.Debug())
+	}
 }
 
 func TestTable_Configure_Basic(t *testing.T) {
@@ -190,28 +270,6 @@ func TestTable_Options_WithRendition_Borderless(t *testing.T) {
 	}
 }
 
-// Assume csvTestData and getCSVReaderFromString are defined as in previous examples:
-const csvTestDataForPartial = `Name,Department,Salary
-Alice,Engineering,120000
-Bob,Marketing,85000
-`
-
-func getCSVReaderFromStringForPartial(data string) *csv.Reader {
-	stringReader := strings.NewReader(data)
-	return csv.NewReader(stringReader)
-}
-
-// Assume csvTestDataForPartial and getCSVReaderFromStringForPartial are defined
-const csvTestDataForPartialUpdate = `Name,Department,Salary
-Alice,Engineering,120000
-Bob,Marketing,85000
-`
-
-func getCSVReaderFromStringForPartialUpdate(data string) *csv.Reader {
-	stringReader := strings.NewReader(data)
-	return csv.NewReader(stringReader)
-}
-
 func TestTable_Options_WithRendition_PartialUpdate(t *testing.T) {
 	var buf bytes.Buffer
 	csvReader := getCSVReaderFromStringForPartialUpdate(csvTestDataForPartialUpdate)
@@ -342,63 +400,5 @@ func TestTable_Options_WithRendition_PartialUpdate(t *testing.T) {
 		}
 	} else {
 		t.Logf("Renderer is not *renderer.Blueprint, skipping detailed internal config check. Type is %T", table.Renderer())
-	}
-}
-
-func TestNewCSVReaderReuseRecord(t *testing.T) {
-	var buf bytes.Buffer
-	csvReader := getCSVReaderFromString(csvTestData)
-	csvReader.ReuseRecord = true
-
-	table, err := tablewriter.NewCSVReader(&buf, csvReader, true)
-	if err != nil {
-		t.Fatalf("NewCSVReader failed: %v", err)
-	}
-	if err := table.Render(); err != nil {
-		t.Fatalf("Render failed: %v", err)
-	}
-
-	expected := `
-	┌─────────┬─────────────┬────────┐
-	│  NAME   │ DEPARTMENT  │ SALARY │
-	├─────────┼─────────────┼────────┤
-	│ Alice   │ Engineering │ 120000 │
-	│ Bob     │ Marketing   │ 85000  │
-	│ Charlie │ Engineering │ 135000 │
-	│ Diana   │ HR          │ 70000  │
-	└─────────┴─────────────┴────────┘
-`
-	if !visualCheck(t, "NewCSVReaderReuseRecord", buf.String(), expected) {
-		t.Log(table.Debug())
-	}
-}
-
-func TestAppendReusedRowSlice(t *testing.T) {
-	var buf bytes.Buffer
-	table := tablewriter.NewTable(&buf, tablewriter.WithRowFilter(tw.CellFilter{
-		PerColumn: []func(string) string{strings.ToUpper},
-	}))
-	table.Header([]string{"Name", "Age"})
-
-	row := make([]string, 2)
-	for _, r := range [][]string{{"alice", "25"}, {"bob", "30"}} {
-		copy(row, r)
-		table.Append(row)
-	}
-	table.Render()
-
-	expected := `
-	┌───────┬─────┐
-	│ NAME  │ AGE │
-	├───────┼─────┤
-	│ ALICE │ 25  │
-	│ BOB   │ 30  │
-	└───────┴─────┘
-`
-	if !visualCheck(t, "AppendReusedRowSlice", buf.String(), expected) {
-		t.Log(table.Debug())
-	}
-	if row[0] != "bob" {
-		t.Errorf("row filter changed the caller's slice: got %q, want %q", row[0], "bob")
 	}
 }

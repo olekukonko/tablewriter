@@ -2,27 +2,6 @@ package tw
 
 import "strings"
 
-// ParseSymbols resolves a symbol style name to its Symbols implementation.
-func ParseSymbols(name string) (Symbols, bool) {
-	key := strings.ToLower(strings.TrimSpace(name))
-	switch key {
-	case "", "default", "light":
-		return NewSymbols(StyleLight), true
-	case "none", "nothing":
-		return NewSymbols(StyleNone), true
-	case "tech":
-		return NewSymbols(StyleCircuit), true
-	case "8-bit":
-		return NewSymbols(Style8Bit), true
-	}
-	for style, styleName := range Styles {
-		if string(styleName) == key {
-			return NewSymbols(style), true
-		}
-	}
-	return nil, false
-}
-
 // ParseAlign resolves an alignment name.
 func ParseAlign(value string) (Align, bool) {
 	switch strings.ToLower(strings.TrimSpace(value)) {
@@ -69,4 +48,25 @@ func ParseMergeMode(value string) int {
 	default:
 		return MergeNone
 	}
+}
+
+// ParseSymbols resolves a symbol style name to its Symbols implementation.
+func ParseSymbols(name string) (Symbols, bool) {
+	key := strings.ToLower(strings.TrimSpace(name))
+	switch key {
+	case "", "default", "light":
+		return NewSymbols(StyleLight), true
+	case "none", "nothing":
+		return NewSymbols(StyleNone), true
+	case "tech":
+		return NewSymbols(StyleCircuit), true
+	case "8-bit":
+		return NewSymbols(Style8Bit), true
+	}
+	for style, styleName := range Styles {
+		if string(styleName) == key {
+			return NewSymbols(style), true
+		}
+	}
+	return nil, false
 }

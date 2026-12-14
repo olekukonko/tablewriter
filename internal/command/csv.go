@@ -14,6 +14,12 @@ type CSVConfig struct {
 	Warnf        func(format string, args ...any)
 }
 
+func (cfg CSVConfig) warnf(format string, args ...any) {
+	if cfg.Warnf != nil {
+		cfg.Warnf(format, args...)
+	}
+}
+
 // TableData is the parsed input shared between the CSV and JSON pipelines.
 type TableData struct {
 	Header    []string
@@ -54,24 +60,6 @@ func (d *TableData) Normalize() {
 		copy(normalized, row)
 		d.Rows[i] = normalized
 	}
-}
-
-func (cfg CSVConfig) warnf(format string, args ...any) {
-	if cfg.Warnf != nil {
-		cfg.Warnf(format, args...)
-	}
-}
-
-func parseDelimiter(delimiter string) (rune, bool) {
-	value := delimiter
-	if value == "\\t" {
-		value = "\t"
-	}
-	runeValue, size := utf8.DecodeRuneInString(value)
-	if size == 0 {
-		return ',', false
-	}
-	return runeValue, true
 }
 
 // NewCSVReader builds a csv.Reader configured with the shared delimiter and
@@ -117,4 +105,16 @@ func ReadCSV(r io.Reader, cfg CSVConfig) (TableData, error) {
 		data.Normalize()
 	}
 	return data, nil
+}
+
+func parseDelimiter(delimiter string) (rune, bool) {
+	value := delimiter
+	if value == "\\t" {
+		value = "\t"
+	}
+	runeValue, size := utf8.DecodeRuneInString(value)
+	if size == 0 {
+		return ',', false
+	}
+	return runeValue, true
 }

@@ -51,6 +51,35 @@ func TestSharedPipelineCSV(t *testing.T) {
 	}
 }
 
+func TestSharedPipelineInputErrors(t *testing.T) {
+	tests := []struct {
+		name    string
+		input   string
+		cfg     InputConfig
+		wantErr string
+	}{
+		{
+			name:    "invalid JSON",
+			input:   `{`,
+			cfg:     InputConfig{Format: "auto"},
+			wantErr: "unexpected end of JSON input",
+		},
+		{
+			name:    "ragged CSV without inference",
+			input:   "Name,Age\nAlice\n",
+			cfg:     InputConfig{Format: "csv", HasHeader: true},
+			wantErr: "wrong number of fields",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := ParseInput(tc.input, tc.cfg); err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("ParseInput() error=%v, want %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
 func TestSharedPipelineJSONMarkdown(t *testing.T) {
 	output := renderSharedTable(t,
 		`[{"Name":"Alice","Age":30}]`,
@@ -121,35 +150,6 @@ func TestSharedPipelineSymbolStyles(t *testing.T) {
 				if !strings.Contains(output, want) {
 					t.Fatalf("output=%q, want substring %q", output, want)
 				}
-			}
-		})
-	}
-}
-
-func TestSharedPipelineInputErrors(t *testing.T) {
-	tests := []struct {
-		name    string
-		input   string
-		cfg     InputConfig
-		wantErr string
-	}{
-		{
-			name:    "invalid JSON",
-			input:   `{`,
-			cfg:     InputConfig{Format: "auto"},
-			wantErr: "unexpected end of JSON input",
-		},
-		{
-			name:    "ragged CSV without inference",
-			input:   "Name,Age\nAlice\n",
-			cfg:     InputConfig{Format: "csv", HasHeader: true},
-			wantErr: "wrong number of fields",
-		},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			if _, err := ParseInput(tc.input, tc.cfg); err == nil || !strings.Contains(err.Error(), tc.wantErr) {
-				t.Fatalf("ParseInput() error=%v, want %q", err, tc.wantErr)
 			}
 		})
 	}

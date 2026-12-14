@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/fatih/color"
+
 	"github.com/olekukonko/tablewriter"
 	"github.com/olekukonko/tablewriter/renderer"
 	"github.com/olekukonko/tablewriter/tw"
@@ -30,28 +31,6 @@ func TestColorizedBasicTable(t *testing.T) {
 └───────┴─────┴──────────┘
 `
 	visualCheck(t, "ColorizedBasicTable", buf.String(), expected)
-}
-
-func TestColorizedNoBorders(t *testing.T) {
-	var buf bytes.Buffer
-	table := tablewriter.NewTable(&buf,
-		tablewriter.WithRenderer(renderer.NewColorized(renderer.ColorizedConfig{
-			Borders: tw.Border{Left: tw.Off, Right: tw.Off, Top: tw.Off, Bottom: tw.Off},
-		})),
-	)
-	table.Header([]string{"Name", "Age", "City"})
-	table.Append([]string{"Alice", "25", "New York"})
-	table.Append([]string{"Bob", "30", "Boston"})
-	table.Render()
-
-	// Expected colors: Headers (white/bold on black), Rows (cyan on black), Separators (white on black)
-	expected := `
- NAME  │ AGE │   CITY   
-───────┼─────┼──────────
- Alice │ 25  │ New York 
- Bob   │ 30  │ Boston   
-`
-	visualCheck(t, "ColorizedNoBorders", buf.String(), expected)
 }
 
 func TestColorizedCustomColors(t *testing.T) {
@@ -110,6 +89,41 @@ func TestColorizedCustomColors(t *testing.T) {
 	}
 }
 
+func TestColorizedHorizontalMerge(t *testing.T) {
+	var buf bytes.Buffer
+	c := tablewriter.Config{
+		Header: tw.CellConfig{
+			Merging: tw.CellMerging{
+				Mode: tw.MergeHorizontal,
+			},
+		},
+		Row: tw.CellConfig{
+			Merging: tw.CellMerging{
+				Mode: tw.MergeHorizontal,
+			},
+		},
+	}
+	table := tablewriter.NewTable(&buf,
+		tablewriter.WithConfig(c),
+		tablewriter.WithRenderer(renderer.NewColorized()),
+	)
+	table.Header([]string{"Merged", "Merged", "Normal"})
+	table.Append([]string{"Same", "Same", "Unique"})
+	table.Render()
+
+	// Expected colors: Headers (white/bold on black), Rows (cyan on black), Borders/Separators (white on black)
+	expected := `
+        ┌─────────────────┬────────┐
+        │     MERGED      │ NORMAL │
+        ├─────────────────┼────────┤
+        │ Same            │ Unique │
+        └─────────────────┴────────┘
+`
+	if !visualCheck(t, "ColorizedHorizontalMerge", buf.String(), expected) {
+		t.Error(table.Debug())
+	}
+}
+
 func TestColorizedLongValues(t *testing.T) {
 	var buf bytes.Buffer
 	c := tablewriter.Config{
@@ -144,37 +158,24 @@ func TestColorizedLongValues(t *testing.T) {
 	visualCheck(t, "ColorizedLongValues", buf.String(), expected)
 }
 
-func TestColorizedHorizontalMerge(t *testing.T) {
+func TestColorizedNoBorders(t *testing.T) {
 	var buf bytes.Buffer
-	c := tablewriter.Config{
-		Header: tw.CellConfig{
-			Merging: tw.CellMerging{
-				Mode: tw.MergeHorizontal,
-			},
-		},
-		Row: tw.CellConfig{
-			Merging: tw.CellMerging{
-				Mode: tw.MergeHorizontal,
-			},
-		},
-	}
 	table := tablewriter.NewTable(&buf,
-		tablewriter.WithConfig(c),
-		tablewriter.WithRenderer(renderer.NewColorized()),
+		tablewriter.WithRenderer(renderer.NewColorized(renderer.ColorizedConfig{
+			Borders: tw.Border{Left: tw.Off, Right: tw.Off, Top: tw.Off, Bottom: tw.Off},
+		})),
 	)
-	table.Header([]string{"Merged", "Merged", "Normal"})
-	table.Append([]string{"Same", "Same", "Unique"})
+	table.Header([]string{"Name", "Age", "City"})
+	table.Append([]string{"Alice", "25", "New York"})
+	table.Append([]string{"Bob", "30", "Boston"})
 	table.Render()
 
-	// Expected colors: Headers (white/bold on black), Rows (cyan on black), Borders/Separators (white on black)
+	// Expected colors: Headers (white/bold on black), Rows (cyan on black), Separators (white on black)
 	expected := `
-        ┌─────────────────┬────────┐
-        │     MERGED      │ NORMAL │
-        ├─────────────────┼────────┤
-        │ Same            │ Unique │
-        └─────────────────┴────────┘
+ NAME  │ AGE │   CITY   
+───────┼─────┼──────────
+ Alice │ 25  │ New York 
+ Bob   │ 30  │ Boston   
 `
-	if !visualCheck(t, "ColorizedHorizontalMerge", buf.String(), expected) {
-		t.Error(table.Debug())
-	}
+	visualCheck(t, "ColorizedNoBorders", buf.String(), expected)
 }

@@ -13,9 +13,78 @@ import (
 	"time"
 
 	"github.com/olekukonko/ll"
+
 	"github.com/olekukonko/tablewriter/pkg/twcache"
 	"github.com/olekukonko/tablewriter/tw"
 )
+
+type recordingStringerCache struct {
+	twcache.Cache[reflect.Type, reflect.Value]
+	adds, purges int
+}
+
+func (c *recordingStringerCache) Add(k reflect.Type, v reflect.Value) bool {
+	c.adds++
+	return c.Cache.Add(k, v)
+}
+
+func (c *recordingStringerCache) Purge() {
+	c.purges++
+	c.Cache.Purge()
+}
+
+type pointerFormatter struct{ text string }
+
+func (f *pointerFormatter) Format() string { return f.text }
+
+// Helper to get a fresh default CellConfig for a section.
+// This uses the defaultConfig() function from the tablewriter package.
+func getTestSectionDefaultConfig(section string) tw.CellConfig {
+	fullDefaultCfg := defaultConfig()
+	switch section {
+	case "header":
+		return fullDefaultCfg.Header
+	case "row":
+		return fullDefaultCfg.Row
+	case "footer":
+		return fullDefaultCfg.Footer
+	default:
+		return fullDefaultCfg.Row
+	}
+}
+
+// TestAppendNilStringerAndFormatterCells checks that nil entries and nil
+// pointers in []fmt.Stringer and []tw.Formatter rows render as empty cells,
+// like they do in []any rows, instead of panicking.
+func TestAppendNilStringerAndFormatterCells(t *testing.T) {
+	date := time.Date(2024, 1, 2, 3, 4, 5, 0, time.UTC)
+	var nilTime *time.Time
+	var nilFormatter *pointerFormatter
+	tests := []struct {
+		name  string
+		input any
+		want  []string
+	}{
+		{"stringer slice", []fmt.Stringer{date, nilTime, nil}, []string{date.String(), "", ""}},
+		{"formatter slice", []tw.Formatter{&pointerFormatter{"x"}, nilFormatter, nil}, []string{"x", "", ""}},
+		{"single nil stringer", nilTime, []string{""}},
+		{"single nil formatter", nilFormatter, []string{""}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			table := NewTable(&bytes.Buffer{})
+			if err := table.Append(tt.input); err != nil {
+				t.Fatalf("Append failed: %v", err)
+			}
+			if !reflect.DeepEqual(table.rows[0], tt.want) {
+				t.Errorf("cells = %q, want %q", table.rows[0], tt.want)
+			}
+			if err := table.Render(); err != nil {
+				t.Fatalf("Render failed: %v", err)
+			}
+		})
+	}
+}
 
 // TestBuildPaddingLineContents tests the buildPaddingLineContents function with various configurations.
 // It verifies padding line construction with different widths and merge states.
@@ -106,190 +175,6 @@ func TestCalculateContentMaxWidth(t *testing.T) {
 			t.Errorf("Expected width 0, got %d", got)
 		}
 	})
-}
-
-// TestCallStringer tests the convertToStringer function with caching enabled and disabled.
-// It verifies stringer invocation and cache behavior for custom types.
-func TestCallStringer(t *testing.T) {
-	table := &Table{
-		logger:        ll.New("test").Disable(),
-		stringer:      func(s interface{}) []string { return []string{fmt.Sprintf("%v", s)} },
-		stringerCache: twcache.NewLRU[reflect.Type, reflect.Value](tw.DefaultCacheStringCapacity),
-	}
-	input := struct{ Name string }{Name: "test"}
-	cells, err := table.convertToStringer(input)
-	if err != nil {
-		t.Errorf("convertToStringer failed: %v", err)
-	}
-	if len(cells) != 1 || cells[0] != "{test}" {
-		t.Errorf("convertToStringer returned unexpected cells: %v", cells)
-	}
-
-	// Test cache hit
-	cells, err = table.convertToStringer(input)
-	if err != nil {
-		t.Errorf("convertToStringer failed on cache hit: %v", err)
-	}
-	if len(cells) != 1 || cells[0] != "{test}" {
-		t.Errorf("convertToStringer returned unexpected cells on cache hit: %v", cells)
-	}
-
-	// Test disabled cache
-	cells, err = table.convertToStringer(input)
-	if err != nil {
-		t.Errorf("convertToStringer failed without cache: %v", err)
-	}
-	if len(cells) != 1 || cells[0] != "{test}" {
-		t.Errorf("convertToStringer returned unexpected cells without cache: %v", cells)
-	}
-}
-
-// TestCallStringerConcurrent tests the convertToStringer function under concurrent access.
-// It verifies thread-safety of the stringer cache with multiple goroutines.
-func TestStringerCacheOnlyWithStringer(t *testing.T) {
-	table := NewTable(&bytes.Buffer{})
-	if table.stringerCache != nil {
-		t.Error("expected no stringer cache for a table without a stringer")
-	}
-	table.Reset()
-	if table.stringerCache != nil {
-		t.Error("expected no stringer cache after Reset for a table without a stringer")
-	}
-
-	table = NewTable(&bytes.Buffer{}, WithStringer(func(v int) []string { return []string{fmt.Sprint(v)} }))
-	if table.stringerCache == nil {
-		t.Error("expected a stringer cache for a table with a stringer")
-	}
-	table.stringerCache = nil
-	table.Reset()
-	if table.stringerCache == nil {
-		t.Error("expected Reset to create a stringer cache for a table with a stringer")
-	}
-}
-
-type recordingStringerCache struct {
-	twcache.Cache[reflect.Type, reflect.Value]
-	adds, purges int
-}
-
-func (c *recordingStringerCache) Add(k reflect.Type, v reflect.Value) bool {
-	c.adds++
-	return c.Cache.Add(k, v)
-}
-
-func (c *recordingStringerCache) Purge() {
-	c.purges++
-	c.Cache.Purge()
-}
-
-func TestStringerCacheOptionsAcrossReset(t *testing.T) {
-	type rec struct{ N string }
-	stringer := WithStringer(func(v rec) []string { return []string{"S:" + v.N} })
-	render := func(t *testing.T, table *Table, buf *bytes.Buffer) {
-		t.Helper()
-		buf.Reset()
-		if err := table.Append(rec{"a"}); err != nil {
-			t.Fatal(err)
-		}
-		if err := table.Render(); err != nil {
-			t.Fatal(err)
-		}
-		if !bytes.Contains(buf.Bytes(), []byte("S:a")) {
-			t.Errorf("expected the stringer output, got %q", buf.String())
-		}
-	}
-
-	t.Run("WithStringerCache without stringer", func(t *testing.T) {
-		table := NewTable(&bytes.Buffer{}, WithStringerCache())
-		cache := table.stringerCache
-		if cache == nil {
-			t.Fatal("expected WithStringerCache to create a cache")
-		}
-		cache.Add(reflect.TypeOf(0), reflect.Value{})
-		table.Reset()
-		if table.stringerCache != cache {
-			t.Error("expected Reset to keep the cache")
-		}
-		if _, ok := table.stringerCache.Get(reflect.TypeOf(0)); ok {
-			t.Error("expected Reset to purge the cache")
-		}
-	})
-
-	t.Run("WithStringerCache with stringer", func(t *testing.T) {
-		var buf bytes.Buffer
-		table := NewTable(&buf, stringer, WithStringerCache())
-		render(t, table, &buf)
-		table.Reset()
-		if table.stringerCache == nil {
-			t.Error("expected a cache after Reset")
-		}
-		render(t, table, &buf)
-	})
-
-	t.Run("WithStringerCacheCustom", func(t *testing.T) {
-		var buf bytes.Buffer
-		custom := &recordingStringerCache{Cache: twcache.NewLRU[reflect.Type, reflect.Value](8)}
-		table := NewTable(&buf, stringer, WithStringerCacheCustom(custom))
-		render(t, table, &buf)
-		table.Reset()
-		if table.stringerCache != custom {
-			t.Error("expected Reset to keep the custom cache")
-		}
-		if custom.purges != 1 {
-			t.Errorf("expected Reset to purge the custom cache once, got %d", custom.purges)
-		}
-		render(t, table, &buf)
-		if custom.adds != 2 {
-			t.Errorf("expected the stringer to use the custom cache, got %d adds", custom.adds)
-		}
-	})
-
-	t.Run("WithStringerCacheCustom nil with stringer", func(t *testing.T) {
-		var buf bytes.Buffer
-		table := NewTable(&buf, stringer, WithStringerCacheCustom(nil))
-		if table.stringerCache != nil {
-			t.Fatal("expected WithStringerCacheCustom(nil) to disable the cache")
-		}
-		render(t, table, &buf)
-		table.Reset()
-		if table.stringerCache == nil {
-			t.Error("expected Reset to create the default cache for a table with a stringer")
-		}
-		render(t, table, &buf)
-	})
-
-	t.Run("WithStringerCacheCustom nil without stringer", func(t *testing.T) {
-		table := NewTable(&bytes.Buffer{}, WithStringerCacheCustom(nil))
-		table.Reset()
-		if table.stringerCache != nil {
-			t.Error("expected no cache after Reset for a table without a stringer")
-		}
-	})
-}
-
-func TestCallStringerConcurrent(t *testing.T) {
-	table := &Table{
-		logger:        ll.New("test").Disable(),
-		stringer:      func(s interface{}) []string { return []string{fmt.Sprintf("%v", s)} },
-		stringerCache: twcache.NewLRU[reflect.Type, reflect.Value](tw.DefaultCacheStringCapacity),
-	}
-	var wg sync.WaitGroup
-	for i := 0; i < 100; i++ {
-		wg.Add(1)
-		go func(i int) {
-			defer wg.Done()
-			input := struct{ ID int }{ID: i}
-			cells, err := table.convertToStringer(input)
-			if err != nil {
-				t.Errorf("convertToStringer failed for ID %d: %v", i, err)
-			}
-			expected := fmt.Sprintf("{%d}", i)
-			if len(cells) != 1 || cells[0] != expected {
-				t.Errorf("convertToStringer returned unexpected cells for ID %d: got %v, want [%s]", i, cells, expected)
-			}
-		}(i)
-	}
-	wg.Wait()
 }
 
 // TestCallbacks tests the CellCallbacks functionality with the hybrid configuration approach.
@@ -388,6 +273,67 @@ func TestCallbacks(t *testing.T) {
 	}
 }
 
+// TestCallStringer tests the convertToStringer function with caching enabled and disabled.
+// It verifies stringer invocation and cache behavior for custom types.
+func TestCallStringer(t *testing.T) {
+	table := &Table{
+		logger:        ll.New("test").Disable(),
+		stringer:      func(s interface{}) []string { return []string{fmt.Sprintf("%v", s)} },
+		stringerCache: twcache.NewLRU[reflect.Type, reflect.Value](tw.DefaultCacheStringCapacity),
+	}
+	input := struct{ Name string }{Name: "test"}
+	cells, err := table.convertToStringer(input)
+	if err != nil {
+		t.Errorf("convertToStringer failed: %v", err)
+	}
+	if len(cells) != 1 || cells[0] != "{test}" {
+		t.Errorf("convertToStringer returned unexpected cells: %v", cells)
+	}
+
+	// Test cache hit
+	cells, err = table.convertToStringer(input)
+	if err != nil {
+		t.Errorf("convertToStringer failed on cache hit: %v", err)
+	}
+	if len(cells) != 1 || cells[0] != "{test}" {
+		t.Errorf("convertToStringer returned unexpected cells on cache hit: %v", cells)
+	}
+
+	// Test disabled cache
+	cells, err = table.convertToStringer(input)
+	if err != nil {
+		t.Errorf("convertToStringer failed without cache: %v", err)
+	}
+	if len(cells) != 1 || cells[0] != "{test}" {
+		t.Errorf("convertToStringer returned unexpected cells without cache: %v", cells)
+	}
+}
+
+func TestCallStringerConcurrent(t *testing.T) {
+	table := &Table{
+		logger:        ll.New("test").Disable(),
+		stringer:      func(s interface{}) []string { return []string{fmt.Sprintf("%v", s)} },
+		stringerCache: twcache.NewLRU[reflect.Type, reflect.Value](tw.DefaultCacheStringCapacity),
+	}
+	var wg sync.WaitGroup
+	for i := 0; i < 100; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			input := struct{ ID int }{ID: i}
+			cells, err := table.convertToStringer(input)
+			if err != nil {
+				t.Errorf("convertToStringer failed for ID %d: %v", i, err)
+			}
+			expected := fmt.Sprintf("{%d}", i)
+			if len(cells) != 1 || cells[0] != expected {
+				t.Errorf("convertToStringer returned unexpected cells for ID %d: got %v, want [%s]", i, cells, expected)
+			}
+		}(i)
+	}
+	wg.Wait()
+}
+
 // TestConvertToString tests the convertToString function with various input types.
 // It verifies correct string conversion for nil, strings, SQL null types, and errors.
 func TestConvertToString(t *testing.T) {
@@ -467,19 +413,60 @@ func TestEnsureStreamWidthsCalculated(t *testing.T) {
 	})
 }
 
-// Helper to get a fresh default CellConfig for a section.
-// This uses the defaultConfig() function from the tablewriter package.
-func getTestSectionDefaultConfig(section string) tw.CellConfig {
-	fullDefaultCfg := defaultConfig()
-	switch section {
-	case "header":
-		return fullDefaultCfg.Header
-	case "row":
-		return fullDefaultCfg.Row
-	case "footer":
-		return fullDefaultCfg.Footer
-	default:
-		return fullDefaultCfg.Row
+func TestExtractFieldsAndValuesFromStruct_NilPointer(t *testing.T) {
+	tbl := NewTable(nil)
+	type S struct{ A string }
+
+	var nilPtr *S
+	headers, values := tbl.extractFieldsAndValuesFromStruct(nilPtr)
+	if headers != nil || values != nil {
+		t.Errorf("expected nil, nil for a nil pointer, got headers=%#v values=%#v", headers, values)
+	}
+}
+
+func TestExtractFieldsAndValuesFromStruct_NonStruct(t *testing.T) {
+	tbl := NewTable(nil)
+	headers, values := tbl.extractFieldsAndValuesFromStruct(42)
+	if headers != nil || values != nil {
+		t.Errorf("expected nil, nil for a non-struct input, got headers=%#v values=%#v", headers, values)
+	}
+}
+
+func TestHeaderAutoFormatKeepsPunctuationTogether(t *testing.T) {
+	tests := []struct {
+		header string
+		want   string
+	}{
+		{"Size (MB)", "SIZE (MB)"},
+		{"Price ($)", "PRICE ($)"},
+		{"e-mail", "E-MAIL"},
+		{"Last-Seen", "LAST-SEEN"},
+		{"CPU %", "CPU %"},
+		{"user.name", "USER NAME"},
+		{"userName", "USER NAME"},
+		{"user_name", "USER NAME"},
+		{"First Name", "FIRST NAME"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.header, func(t *testing.T) {
+			var buf bytes.Buffer
+			table := NewTable(&buf, WithConfig(Config{Header: tw.CellConfig{
+				Formatting: tw.CellFormatting{AutoFormat: tw.On},
+			}}))
+			table.Header(tt.header)
+			table.Append("x")
+			if err := table.Render(); err != nil {
+				t.Fatalf("Render failed: %v", err)
+			}
+			lines := strings.Split(buf.String(), "\n")
+			if len(lines) < 2 {
+				t.Fatalf("unexpected output: %q", buf.String())
+			}
+			got := strings.TrimSpace(strings.Trim(lines[1], "│"))
+			if got != tt.want {
+				t.Errorf("header %q rendered as %q, want %q", tt.header, got, tt.want)
+			}
+		})
 	}
 }
 
@@ -883,23 +870,112 @@ func TestSetTwColumnAlignmentUnknownPositionIsNoop(t *testing.T) {
 	}
 }
 
-func TestExtractFieldsAndValuesFromStruct_NilPointer(t *testing.T) {
-	tbl := NewTable(nil)
-	type S struct{ A string }
+// TestCallStringerConcurrent tests the convertToStringer function under concurrent access.
+// It verifies thread-safety of the stringer cache with multiple goroutines.
+func TestStringerCacheOnlyWithStringer(t *testing.T) {
+	table := NewTable(&bytes.Buffer{})
+	if table.stringerCache != nil {
+		t.Error("expected no stringer cache for a table without a stringer")
+	}
+	table.Reset()
+	if table.stringerCache != nil {
+		t.Error("expected no stringer cache after Reset for a table without a stringer")
+	}
 
-	var nilPtr *S
-	headers, values := tbl.extractFieldsAndValuesFromStruct(nilPtr)
-	if headers != nil || values != nil {
-		t.Errorf("expected nil, nil for a nil pointer, got headers=%#v values=%#v", headers, values)
+	table = NewTable(&bytes.Buffer{}, WithStringer(func(v int) []string { return []string{fmt.Sprint(v)} }))
+	if table.stringerCache == nil {
+		t.Error("expected a stringer cache for a table with a stringer")
+	}
+	table.stringerCache = nil
+	table.Reset()
+	if table.stringerCache == nil {
+		t.Error("expected Reset to create a stringer cache for a table with a stringer")
 	}
 }
 
-func TestExtractFieldsAndValuesFromStruct_NonStruct(t *testing.T) {
-	tbl := NewTable(nil)
-	headers, values := tbl.extractFieldsAndValuesFromStruct(42)
-	if headers != nil || values != nil {
-		t.Errorf("expected nil, nil for a non-struct input, got headers=%#v values=%#v", headers, values)
+func TestStringerCacheOptionsAcrossReset(t *testing.T) {
+	type rec struct{ N string }
+	stringer := WithStringer(func(v rec) []string { return []string{"S:" + v.N} })
+	render := func(t *testing.T, table *Table, buf *bytes.Buffer) {
+		t.Helper()
+		buf.Reset()
+		if err := table.Append(rec{"a"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := table.Render(); err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Contains(buf.Bytes(), []byte("S:a")) {
+			t.Errorf("expected the stringer output, got %q", buf.String())
+		}
 	}
+
+	t.Run("WithStringerCache without stringer", func(t *testing.T) {
+		table := NewTable(&bytes.Buffer{}, WithStringerCache())
+		cache := table.stringerCache
+		if cache == nil {
+			t.Fatal("expected WithStringerCache to create a cache")
+		}
+		cache.Add(reflect.TypeOf(0), reflect.Value{})
+		table.Reset()
+		if table.stringerCache != cache {
+			t.Error("expected Reset to keep the cache")
+		}
+		if _, ok := table.stringerCache.Get(reflect.TypeOf(0)); ok {
+			t.Error("expected Reset to purge the cache")
+		}
+	})
+
+	t.Run("WithStringerCache with stringer", func(t *testing.T) {
+		var buf bytes.Buffer
+		table := NewTable(&buf, stringer, WithStringerCache())
+		render(t, table, &buf)
+		table.Reset()
+		if table.stringerCache == nil {
+			t.Error("expected a cache after Reset")
+		}
+		render(t, table, &buf)
+	})
+
+	t.Run("WithStringerCacheCustom", func(t *testing.T) {
+		var buf bytes.Buffer
+		custom := &recordingStringerCache{Cache: twcache.NewLRU[reflect.Type, reflect.Value](8)}
+		table := NewTable(&buf, stringer, WithStringerCacheCustom(custom))
+		render(t, table, &buf)
+		table.Reset()
+		if table.stringerCache != custom {
+			t.Error("expected Reset to keep the custom cache")
+		}
+		if custom.purges != 1 {
+			t.Errorf("expected Reset to purge the custom cache once, got %d", custom.purges)
+		}
+		render(t, table, &buf)
+		if custom.adds != 2 {
+			t.Errorf("expected the stringer to use the custom cache, got %d adds", custom.adds)
+		}
+	})
+
+	t.Run("WithStringerCacheCustom nil with stringer", func(t *testing.T) {
+		var buf bytes.Buffer
+		table := NewTable(&buf, stringer, WithStringerCacheCustom(nil))
+		if table.stringerCache != nil {
+			t.Fatal("expected WithStringerCacheCustom(nil) to disable the cache")
+		}
+		render(t, table, &buf)
+		table.Reset()
+		if table.stringerCache == nil {
+			t.Error("expected Reset to create the default cache for a table with a stringer")
+		}
+		render(t, table, &buf)
+	})
+
+	t.Run("WithStringerCacheCustom nil without stringer", func(t *testing.T) {
+		table := NewTable(&bytes.Buffer{}, WithStringerCacheCustom(nil))
+		table.Reset()
+		if table.stringerCache != nil {
+			t.Error("expected no cache after Reset for a table without a stringer")
+		}
+	})
 }
 
 func TestTwTagBareKeyPartIsIgnored(t *testing.T) {
@@ -952,80 +1028,5 @@ func TestTwTagWrapAllModes(t *testing.T) {
 		if got := tbl.config.Row.Formatting.AutoWrap; got != c.want {
 			t.Errorf("wrap=%s: AutoWrap = %v, want %v", c.token, got, c.want)
 		}
-	}
-}
-
-func TestHeaderAutoFormatKeepsPunctuationTogether(t *testing.T) {
-	tests := []struct {
-		header string
-		want   string
-	}{
-		{"Size (MB)", "SIZE (MB)"},
-		{"Price ($)", "PRICE ($)"},
-		{"e-mail", "E-MAIL"},
-		{"Last-Seen", "LAST-SEEN"},
-		{"CPU %", "CPU %"},
-		{"user.name", "USER NAME"},
-		{"userName", "USER NAME"},
-		{"user_name", "USER NAME"},
-		{"First Name", "FIRST NAME"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.header, func(t *testing.T) {
-			var buf bytes.Buffer
-			table := NewTable(&buf, WithConfig(Config{Header: tw.CellConfig{
-				Formatting: tw.CellFormatting{AutoFormat: tw.On},
-			}}))
-			table.Header(tt.header)
-			table.Append("x")
-			if err := table.Render(); err != nil {
-				t.Fatalf("Render failed: %v", err)
-			}
-			lines := strings.Split(buf.String(), "\n")
-			if len(lines) < 2 {
-				t.Fatalf("unexpected output: %q", buf.String())
-			}
-			got := strings.TrimSpace(strings.Trim(lines[1], "│"))
-			if got != tt.want {
-				t.Errorf("header %q rendered as %q, want %q", tt.header, got, tt.want)
-			}
-		})
-	}
-}
-
-type pointerFormatter struct{ text string }
-
-func (f *pointerFormatter) Format() string { return f.text }
-
-// TestAppendNilStringerAndFormatterCells checks that nil entries and nil
-// pointers in []fmt.Stringer and []tw.Formatter rows render as empty cells,
-// like they do in []any rows, instead of panicking.
-func TestAppendNilStringerAndFormatterCells(t *testing.T) {
-	date := time.Date(2024, 1, 2, 3, 4, 5, 0, time.UTC)
-	var nilTime *time.Time
-	var nilFormatter *pointerFormatter
-	tests := []struct {
-		name  string
-		input any
-		want  []string
-	}{
-		{"stringer slice", []fmt.Stringer{date, nilTime, nil}, []string{date.String(), "", ""}},
-		{"formatter slice", []tw.Formatter{&pointerFormatter{"x"}, nilFormatter, nil}, []string{"x", "", ""}},
-		{"single nil stringer", nilTime, []string{""}},
-		{"single nil formatter", nilFormatter, []string{""}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			table := NewTable(&bytes.Buffer{})
-			if err := table.Append(tt.input); err != nil {
-				t.Fatalf("Append failed: %v", err)
-			}
-			if !reflect.DeepEqual(table.rows[0], tt.want) {
-				t.Errorf("cells = %q, want %q", table.rows[0], tt.want)
-			}
-			if err := table.Render(); err != nil {
-				t.Fatalf("Render failed: %v", err)
-			}
-		})
 	}
 }

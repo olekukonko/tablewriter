@@ -5,6 +5,42 @@ import (
 	"testing"
 )
 
+func TestAutoUseEastAsian_Cache(t *testing.T) {
+	// This test verifies that the result is cached (sync.Once).
+	// Since 'eastAsianOnce' is private and global, we assume this is the
+	// first call in this process execution, OR we implicitly accept checking
+	// the behavior of the *existing* singleton state if unrelated tests ran before.
+
+	// IMPORTANT: Because other tests might have run, we can't guarantee `eastAsianOnce`
+	// is fresh. This test is best effort to ensure stability.
+
+	// Snapshot Result
+	firstResult := EastAsianDetect()
+
+	// Change Environmental factors to the OPPOSITE of what triggered firstResult
+	if firstResult {
+		// If currently True (e.g. CJK), try to force False
+		os.Setenv(EnvLang, "en_US.UTF-8")
+		os.Setenv(EnvRuneWidthEastAsian, "0")
+	} else {
+		// If currently False, try to force True
+		os.Setenv(EnvLang, "zh_CN.UTF-8")
+		os.Setenv(EnvRuneWidthEastAsian, "1")
+	}
+	// Ensure we clean up
+	defer func() {
+		os.Unsetenv(EnvLang)
+		os.Unsetenv(EnvRuneWidthEastAsian)
+	}()
+
+	// Second call
+	secondResult := EastAsianDetect()
+
+	if firstResult != secondResult {
+		t.Errorf("EastAsianDetect() did not cache result. First=%v, Second=%v", firstResult, secondResult)
+	}
+}
+
 func TestDetectEastAsian_Logic(t *testing.T) {
 	// We cannot run this in parallel (t.Parallel()) because it modifies
 	// process-level environment variables and global state.
@@ -158,41 +194,5 @@ func TestDetectEastAsian_Logic(t *testing.T) {
 				t.Errorf("detectEastAsian() = %v, want %v\nEnv: %+v", got, tt.expected, tt.env)
 			}
 		})
-	}
-}
-
-func TestAutoUseEastAsian_Cache(t *testing.T) {
-	// This test verifies that the result is cached (sync.Once).
-	// Since 'eastAsianOnce' is private and global, we assume this is the
-	// first call in this process execution, OR we implicitly accept checking
-	// the behavior of the *existing* singleton state if unrelated tests ran before.
-
-	// IMPORTANT: Because other tests might have run, we can't guarantee `eastAsianOnce`
-	// is fresh. This test is best effort to ensure stability.
-
-	// Snapshot Result
-	firstResult := EastAsianDetect()
-
-	// Change Environmental factors to the OPPOSITE of what triggered firstResult
-	if firstResult {
-		// If currently True (e.g. CJK), try to force False
-		os.Setenv(EnvLang, "en_US.UTF-8")
-		os.Setenv(EnvRuneWidthEastAsian, "0")
-	} else {
-		// If currently False, try to force True
-		os.Setenv(EnvLang, "zh_CN.UTF-8")
-		os.Setenv(EnvRuneWidthEastAsian, "1")
-	}
-	// Ensure we clean up
-	defer func() {
-		os.Unsetenv(EnvLang)
-		os.Unsetenv(EnvRuneWidthEastAsian)
-	}()
-
-	// Second call
-	secondResult := EastAsianDetect()
-
-	if firstResult != secondResult {
-		t.Errorf("EastAsianDetect() did not cache result. First=%v, Second=%v", firstResult, secondResult)
 	}
 }

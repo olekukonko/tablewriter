@@ -13,6 +13,58 @@ const ansiReset = "\x1b[0m"
 
 var ansiSequenceFilter = twwidth.Filter()
 
+// BalanceWrappedLinks closes an open OSC 8 link at the end of a wrapped line
+// and reopens it on the next line.
+func BalanceWrappedLinks(lines []string) {
+	var open, end string
+	for i, line := range lines {
+		if open != "" {
+			lines[i] = open + line
+		}
+		if i == len(lines)-1 {
+			break
+		}
+		for _, seq := range ansiSequenceFilter.FindAllString(line, -1) {
+			payload, ok := strings.CutPrefix(seq, "\x1b]8;")
+			if !ok {
+				continue
+			}
+			_, uri, ok := strings.Cut(payload, ";")
+			if !ok {
+				continue
+			}
+			term := "\x1b\\"
+			if strings.HasSuffix(uri, "\x07") {
+				term = "\x07"
+			}
+			if uri == term { // An empty URI ends the link.
+				open = ""
+			} else {
+				open, end = seq, "\x1b]8;;"+term
+			}
+		}
+		if open != "" {
+			lines[i] += end
+		}
+	}
+}
+
+// BalanceWrappedSGR closes SGR sequences still active at the end of a wrapped
+// line and reopens them on the next line. The last line is left as written.
+func BalanceWrappedSGR(lines []string) {
+	var active []string
+	for i, line := range lines {
+		if len(active) > 0 {
+			lines[i] = strings.Join(active, "") + line
+		}
+		// Fold only the line as written so prepended sequences are not counted twice.
+		active = trackSGR(active, line)
+		if len(active) > 0 && i < len(lines)-1 {
+			lines[i] += ansiReset
+		}
+	}
+}
+
 // SplitLongWords breaks words wider than limit into space-separated pieces.
 // SGR sequences are closed at each break and reopened on the next piece so
 // colour does not bleed into padding or borders.
@@ -51,58 +103,6 @@ func SplitLongWords(s string, limit int) string {
 	}
 	flush(len(s))
 	return b.String()
-}
-
-// BalanceWrappedSGR closes SGR sequences still active at the end of a wrapped
-// line and reopens them on the next line. The last line is left as written.
-func BalanceWrappedSGR(lines []string) {
-	var active []string
-	for i, line := range lines {
-		if len(active) > 0 {
-			lines[i] = strings.Join(active, "") + line
-		}
-		// Fold only the line as written so prepended sequences are not counted twice.
-		active = trackSGR(active, line)
-		if len(active) > 0 && i < len(lines)-1 {
-			lines[i] += ansiReset
-		}
-	}
-}
-
-// BalanceWrappedLinks closes an open OSC 8 link at the end of a wrapped line
-// and reopens it on the next line.
-func BalanceWrappedLinks(lines []string) {
-	var open, end string
-	for i, line := range lines {
-		if open != "" {
-			lines[i] = open + line
-		}
-		if i == len(lines)-1 {
-			break
-		}
-		for _, seq := range ansiSequenceFilter.FindAllString(line, -1) {
-			payload, ok := strings.CutPrefix(seq, "\x1b]8;")
-			if !ok {
-				continue
-			}
-			_, uri, ok := strings.Cut(payload, ";")
-			if !ok {
-				continue
-			}
-			term := "\x1b\\"
-			if strings.HasSuffix(uri, "\x07") {
-				term = "\x07"
-			}
-			if uri == term { // An empty URI ends the link.
-				open = ""
-			} else {
-				open, end = seq, "\x1b]8;;"+term
-			}
-		}
-		if open != "" {
-			lines[i] += end
-		}
-	}
 }
 
 // trackSGR updates the active SGR sequence list for chunk. A reset clears it;

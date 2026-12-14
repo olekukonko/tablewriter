@@ -4,6 +4,7 @@ import (
 	"reflect"
 
 	"github.com/olekukonko/ll"
+
 	"github.com/olekukonko/tablewriter/pkg/twcache"
 	"github.com/olekukonko/tablewriter/pkg/twwidth"
 	"github.com/olekukonko/tablewriter/tw"
@@ -12,6 +13,19 @@ import (
 // Option defines a function type for configuring a Table instance.
 type Option func(target *Table)
 
+// WithAlignment sets the default column alignment for the header, rows, and footer.
+// Logs the change if debugging is enabled.
+func WithAlignment(alignment tw.Alignment) Option {
+	return func(target *Table) {
+		target.config.Header.Alignment.PerColumn = alignment
+		target.config.Row.Alignment.PerColumn = alignment
+		target.config.Footer.Alignment.PerColumn = alignment
+		if target.logger != nil {
+			target.logger.Debugf("Option: WithAlignment applied to Table: %+v", alignment)
+		}
+	}
+}
+
 // WithAutoHide enables or disables automatic hiding of columns with empty data rows.
 // Logs the change if debugging is enabled.
 func WithAutoHide(state tw.State) Option {
@@ -19,6 +33,17 @@ func WithAutoHide(state tw.State) Option {
 		target.config.Behavior.AutoHide = state
 		if target.logger != nil {
 			target.logger.Debugf("Option: WithAutoHide applied to Table: %v", state)
+		}
+	}
+}
+
+// WithBehavior applies a behavior configuration to the table.
+// Logs the change if debugging is enabled.
+func WithBehavior(behavior tw.Behavior) Option {
+	return func(target *Table) {
+		target.config.Behavior = behavior
+		if target.logger != nil {
+			target.logger.Debugf("Option: WithBehavior applied to Table: %+v", behavior)
 		}
 	}
 }
@@ -37,32 +62,6 @@ func WithColumnMax(width int) Option {
 	}
 }
 
-// WithMaxWidth sets a global maximum table width for the table.
-// Negative values are ignored, and the change is logged if debugging is enabled.
-func WithMaxWidth(width int) Option {
-	return func(target *Table) {
-		if width < 0 {
-			return
-		}
-		target.config.MaxWidth = width
-		if target.logger != nil {
-			target.logger.Debugf("Option: WithMaxWidth applied to Table: %v", width)
-		}
-	}
-}
-
-// WithWidths sets per-column widths for the table.
-// Negative widths are removed, and the change is logged if debugging is enabled.
-func WithWidths(width tw.CellWidth) Option {
-	return func(target *Table) {
-		width.PerColumn = sanitizeColumnWidths(width.PerColumn)
-		target.config.Widths = width
-		if target.logger != nil {
-			target.logger.Debugf("Option: WithColumnWidths applied to Table: %v", width)
-		}
-	}
-}
-
 // WithColumnWidths sets per-column widths for the table.
 // Negative widths are removed, and the change is logged if debugging is enabled.
 func WithColumnWidths(widths tw.Mapper[int, int]) Option {
@@ -74,23 +73,25 @@ func WithColumnWidths(widths tw.Mapper[int, int]) Option {
 	}
 }
 
-func sanitizeColumnWidths(widths tw.Mapper[int, int]) tw.Mapper[int, int] {
-	if widths == nil {
-		return nil
-	}
-	sanitized := widths.Clone()
-	for col, width := range sanitized {
-		if width < 0 {
-			sanitized.Delete(col)
-		}
-	}
-	return sanitized
-}
-
 // WithConfig applies a custom configuration to the table by merging it with the current configuration.
 func WithConfig(cfg Config) Option {
 	return func(target *Table) {
 		target.config = mergeConfig(target.config, cfg)
+	}
+}
+
+// WithCounters enables line counting by wrapping the table's writer.
+// If a custom counter (that implements tw.Counter) is provided, it will be used.
+// If the provided counter is nil, a default tw.LineCounter will be used.
+// The final count can be retrieved via the table.Lines() method after Render() is called.
+func WithCounters(counters ...tw.Counter) Option {
+	return func(target *Table) {
+		// Iterate through the provided counters and add any non-nil ones.
+		for _, c := range counters {
+			if c != nil {
+				target.counters = append(target.counters, c)
+			}
+		}
 	}
 }
 
@@ -102,21 +103,28 @@ func WithDebug(debug bool) Option {
 	}
 }
 
+// WithEastAsian configures the global East Asian width calculation setting.
+//   - state=tw.On: Enables East Asian width calculations. CJK and ambiguous characters
+//     are typically measured as double width.
+//   - state=tw.Off: Disables East Asian width calculations. Characters are generally
+//     measured as single width, subject to Unicode standards.
+//
+// This setting affects all subsequent display width calculations using the twdw package.
+func WithEastAsian(state tw.State) Option {
+	return func(target *Table) {
+		if state.Enabled() {
+			twwidth.SetEastAsian(true)
+		}
+		if state.Disabled() {
+			twwidth.SetEastAsian(false)
+		}
+	}
+}
+
 // WithFooter sets the table footers by calling the Footer method.
 func WithFooter(footers []string) Option {
 	return func(target *Table) {
 		target.Footer(footers)
-	}
-}
-
-// WithFooterConfig applies a full footer configuration to the table.
-// Logs the change if debugging is enabled.
-func WithFooterConfig(config tw.CellConfig) Option {
-	return func(target *Table) {
-		target.config.Footer = config
-		if target.logger != nil {
-			target.logger.Debug("Option: WithFooterConfig applied to Table.")
-		}
 	}
 }
 
@@ -131,17 +139,13 @@ func WithFooterAlignmentConfig(alignment tw.CellAlignment) Option {
 	}
 }
 
-// Deprecated: Use a ConfigBuilder with .Footer().CellMerging().WithMode(...) instead.
-// This option will be removed in a future version.
-func WithFooterMergeMode(mergeMode int) Option {
+// WithFooterAutoFormat enables or disables automatic formatting for footer cells.
+// Logs the change if debugging is enabled.
+func WithFooterAutoFormat(state tw.State) Option {
 	return func(target *Table) {
-		if mergeMode < tw.MergeNone || mergeMode > tw.MergeHierarchical {
-			return
-		}
-		target.config.Footer.Merging.Mode = mergeMode
-		target.config.Footer.Formatting.MergeMode = mergeMode
+		target.config.Footer.Formatting.AutoFormat = state
 		if target.logger != nil {
-			target.logger.Debugf("Option: WithFooterMergeMode applied to Table: %v", mergeMode)
+			target.logger.Debugf("Option: WithFooterAutoFormat applied to Table: %v", state)
 		}
 	}
 }
@@ -160,17 +164,6 @@ func WithFooterAutoWrap(wrap int) Option {
 	}
 }
 
-// WithFooterFilter sets the filter configuration for footer cells.
-// Logs the change if debugging is enabled.
-func WithFooterFilter(filter tw.CellFilter) Option {
-	return func(target *Table) {
-		target.config.Footer.Filter = filter
-		if target.logger != nil {
-			target.logger.Debug("Option: WithFooterFilter applied to Table.")
-		}
-	}
-}
-
 // WithFooterCallbacks sets the callback configuration for footer cells.
 // Logs the change if debugging is enabled.
 func WithFooterCallbacks(callbacks tw.CellCallbacks) Option {
@@ -182,13 +175,35 @@ func WithFooterCallbacks(callbacks tw.CellCallbacks) Option {
 	}
 }
 
-// WithFooterPaddingPerColumn sets per-column padding for footer cells.
+// WithFooterConfig applies a full footer configuration to the table.
 // Logs the change if debugging is enabled.
-func WithFooterPaddingPerColumn(padding []tw.Padding) Option {
+func WithFooterConfig(config tw.CellConfig) Option {
 	return func(target *Table) {
-		target.config.Footer.Padding.PerColumn = padding
+		target.config.Footer = config
 		if target.logger != nil {
-			target.logger.Debugf("Option: WithFooterPaddingPerColumn applied to Table: %+v", padding)
+			target.logger.Debug("Option: WithFooterConfig applied to Table.")
+		}
+	}
+}
+
+// WithFooterControl sets the control behavior for the table footer.
+// Logs the change if debugging is enabled.
+func WithFooterControl(control tw.Control) Option {
+	return func(target *Table) {
+		target.config.Behavior.Footer = control
+		if target.logger != nil {
+			target.logger.Debugf("Option: WithFooterControl applied to Table: %v", control)
+		}
+	}
+}
+
+// WithFooterFilter sets the filter configuration for footer cells.
+// Logs the change if debugging is enabled.
+func WithFooterFilter(filter tw.CellFilter) Option {
+	return func(target *Table) {
+		target.config.Footer.Filter = filter
+		if target.logger != nil {
+			target.logger.Debug("Option: WithFooterFilter applied to Table.")
 		}
 	}
 }
@@ -203,6 +218,17 @@ func WithFooterMaxWidth(maxWidth int) Option {
 		target.config.Footer.ColMaxWidths.Global = maxWidth
 		if target.logger != nil {
 			target.logger.Debugf("Option: WithFooterMaxWidth applied to Table: %v", maxWidth)
+		}
+	}
+}
+
+// WithFooterPaddingPerColumn sets per-column padding for footer cells.
+// Logs the change if debugging is enabled.
+func WithFooterPaddingPerColumn(padding []tw.Padding) Option {
+	return func(target *Table) {
+		target.config.Footer.Padding.PerColumn = padding
+		if target.logger != nil {
+			target.logger.Debugf("Option: WithFooterPaddingPerColumn applied to Table: %+v", padding)
 		}
 	}
 }
@@ -228,6 +254,28 @@ func WithHeaderAlignment(align tw.Align) Option {
 	}
 }
 
+// WithHeaderAlignmentConfig applies a header alignment configuration to the table.
+// Logs the change if debugging is enabled.
+func WithHeaderAlignmentConfig(alignment tw.CellAlignment) Option {
+	return func(target *Table) {
+		target.config.Header.Alignment = alignment
+		if target.logger != nil {
+			target.logger.Debugf("Option: WithHeaderAlignmentConfig applied to Table: %+v", alignment)
+		}
+	}
+}
+
+// WithHeaderAutoFormat enables or disables automatic formatting for header cells.
+// Logs the change if debugging is enabled.
+func WithHeaderAutoFormat(state tw.State) Option {
+	return func(target *Table) {
+		target.config.Header.Formatting.AutoFormat = state
+		if target.logger != nil {
+			target.logger.Debugf("Option: WithHeaderAutoFormat applied to Table: %v", state)
+		}
+	}
+}
+
 // WithHeaderAutoWrap sets the wrapping behavior for header cells.
 // Invalid wrap modes are ignored, and the change is logged if debugging is enabled.
 func WithHeaderAutoWrap(wrap int) Option {
@@ -238,32 +286,6 @@ func WithHeaderAutoWrap(wrap int) Option {
 		target.config.Header.Formatting.AutoWrap = wrap
 		if target.logger != nil {
 			target.logger.Debugf("Option: WithHeaderAutoWrap applied to Table: %v", wrap)
-		}
-	}
-}
-
-// Deprecated: Use a ConfigBuilder with .Header().CellMerging().WithMode(...) instead.
-// This option will be removed in a future version.
-func WithHeaderMergeMode(mergeMode int) Option {
-	return func(target *Table) {
-		if mergeMode < tw.MergeNone || mergeMode > tw.MergeHierarchical {
-			return
-		}
-		target.config.Header.Merging.Mode = mergeMode
-		target.config.Header.Formatting.MergeMode = mergeMode
-		if target.logger != nil {
-			target.logger.Debugf("Option: WithHeaderMergeMode applied to Table: %v", mergeMode)
-		}
-	}
-}
-
-// WithHeaderFilter sets the filter configuration for header cells.
-// Logs the change if debugging is enabled.
-func WithHeaderFilter(filter tw.CellFilter) Option {
-	return func(target *Table) {
-		target.config.Header.Filter = filter
-		if target.logger != nil {
-			target.logger.Debug("Option: WithHeaderFilter applied to Table.")
 		}
 	}
 }
@@ -279,13 +301,35 @@ func WithHeaderCallbacks(callbacks tw.CellCallbacks) Option {
 	}
 }
 
-// WithHeaderPaddingPerColumn sets per-column padding for header cells.
+// WithHeaderConfig applies a full header configuration to the table.
 // Logs the change if debugging is enabled.
-func WithHeaderPaddingPerColumn(padding []tw.Padding) Option {
+func WithHeaderConfig(config tw.CellConfig) Option {
 	return func(target *Table) {
-		target.config.Header.Padding.PerColumn = padding
+		target.config.Header = config
 		if target.logger != nil {
-			target.logger.Debugf("Option: WithHeaderPaddingPerColumn applied to Table: %+v", padding)
+			target.logger.Debug("Option: WithHeaderConfig applied to Table.")
+		}
+	}
+}
+
+// WithHeaderControl sets the control behavior for the table header.
+// Logs the change if debugging is enabled.
+func WithHeaderControl(control tw.Control) Option {
+	return func(target *Table) {
+		target.config.Behavior.Header = control
+		if target.logger != nil {
+			target.logger.Debugf("Option: WithHeaderControl applied to Table: %v", control)
+		}
+	}
+}
+
+// WithHeaderFilter sets the filter configuration for header cells.
+// Logs the change if debugging is enabled.
+func WithHeaderFilter(filter tw.CellFilter) Option {
+	return func(target *Table) {
+		target.config.Header.Filter = filter
+		if target.logger != nil {
+			target.logger.Debug("Option: WithHeaderFilter applied to Table.")
 		}
 	}
 }
@@ -304,6 +348,103 @@ func WithHeaderMaxWidth(maxWidth int) Option {
 	}
 }
 
+// WithHeaderPaddingPerColumn sets per-column padding for header cells.
+// Logs the change if debugging is enabled.
+func WithHeaderPaddingPerColumn(padding []tw.Padding) Option {
+	return func(target *Table) {
+		target.config.Header.Padding.PerColumn = padding
+		if target.logger != nil {
+			target.logger.Debugf("Option: WithHeaderPaddingPerColumn applied to Table: %+v", padding)
+		}
+	}
+}
+
+// WithLineCounter enables the default line counter.
+// A new instance of tw.LineCounter is added to the table's list of counters.
+// The total count can be retrieved via the table.Lines() method after Render() is called.
+func WithLineCounter() Option {
+	return func(target *Table) {
+		// Important: Create a new instance so tables don't share counters.
+		target.counters = append(target.counters, &tw.LineCounter{})
+	}
+}
+
+// WithLogger sets a custom logger for the table and updates the renderer if present.
+// Logs the change if debugging is enabled.
+func WithLogger(logger *ll.Logger) Option {
+	return func(target *Table) {
+		target.logger = logger
+		if target.logger != nil {
+			target.logger.Debug("Option: WithLogger applied to Table.")
+			if target.renderer != nil {
+				target.renderer.Logger(target.logger)
+			}
+		}
+	}
+}
+
+// WithMaxWidth sets a global maximum table width for the table.
+// Negative values are ignored, and the change is logged if debugging is enabled.
+func WithMaxWidth(width int) Option {
+	return func(target *Table) {
+		if width < 0 {
+			return
+		}
+		target.config.MaxWidth = width
+		if target.logger != nil {
+			target.logger.Debugf("Option: WithMaxWidth applied to Table: %v", width)
+		}
+	}
+}
+
+// WithPadding sets the global padding for the header, rows, and footer.
+// Logs the change if debugging is enabled.
+func WithPadding(padding tw.Padding) Option {
+	return func(target *Table) {
+		target.config.Header.Padding.Global = padding
+		target.config.Row.Padding.Global = padding
+		target.config.Footer.Padding.Global = padding
+		if target.logger != nil {
+			target.logger.Debugf("Option: WithPadding applied to Table: %+v", padding)
+		}
+	}
+}
+
+// WithRenderer sets a custom renderer for the table and attaches the logger if present.
+// Logs the change if debugging is enabled.
+func WithRenderer(f tw.Renderer) Option {
+	return func(target *Table) {
+		target.renderer = f
+		if target.logger != nil {
+			target.logger.Debugf("Option: WithRenderer applied to Table: %T", f)
+			f.Logger(target.logger)
+		}
+	}
+}
+
+// WithRendition allows updating the active renderer's rendition configuration
+// by merging the provided rendition.
+// If the renderer does not implement tw.Renditioning, a warning is logged.
+// Logs the change if debugging is enabled.
+func WithRendition(rendition tw.Rendition) Option {
+	return func(target *Table) {
+		if target.renderer == nil {
+			if target.logger != nil {
+				target.logger.Warn("Option: WithRendition: No renderer set on table.")
+			}
+			return
+		}
+		if ru, ok := target.renderer.(tw.Renditioning); ok {
+			ru.Rendition(rendition)
+			if target.logger != nil {
+				target.logger.Debugf("Option: WithRendition: Applied to renderer via Renditioning.SetRendition(): %+v", rendition)
+			}
+		} else if target.logger != nil {
+			target.logger.Warnf("Option: WithRendition: Current renderer type %T does not implement tw.Renditioning. Rendition may not be applied as expected.", target.renderer)
+		}
+	}
+}
+
 // WithRowAlignment sets the text alignment for row cells.
 // Invalid alignments are ignored, and the change is logged if debugging is enabled.
 func WithRowAlignment(align tw.Align) Option {
@@ -314,6 +455,28 @@ func WithRowAlignment(align tw.Align) Option {
 		target.config.Row.Alignment.Global = align
 		if target.logger != nil {
 			target.logger.Debugf("Option: WithRowAlignment applied to Table: %v", align)
+		}
+	}
+}
+
+// WithRowAlignmentConfig applies a row alignment configuration to the table.
+// Logs the change if debugging is enabled.
+func WithRowAlignmentConfig(alignment tw.CellAlignment) Option {
+	return func(target *Table) {
+		target.config.Row.Alignment = alignment
+		if target.logger != nil {
+			target.logger.Debugf("Option: WithRowAlignmentConfig applied to Table: %+v", alignment)
+		}
+	}
+}
+
+// WithRowAutoFormat enables or disables automatic formatting for row cells.
+// Logs the change if debugging is enabled.
+func WithRowAutoFormat(state tw.State) Option {
+	return func(target *Table) {
+		target.config.Row.Formatting.AutoFormat = state
+		if target.logger != nil {
+			target.logger.Debugf("Option: WithRowAutoFormat applied to Table: %v", state)
 		}
 	}
 }
@@ -332,32 +495,6 @@ func WithRowAutoWrap(wrap int) Option {
 	}
 }
 
-// Deprecated: Use a ConfigBuilder with .Row().CellMerging().WithMode(...) instead.
-// This option will be removed in a future version.
-func WithRowMergeMode(mergeMode int) Option {
-	return func(target *Table) {
-		if mergeMode < tw.MergeNone || mergeMode > tw.MergeHierarchical {
-			return
-		}
-		target.config.Row.Merging.Mode = mergeMode
-		target.config.Row.Formatting.MergeMode = mergeMode
-		if target.logger != nil {
-			target.logger.Debugf("Option: WithRowMergeMode applied to Table: %v", mergeMode)
-		}
-	}
-}
-
-// WithRowFilter sets the filter configuration for row cells.
-// Logs the change if debugging is enabled.
-func WithRowFilter(filter tw.CellFilter) Option {
-	return func(target *Table) {
-		target.config.Row.Filter = filter
-		if target.logger != nil {
-			target.logger.Debug("Option: WithRowFilter applied to Table.")
-		}
-	}
-}
-
 // WithRowCallbacks sets the callback configuration for row cells.
 // Logs the change if debugging is enabled.
 func WithRowCallbacks(callbacks tw.CellCallbacks) Option {
@@ -365,65 +502,6 @@ func WithRowCallbacks(callbacks tw.CellCallbacks) Option {
 		target.config.Row.Callbacks = callbacks
 		if target.logger != nil {
 			target.logger.Debug("Option: WithRowCallbacks applied to Table.")
-		}
-	}
-}
-
-// WithRowPaddingPerColumn sets per-column padding for row cells.
-// Logs the change if debugging is enabled.
-func WithRowPaddingPerColumn(padding []tw.Padding) Option {
-	return func(target *Table) {
-		target.config.Row.Padding.PerColumn = padding
-		if target.logger != nil {
-			target.logger.Debugf("Option: WithRowPaddingPerColumn applied to Table: %+v", padding)
-		}
-	}
-}
-
-// WithHeaderAlignmentConfig applies a header alignment configuration to the table.
-// Logs the change if debugging is enabled.
-func WithHeaderAlignmentConfig(alignment tw.CellAlignment) Option {
-	return func(target *Table) {
-		target.config.Header.Alignment = alignment
-		if target.logger != nil {
-			target.logger.Debugf("Option: WithHeaderAlignmentConfig applied to Table: %+v", alignment)
-		}
-	}
-}
-
-// WithHeaderConfig applies a full header configuration to the table.
-// Logs the change if debugging is enabled.
-func WithHeaderConfig(config tw.CellConfig) Option {
-	return func(target *Table) {
-		target.config.Header = config
-		if target.logger != nil {
-			target.logger.Debug("Option: WithHeaderConfig applied to Table.")
-		}
-	}
-}
-
-// WithLogger sets a custom logger for the table and updates the renderer if present.
-// Logs the change if debugging is enabled.
-func WithLogger(logger *ll.Logger) Option {
-	return func(target *Table) {
-		target.logger = logger
-		if target.logger != nil {
-			target.logger.Debug("Option: WithLogger applied to Table.")
-			if target.renderer != nil {
-				target.renderer.Logger(target.logger)
-			}
-		}
-	}
-}
-
-// WithRenderer sets a custom renderer for the table and attaches the logger if present.
-// Logs the change if debugging is enabled.
-func WithRenderer(f tw.Renderer) Option {
-	return func(target *Table) {
-		target.renderer = f
-		if target.logger != nil {
-			target.logger.Debugf("Option: WithRenderer applied to Table: %T", f)
-			f.Logger(target.logger)
 		}
 	}
 }
@@ -439,13 +517,13 @@ func WithRowConfig(config tw.CellConfig) Option {
 	}
 }
 
-// WithRowAlignmentConfig applies a row alignment configuration to the table.
+// WithRowFilter sets the filter configuration for row cells.
 // Logs the change if debugging is enabled.
-func WithRowAlignmentConfig(alignment tw.CellAlignment) Option {
+func WithRowFilter(filter tw.CellFilter) Option {
 	return func(target *Table) {
-		target.config.Row.Alignment = alignment
+		target.config.Row.Filter = filter
 		if target.logger != nil {
-			target.logger.Debugf("Option: WithRowAlignmentConfig applied to Table: %+v", alignment)
+			target.logger.Debug("Option: WithRowFilter applied to Table.")
 		}
 	}
 }
@@ -460,6 +538,17 @@ func WithRowMaxWidth(maxWidth int) Option {
 		target.config.Row.ColMaxWidths.Global = maxWidth
 		if target.logger != nil {
 			target.logger.Debugf("Option: WithRowMaxWidth applied to Table: %v", maxWidth)
+		}
+	}
+}
+
+// WithRowPaddingPerColumn sets per-column padding for row cells.
+// Logs the change if debugging is enabled.
+func WithRowPaddingPerColumn(padding []tw.Padding) Option {
+	return func(target *Table) {
+		target.config.Row.Padding.PerColumn = padding
+		if target.logger != nil {
+			target.logger.Debugf("Option: WithRowPaddingPerColumn applied to Table: %+v", padding)
 		}
 	}
 }
@@ -530,6 +619,24 @@ func WithStringerCacheCustom(cache twcache.Cache[reflect.Type, reflect.Value]) O
 	}
 }
 
+// WithSymbols sets the symbols used for drawing table borders and separators.
+// The symbols are applied to the table's renderer configuration, if a renderer is set.
+// If no renderer is set (target.renderer is nil), this option has no effect. .
+func WithSymbols(symbols tw.Symbols) Option {
+	return WithRendition(tw.Rendition{Symbols: symbols})
+}
+
+// WithTrimLine sets whether empty visual lines within a cell are trimmed.
+// Logs the change if debugging is enabled.
+func WithTrimLine(state tw.State) Option {
+	return func(target *Table) {
+		target.config.Behavior.TrimLine = state
+		if target.logger != nil {
+			target.logger.Debugf("Option: WithTrimLine applied to Table: %v", state)
+		}
+	}
+}
+
 // WithTrimSpace sets whether leading and trailing spaces are automatically trimmed.
 // Logs the change if debugging is enabled.
 func WithTrimSpace(state tw.State) Option {
@@ -552,178 +659,72 @@ func WithTrimTab(state tw.State) Option {
 	}
 }
 
-// WithTrimLine sets whether empty visual lines within a cell are trimmed.
-// Logs the change if debugging is enabled.
-func WithTrimLine(state tw.State) Option {
+// WithWidths sets per-column widths for the table.
+// Negative widths are removed, and the change is logged if debugging is enabled.
+func WithWidths(width tw.CellWidth) Option {
 	return func(target *Table) {
-		target.config.Behavior.TrimLine = state
+		width.PerColumn = sanitizeColumnWidths(width.PerColumn)
+		target.config.Widths = width
 		if target.logger != nil {
-			target.logger.Debugf("Option: WithTrimLine applied to Table: %v", state)
+			target.logger.Debugf("Option: WithColumnWidths applied to Table: %v", width)
 		}
 	}
 }
 
-// WithHeaderAutoFormat enables or disables automatic formatting for header cells.
-// Logs the change if debugging is enabled.
-func WithHeaderAutoFormat(state tw.State) Option {
-	return func(target *Table) {
-		target.config.Header.Formatting.AutoFormat = state
-		if target.logger != nil {
-			target.logger.Debugf("Option: WithHeaderAutoFormat applied to Table: %v", state)
+func sanitizeColumnWidths(widths tw.Mapper[int, int]) tw.Mapper[int, int] {
+	if widths == nil {
+		return nil
+	}
+	sanitized := widths.Clone()
+	for col, width := range sanitized {
+		if width < 0 {
+			sanitized.Delete(col)
 		}
 	}
+	return sanitized
 }
 
-// WithFooterAutoFormat enables or disables automatic formatting for footer cells.
-// Logs the change if debugging is enabled.
-func WithFooterAutoFormat(state tw.State) Option {
+// Deprecated: Use a ConfigBuilder with .Footer().CellMerging().WithMode(...) instead.
+// This option will be removed in a future version.
+func WithFooterMergeMode(mergeMode int) Option {
 	return func(target *Table) {
-		target.config.Footer.Formatting.AutoFormat = state
-		if target.logger != nil {
-			target.logger.Debugf("Option: WithFooterAutoFormat applied to Table: %v", state)
-		}
-	}
-}
-
-// WithRowAutoFormat enables or disables automatic formatting for row cells.
-// Logs the change if debugging is enabled.
-func WithRowAutoFormat(state tw.State) Option {
-	return func(target *Table) {
-		target.config.Row.Formatting.AutoFormat = state
-		if target.logger != nil {
-			target.logger.Debugf("Option: WithRowAutoFormat applied to Table: %v", state)
-		}
-	}
-}
-
-// WithHeaderControl sets the control behavior for the table header.
-// Logs the change if debugging is enabled.
-func WithHeaderControl(control tw.Control) Option {
-	return func(target *Table) {
-		target.config.Behavior.Header = control
-		if target.logger != nil {
-			target.logger.Debugf("Option: WithHeaderControl applied to Table: %v", control)
-		}
-	}
-}
-
-// WithFooterControl sets the control behavior for the table footer.
-// Logs the change if debugging is enabled.
-func WithFooterControl(control tw.Control) Option {
-	return func(target *Table) {
-		target.config.Behavior.Footer = control
-		if target.logger != nil {
-			target.logger.Debugf("Option: WithFooterControl applied to Table: %v", control)
-		}
-	}
-}
-
-// WithAlignment sets the default column alignment for the header, rows, and footer.
-// Logs the change if debugging is enabled.
-func WithAlignment(alignment tw.Alignment) Option {
-	return func(target *Table) {
-		target.config.Header.Alignment.PerColumn = alignment
-		target.config.Row.Alignment.PerColumn = alignment
-		target.config.Footer.Alignment.PerColumn = alignment
-		if target.logger != nil {
-			target.logger.Debugf("Option: WithAlignment applied to Table: %+v", alignment)
-		}
-	}
-}
-
-// WithBehavior applies a behavior configuration to the table.
-// Logs the change if debugging is enabled.
-func WithBehavior(behavior tw.Behavior) Option {
-	return func(target *Table) {
-		target.config.Behavior = behavior
-		if target.logger != nil {
-			target.logger.Debugf("Option: WithBehavior applied to Table: %+v", behavior)
-		}
-	}
-}
-
-// WithPadding sets the global padding for the header, rows, and footer.
-// Logs the change if debugging is enabled.
-func WithPadding(padding tw.Padding) Option {
-	return func(target *Table) {
-		target.config.Header.Padding.Global = padding
-		target.config.Row.Padding.Global = padding
-		target.config.Footer.Padding.Global = padding
-		if target.logger != nil {
-			target.logger.Debugf("Option: WithPadding applied to Table: %+v", padding)
-		}
-	}
-}
-
-// WithRendition allows updating the active renderer's rendition configuration
-// by merging the provided rendition.
-// If the renderer does not implement tw.Renditioning, a warning is logged.
-// Logs the change if debugging is enabled.
-func WithRendition(rendition tw.Rendition) Option {
-	return func(target *Table) {
-		if target.renderer == nil {
-			if target.logger != nil {
-				target.logger.Warn("Option: WithRendition: No renderer set on table.")
-			}
+		if mergeMode < tw.MergeNone || mergeMode > tw.MergeHierarchical {
 			return
 		}
-		if ru, ok := target.renderer.(tw.Renditioning); ok {
-			ru.Rendition(rendition)
-			if target.logger != nil {
-				target.logger.Debugf("Option: WithRendition: Applied to renderer via Renditioning.SetRendition(): %+v", rendition)
-			}
-		} else if target.logger != nil {
-			target.logger.Warnf("Option: WithRendition: Current renderer type %T does not implement tw.Renditioning. Rendition may not be applied as expected.", target.renderer)
+		target.config.Footer.Merging.Mode = mergeMode
+		target.config.Footer.Formatting.MergeMode = mergeMode
+		if target.logger != nil {
+			target.logger.Debugf("Option: WithFooterMergeMode applied to Table: %v", mergeMode)
 		}
 	}
 }
 
-// WithEastAsian configures the global East Asian width calculation setting.
-//   - state=tw.On: Enables East Asian width calculations. CJK and ambiguous characters
-//     are typically measured as double width.
-//   - state=tw.Off: Disables East Asian width calculations. Characters are generally
-//     measured as single width, subject to Unicode standards.
-//
-// This setting affects all subsequent display width calculations using the twdw package.
-func WithEastAsian(state tw.State) Option {
+// Deprecated: Use a ConfigBuilder with .Header().CellMerging().WithMode(...) instead.
+// This option will be removed in a future version.
+func WithHeaderMergeMode(mergeMode int) Option {
 	return func(target *Table) {
-		if state.Enabled() {
-			twwidth.SetEastAsian(true)
+		if mergeMode < tw.MergeNone || mergeMode > tw.MergeHierarchical {
+			return
 		}
-		if state.Disabled() {
-			twwidth.SetEastAsian(false)
+		target.config.Header.Merging.Mode = mergeMode
+		target.config.Header.Formatting.MergeMode = mergeMode
+		if target.logger != nil {
+			target.logger.Debugf("Option: WithHeaderMergeMode applied to Table: %v", mergeMode)
 		}
 	}
 }
 
-// WithSymbols sets the symbols used for drawing table borders and separators.
-// The symbols are applied to the table's renderer configuration, if a renderer is set.
-// If no renderer is set (target.renderer is nil), this option has no effect. .
-func WithSymbols(symbols tw.Symbols) Option {
-	return WithRendition(tw.Rendition{Symbols: symbols})
-}
-
-// WithCounters enables line counting by wrapping the table's writer.
-// If a custom counter (that implements tw.Counter) is provided, it will be used.
-// If the provided counter is nil, a default tw.LineCounter will be used.
-// The final count can be retrieved via the table.Lines() method after Render() is called.
-func WithCounters(counters ...tw.Counter) Option {
+// Deprecated: Use a ConfigBuilder with .Row().CellMerging().WithMode(...) instead.
+// This option will be removed in a future version.
+func WithRowMergeMode(mergeMode int) Option {
 	return func(target *Table) {
-		// Iterate through the provided counters and add any non-nil ones.
-		for _, c := range counters {
-			if c != nil {
-				target.counters = append(target.counters, c)
-			}
+		if mergeMode < tw.MergeNone || mergeMode > tw.MergeHierarchical {
+			return
 		}
-	}
-}
-
-// WithLineCounter enables the default line counter.
-// A new instance of tw.LineCounter is added to the table's list of counters.
-// The total count can be retrieved via the table.Lines() method after Render() is called.
-func WithLineCounter() Option {
-	return func(target *Table) {
-		// Important: Create a new instance so tables don't share counters.
-		target.counters = append(target.counters, &tw.LineCounter{})
+		target.config.Row.Merging.Mode = mergeMode
+		target.config.Row.Formatting.MergeMode = mergeMode
+		if target.logger != nil {
+			target.logger.Debugf("Option: WithRowMergeMode applied to Table: %v", mergeMode)
+		}
 	}
 }

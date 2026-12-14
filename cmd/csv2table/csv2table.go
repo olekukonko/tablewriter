@@ -17,22 +17,22 @@ import (
 )
 
 var (
-	fileName      = flag.String("f", "", "Set CSV file path (e.g., sample.csv). If empty and -p is not set, STDIN is used.")
-	delimiter     = flag.String("d", ",", "Set CSV delimiter (e.g., \",\" \"|\" \"\\t\"). For tab, use actual tab or '\\t'.")
-	header        = flag.Bool("h", true, "Treat the first row as a header.")
-	align         = flag.String("a", "none", "Set global cell alignment (none|left|right|center). 'none' uses renderer defaults.")
-	pipe          = flag.Bool("p", false, "Read CSV data from STDIN (standard input). Overrides -f if both are set.")
-	border        = flag.Bool("b", true, "Enable/disable table borders and lines (overall structure).")
-	streaming     = flag.Bool("s", false, "Enable streaming mode (processes row-by-row). Might not support all features like AutoHide.")
-	rendererType  = flag.String("renderer", "blueprint", "Set table renderer (blueprint|colorized|markdown|html|svg|ocean).")
-	symbolStyle   = flag.String("symbols", "light", "Set border symbol style (light|ascii|heavy|double|rounded|markdown|graphical|dotted|arrow|starry|hearts|tech|nature|artistic|8-bit|chaos|dots|blocks|zen|none).")
-	rowAutoWrap   = flag.String("wrap", "normal", "Set row auto-wrap mode (normal|truncate|break|none).")
-	inferColumns  = flag.Bool("infer", true, "Attempt to infer and normalize column counts if CSV rows are ragged. If false, CSV parsing errors on mismatched columns will halt.")
-	tableMaxWidth = flag.Int("maxwidth", 0, "Set maximum table width in characters (0 for auto based on 90% terminal width or content).")
-	debug         = flag.Bool("debug", false, "Enable debug logging for tablewriter operations.")
-
+	align        = flag.String("a", "none", "Set global cell alignment (none|left|right|center). 'none' uses renderer defaults.")
+	border       = flag.Bool("b", true, "Enable/disable table borders and lines (overall structure).")
+	debug        = flag.Bool("debug", false, "Enable debug logging for tablewriter operations.")
+	delimiter    = flag.String("d", ",", "Set CSV delimiter (e.g., \",\" \"|\" \"\\t\"). For tab, use actual tab or '\\t'.")
+	fileName     = flag.String("f", "", "Set CSV file path (e.g., sample.csv). If empty and -p is not set, STDIN is used.")
+	header       = flag.Bool("h", true, "Treat the first row as a header.")
+	inferColumns = flag.Bool("infer", true, "Attempt to infer and normalize column counts if CSV rows are ragged. If false, CSV parsing errors on mismatched columns will halt.")
 	// add namespace
-	logger = ll.Namespace("csv2table").Handler(lh.NewColorizedHandler(os.Stdout))
+	logger       = ll.Namespace("csv2table").Handler(lh.NewColorizedHandler(os.Stdout))
+	pipe         = flag.Bool("p", false, "Read CSV data from STDIN (standard input). Overrides -f if both are set.")
+	rendererType = flag.String("renderer", "blueprint", "Set table renderer (blueprint|colorized|markdown|html|svg|ocean).")
+	rowAutoWrap  = flag.String("wrap", "normal", "Set row auto-wrap mode (normal|truncate|break|none).")
+	streaming    = flag.Bool("s", false, "Enable streaming mode (processes row-by-row). Might not support all features like AutoHide.")
+	symbolStyle  = flag.String("symbols", "light", "Set border symbol style (light|ascii|heavy|double|rounded|markdown|graphical|dotted|arrow|starry|hearts|tech|nature|artistic|8-bit|chaos|dots|blocks|zen|none).")
+
+	tableMaxWidth = flag.Int("maxwidth", 0, "Set maximum table width in characters (0 for auto based on 90% terminal width or content).")
 )
 
 func main() {
@@ -40,59 +40,6 @@ func main() {
 		fmt.Fprintln(os.Stderr, "csv2table:", err)
 		os.Exit(1)
 	}
-}
-
-func run() error {
-	flag.Usage = func() {
-		fmt.Fprintf(os.Stderr, "Usage: %s [options] [file]\n", os.Args[0])
-		fmt.Fprintf(os.Stderr, "Reads CSV data from a file or STDIN and renders it as a formatted table.\n\n")
-		fmt.Fprintf(os.Stderr, "If [file] is provided, it overrides the -f flag.\n")
-		fmt.Fprintf(os.Stderr, "If no [file] and no -f is provided, and -p is not set, STDIN is used.\n\n")
-		fmt.Fprintf(os.Stderr, "Options:\n")
-		flag.PrintDefaults()
-	}
-	flag.Parse()
-
-	// Handle non-flag filename argument
-	if flag.NArg() > 0 {
-		*fileName = flag.Arg(0)
-		logger.Infof("Using filename from argument: %s", *fileName)
-	}
-
-	// Determine input source
-	var inputReader io.Reader
-	var err error
-
-	if *pipe {
-		logger.Info("Reading CSV from STDIN (pipe mode).")
-		inputReader = os.Stdin
-	} else if *fileName != "" {
-		logger.Infof("Reading CSV from file: %s", *fileName)
-		file, errFile := os.Open(*fileName)
-		if errFile != nil {
-			return fmt.Errorf("failed to open file: %w", errFile)
-		}
-		defer file.Close()
-		inputReader = file
-	} else {
-		logger.Info("No file specified and pipe mode not active. Reading CSV from STDIN.")
-		inputReader = os.Stdin
-	}
-
-	// Leading newline for cleaner output, unless it's HTML/SVG etc.
-	if !command.IsGraphicalRenderer(*rendererType) {
-		fmt.Println()
-	}
-
-	err = process(inputReader)
-	if err != nil {
-		return err
-	}
-
-	if !command.IsGraphicalRenderer(*rendererType) {
-		fmt.Println() // Trailing newline
-	}
-	return nil
 }
 
 func process(r io.Reader) error {
@@ -238,6 +185,59 @@ func process(r io.Reader) error {
 		if err := table.Render(); err != nil {
 			return fmt.Errorf("error rendering batch table: %w", err)
 		}
+	}
+	return nil
+}
+
+func run() error {
+	flag.Usage = func() {
+		fmt.Fprintf(os.Stderr, "Usage: %s [options] [file]\n", os.Args[0])
+		fmt.Fprintf(os.Stderr, "Reads CSV data from a file or STDIN and renders it as a formatted table.\n\n")
+		fmt.Fprintf(os.Stderr, "If [file] is provided, it overrides the -f flag.\n")
+		fmt.Fprintf(os.Stderr, "If no [file] and no -f is provided, and -p is not set, STDIN is used.\n\n")
+		fmt.Fprintf(os.Stderr, "Options:\n")
+		flag.PrintDefaults()
+	}
+	flag.Parse()
+
+	// Handle non-flag filename argument
+	if flag.NArg() > 0 {
+		*fileName = flag.Arg(0)
+		logger.Infof("Using filename from argument: %s", *fileName)
+	}
+
+	// Determine input source
+	var inputReader io.Reader
+	var err error
+
+	if *pipe {
+		logger.Info("Reading CSV from STDIN (pipe mode).")
+		inputReader = os.Stdin
+	} else if *fileName != "" {
+		logger.Infof("Reading CSV from file: %s", *fileName)
+		file, errFile := os.Open(*fileName)
+		if errFile != nil {
+			return fmt.Errorf("failed to open file: %w", errFile)
+		}
+		defer file.Close()
+		inputReader = file
+	} else {
+		logger.Info("No file specified and pipe mode not active. Reading CSV from STDIN.")
+		inputReader = os.Stdin
+	}
+
+	// Leading newline for cleaner output, unless it's HTML/SVG etc.
+	if !command.IsGraphicalRenderer(*rendererType) {
+		fmt.Println()
+	}
+
+	err = process(inputReader)
+	if err != nil {
+		return err
+	}
+
+	if !command.IsGraphicalRenderer(*rendererType) {
+		fmt.Println() // Trailing newline
 	}
 	return nil
 }
