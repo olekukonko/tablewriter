@@ -287,6 +287,82 @@ func TestWrapNormalSplitColoredWordStaysBalanced(t *testing.T) {
 	}
 }
 
+// Regression Test
+// #380 balanced SGR only when WrapNormal split a single word wider than the
+// column. Word-boundary wraps, WrapBreak, and explicit newlines inside a
+// colour span were left unbalanced, so the colour bled into the padding and
+// neighbouring cells, and continuation lines lost it.
+func TestWrapNormalAndBreakKeepSGRBalanced(t *testing.T) {
+	const (
+		open  = "\x1b[31m"
+		reset = "\x1b[0m"
+	)
+	for _, tt := range []struct {
+		name     string
+		wrap     int
+		maxWidth int
+		content  string
+		pieces   []string
+	}{
+		{
+			"WrapNormal word boundary",
+			tw.WrapNormal,
+			12,
+			open + "first second third" + reset + " tail",
+			[]string{"first", "second", "third"},
+		},
+		{
+			"WrapBreak long word",
+			tw.WrapBreak,
+			12,
+			open + "ABCDEFGHIJKLMNOPQRST" + reset,
+			[]string{"ABCDEFG", "HIJKLMN", "OPQRST"},
+		},
+		{
+			"explicit newlines",
+			tw.WrapNormal,
+			0,
+			open + "alpha beta\ngamma delta\nepsilon zeta" + reset,
+			[]string{"alpha", "gamma", "epsilon"},
+		},
+		{
+			"explicit newlines without wrapping",
+			tw.WrapNone,
+			0,
+			open + "alpha beta\ngamma delta\nepsilon zeta" + reset,
+			[]string{"alpha", "gamma", "epsilon"},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			table := tablewriter.NewTable(&buf,
+				tablewriter.WithConfig(tablewriter.Config{
+					MaxWidth: tt.maxWidth,
+					Row:      tw.CellConfig{Formatting: tw.CellFormatting{AutoWrap: tt.wrap}},
+				}),
+			)
+			if err := table.Append([]string{tt.content}); err != nil {
+				t.Fatal(err)
+			}
+			if err := table.Render(); err != nil {
+				t.Fatalf("render failed: %v", err)
+			}
+			out := buf.String()
+			for i, line := range strings.Split(out, "\n") {
+				if strings.Count(line, open) != strings.Count(line, reset) {
+					t.Errorf("line %d has unbalanced SGR sequences: %q", i, line)
+				}
+			}
+			// Every wrapped piece must keep the colour.
+			for _, want := range tt.pieces {
+				if !strings.Contains(out, open+want) {
+					t.Errorf("piece %q lost the red SGR sequence: %q", want, out)
+				}
+			}
+		})
+	}
+}
+
 func TestWrapNormalKeepsHyperlinksInsideCells(t *testing.T) {
 	for _, tt := range []struct {
 		name, term, text string

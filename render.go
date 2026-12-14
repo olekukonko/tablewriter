@@ -230,6 +230,28 @@ func trackSGR(active []string, chunk string) []string {
 	return active
 }
 
+// balanceWrappedSGR ends the SGR sequences still in effect at the end of a
+// wrapped line before the padding and border, then reopens them on the next
+// line, so a colour opened on one line neither bleeds into the border nor is
+// lost on the continuation lines. It mirrors balanceWrappedLinks for SGR
+// sequences and reuses trackSGR, so a line splitLongWords already balanced
+// is left untouched. The last line is left as written: an SGR sequence the
+// cell itself never closes is the caller's, not the wrapper's.
+func balanceWrappedSGR(lines []string) {
+	var active []string
+	for i, line := range lines {
+		if len(active) > 0 {
+			lines[i] = strings.Join(active, "") + line
+		}
+		// Fold only the line as written, not the sequences just prepended,
+		// or they would be counted twice.
+		active = trackSGR(active, line)
+		if len(active) > 0 && i < len(lines)-1 {
+			lines[i] += ansiReset
+		}
+	}
+}
+
 // balanceWrappedLinks ends an OSC 8 link before the padding and border,
 // then reopens it on the next line with its original parameters and URI.
 func balanceWrappedLinks(lines []string) {
@@ -392,6 +414,10 @@ func (t *Table) prepareContent(cells []string, config tw.CellConfig, resolvedWid
 				finalLinesForCell = append(finalLinesForCell, line)
 			}
 		}
+
+		// Balance SGR sequences across every physical line of the cell, whether
+		// the break came from wrapping or from a newline in the cell itself.
+		balanceWrappedSGR(finalLinesForCell)
 
 		for len(result) < len(finalLinesForCell) {
 			newRow := make([]string, effectiveNumCols)
