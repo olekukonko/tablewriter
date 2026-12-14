@@ -723,12 +723,9 @@ func main() {
 package main
 
 import (
-	"fmt" // Added for FormattableEntry example
 	"github.com/olekukonko/tablewriter"
-	"github.com/olekukonko/tablewriter/renderer" // Import renderer
 	"github.com/olekukonko/tablewriter/tw"
 	"os"
-	"strings" // Added for Formatter example
 )
 
 func main() {
@@ -860,9 +857,7 @@ func main() {
 package main
 
 import (
-	"fmt"
 	"github.com/olekukonko/tablewriter"
-	"github.com/olekukonko/tablewriter/tw" // For tw.Formatter
 	"os"
 	"strings"
 )
@@ -951,7 +946,6 @@ package main
 import (
 	"fmt"
 	"github.com/olekukonko/tablewriter"
-	"github.com/olekukonko/tablewriter/tw" // For tw.Formatter
 	"log"
 	"os"
 )
@@ -1065,7 +1059,6 @@ package main
 import (
 	"fmt"
 	"github.com/olekukonko/tablewriter"
-	"github.com/olekukonko/tablewriter/tw" // For tw.Formatter
 	"os"
 )
 
@@ -2409,7 +2402,6 @@ package main
 
 import (
 	"github.com/olekukonko/tablewriter"
-	"github.com/olekukonko/tablewriter/tw" // For tw.CellConfig etc.
 	"os"
 	"strings"
 )
@@ -2432,8 +2424,12 @@ func main() {
 
 	// Global filter example (applied to all cells in the Row section)
 	cfgGlobalFilter := tablewriter.NewConfigBuilder()
-	cfgGlobalFilter.Row().Filter().WithGlobal(func(s string) string {
-		return "[" + s + "]" // Wrap all row cells in brackets
+	cfgGlobalFilter.Row().Filter().WithGlobal(func(cells []string) []string {
+		out := make([]string, len(cells))
+		for i, s := range cells {
+			out[i] = "[" + s + "]" // Wrap all row cells in brackets
+		}
+		return out
 	})
 	tableGlobalFilter := tablewriter.NewTable(os.Stdout, tablewriter.WithConfig(cfgGlobalFilter.Build()))
 	tableGlobalFilter.Header("Item", "Count")
@@ -2454,11 +2450,11 @@ func main() {
 
 **Output (Global Filter):**
 ```
-┌───────┬─────────┐
-│ ITEM  │  COUNT  │
-├───────┼─────────┤
-│[Apple]│ [5]     │
-└───────┴─────────┘
+┌─────────┬───────┐
+│  ITEM   │ COUNT │
+├─────────┼───────┤
+│ [Apple] │ [5]   │
+└─────────┴───────┘
 ```
 
 **Key Changes**:
@@ -2513,13 +2509,22 @@ package main
 import (
 	"fmt"
 	"github.com/olekukonko/tablewriter"
-	"github.com/olekukonko/tablewriter/tw" // For tw.Formatter
 	"os"
 	"strings" // For Person example
 )
 
 // Example 1: Using WithStringer for general conversion
 type CustomInt int
+
+// Example 3: Using tw.Formatter for types
+type Product struct {
+	Name  string
+	Price float64
+}
+
+func (p Product) Format() string { // Implements tw.Formatter
+	return fmt.Sprintf("%s - $%.2f", p.Name, p.Price)
+}
 
 func main() {
 	// Table with a general stringer (func(any) []string)
@@ -2566,13 +2571,6 @@ func main() {
 
 	fmt.Println("\n--- Table with tw.Formatter ---")
 	// Example 3: Using tw.Formatter for types
-	type Product struct {
-		Name  string
-		Price float64
-	}
-	func (p Product) Format() string { // Implements tw.Formatter
-		return fmt.Sprintf("%s - $%.2f", p.Name, p.Price)
-	}
 	tableFormatter := tablewriter.NewTable(os.Stdout)
 	tableFormatter.Header("Product Details")
 	tableFormatter.Append(Product{"Laptop", 1200.99}) // Will use Format()
@@ -2582,12 +2580,12 @@ func main() {
 
 **Output (Stringer Examples):**
 ```
-┌─────────────────────┐
-│        DATA         │
-├─────────────────────┤
-│ Value: 123          │
+┌───────────────────────┐
+│         DATA          │
+├───────────────────────┤
+│ Value: 123            │
 │ CustomInt Value: 456! │
-└─────────────────────┘
+└───────────────────────┘
 
 --- Table with Type-Specific Stringer for Structs ---
 ┌─────────┬───────────┬──────────┐
@@ -2598,11 +2596,11 @@ func main() {
 └─────────┴───────────┴──────────┘
 
 --- Table with tw.Formatter ---
-┌─────────────────┐
-│ PRODUCT DETAILS │
-├─────────────────┤
-│ Laptop - $1200… │
-└─────────────────┘
+┌───────────────────┐
+│  PRODUCT DETAILS  │
+├───────────────────┤
+│ Laptop - $1200.99 │
+└───────────────────┘
 ```
 
 **Key Changes**:
@@ -3013,7 +3011,6 @@ package main
 
 import (
 	"github.com/olekukonko/tablewriter"
-	"github.com/olekukonko/tablewriter/tw" // For tw.State, tw.CellConfig etc.
 	"os"
 )
 
@@ -3084,6 +3081,7 @@ func main() {
 		tablewriter.WithConfig(
 			tablewriter.NewConfigBuilder().
 				Row().Formatting().WithMergeMode(tw.MergeVertical).Build(). // Enable Vertical Merge
+				Build().
 				Build(),
 		),
 	)
@@ -3103,13 +3101,12 @@ func main() {
 │ USER  │ PERMISSION │ TARGET │
 ├───────┼────────────┼────────┤
 │ Alice │ Read       │ FileA  │
-│       │            │        │
 │       ├────────────┤        │
 │       │ Write      │        │
 │       ├────────────┼────────┤
 │       │ Read       │ FileB  │
-├───────┼────────────┼────────┤
-│ Bob   │ Read       │ FileA  │
+├───────┤            ├────────┤
+│ Bob   │            │ FileA  │
 │       │            ├────────┤
 │       │            │ FileC  │
 └───────┴────────────┴────────┘
