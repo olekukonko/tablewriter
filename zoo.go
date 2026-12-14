@@ -1338,12 +1338,16 @@ func (t *Table) convertCellsToStrings(rowInput any, cellCfg tw.CellConfig) ([]st
 	case []tw.Formatter:
 		cells = make([]string, len(v))
 		for i, val := range v {
-			cells[i] = val.Format()
+			if !isNilValue(val) {
+				cells[i] = val.Format()
+			}
 		}
 	case []fmt.Stringer:
 		cells = make([]string, len(v))
 		for i, val := range v {
-			cells[i] = val.String()
+			if !isNilValue(val) {
+				cells[i] = val.String()
+			}
 		}
 
 	// Cases for single items that are NOT slices
@@ -1354,10 +1358,16 @@ func (t *Table) convertCellsToStrings(rowInput any, cellCfg tw.CellConfig) ([]st
 	// For this iteration, to match the described flow:
 	case tw.Formatter: // This handles a single Formatter item
 		t.logger.Debugf("convertCellsToStrings: Input is a single tw.Formatter. Using Format().")
-		cells = []string{v.Format()}
+		cells = []string{""}
+		if !isNilValue(v) {
+			cells[0] = v.Format()
+		}
 	case fmt.Stringer: // This handles a single Stringer item
 		t.logger.Debugf("convertCellsToStrings: Input is a single fmt.Stringer. Using String().")
-		cells = []string{v.String()}
+		cells = []string{""}
+		if !isNilValue(v) {
+			cells[0] = v.String()
+		}
 
 	default:
 		// If rowInput is not one of the recognized slice types above,
@@ -1593,6 +1603,17 @@ func horizontalWidth(state tw.MergeState) int {
 		return state.Horizontal.Span
 	}
 	return 1
+}
+
+// isNilValue reports whether v is nil or a nil pointer. Calling Format or
+// String on a nil pointer can panic (e.g. a nil *time.Time), so such cells are
+// rendered empty, as convertToString does.
+func isNilValue(v any) bool {
+	if v == nil {
+		return true
+	}
+	rv := reflect.ValueOf(v)
+	return rv.Kind() == reflect.Ptr && rv.IsNil()
 }
 
 // cellText returns the text of column col across the visual lines of a cell.
