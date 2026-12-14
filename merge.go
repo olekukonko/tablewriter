@@ -3,6 +3,7 @@ package tablewriter
 import (
 	"strings"
 
+	"github.com/olekukonko/ll"
 	"github.com/olekukonko/tablewriter/pkg/twwidth"
 	"github.com/olekukonko/tablewriter/tw"
 )
@@ -391,4 +392,301 @@ func cellText(lines [][]string, col int) string {
 		parts = parts[:len(parts)-1]
 	}
 	return strings.Join(parts, tw.NewLine)
+}
+
+// finalizeHierarchicalMergeBlock sets Span and End for hierarchical merges.
+// Parameters include ctx, mctx, col, startRow, and endRow.
+// No return value.
+func (t *Table) finalizeHierarchicalMergeBlock(ctx *renderContext, mctx *mergeContext, col, startRow, endRow int) {
+	if endRow < startRow {
+		ctx.logger.Debugf("Hierarchical merge FINALIZE WARNING: Invalid block col %d, start %d > end %d", col, startRow, endRow)
+		return
+	}
+	if startRow < 0 || endRow < 0 {
+		ctx.logger.Debugf("Hierarchical merge FINALIZE WARNING: Negative row indices col %d, start %d, end %d", col, startRow, endRow)
+		return
+	}
+	requiredLen := endRow + 1
+	if requiredLen > len(mctx.rowMerges) {
+		ctx.logger.Debugf("Hierarchical merge FINALIZE WARNING: rowMerges slice too short (len %d) for endRow %d", len(mctx.rowMerges), endRow)
+		return
+	}
+	if mctx.rowMerges[startRow] == nil {
+		mctx.rowMerges[startRow] = make(map[int]tw.MergeState)
+	}
+	if mctx.rowMerges[endRow] == nil {
+		mctx.rowMerges[endRow] = make(map[int]tw.MergeState)
+	}
+
+	finalSpan := (endRow - startRow) + 1
+	ctx.logger.Debugf("Finalizing H-merge block: col=%d, startRow=%d, endRow=%d, span=%d", col, startRow, endRow, finalSpan)
+
+	startState := mctx.rowMerges[startRow][col]
+	if startState.Hierarchical.Present && startState.Hierarchical.Start {
+		startState.Hierarchical.Span = finalSpan
+		startState.Hierarchical.End = finalSpan == 1
+		mctx.rowMerges[startRow][col] = startState
+		ctx.logger.Debugf(" -> Updated start state: %+v", startState.Hierarchical)
+	} else {
+		ctx.logger.Debugf("Hierarchical merge FINALIZE WARNING: col %d, startRow %d was not marked as Present/Start? Current state: %+v. Attempting recovery.", col, startRow, startState.Hierarchical)
+		startState.Hierarchical.Present = true
+		startState.Hierarchical.Start = true
+		startState.Hierarchical.Span = finalSpan
+		startState.Hierarchical.End = finalSpan == 1
+		mctx.rowMerges[startRow][col] = startState
+	}
+
+	if endRow > startRow {
+		endState := mctx.rowMerges[endRow][col]
+		if endState.Hierarchical.Present && !endState.Hierarchical.Start {
+			endState.Hierarchical.End = true
+			endState.Hierarchical.Span = finalSpan
+			mctx.rowMerges[endRow][col] = endState
+			ctx.logger.Debugf(" -> Updated end state: %+v", endState.Hierarchical)
+		} else {
+			ctx.logger.Debugf("Hierarchical merge FINALIZE WARNING: col %d, endRow %d was not marked as Present/Continuation? Current state: %+v. Attempting recovery.", col, endRow, endState.Hierarchical)
+			endState.Hierarchical.Present = true
+			endState.Hierarchical.Start = false
+			endState.Hierarchical.End = true
+			endState.Hierarchical.Span = finalSpan
+			mctx.rowMerges[endRow][col] = endState
+		}
+	} else {
+		ctx.logger.Debugf(" -> Span is 1, startRow is also endRow.")
+	}
+}
+
+// prepareFooter processes footer content and applies merges.
+// Parameters ctx and mctx hold rendering and merge state.
+// No return value.
+func (t *Table) prepareFooter(ctx *renderContext, mctx *mergeContext) {
+	if len(t.rawFooters) == 0 {
+		ctx.logger.Debugf("Skipping footer preparation - no footer data")
+		if ctx.widths[tw.Footer] == nil {
+			ctx.widths[tw.Footer] = tw.NewMapper[int, int]()
+		}
+		numCols := ctx.numCols
+		for i := 0; i < numCols; i++ {
+			ctx.widths[tw.Footer].Set(i, ctx.widths[tw.Row].Get(i))
+		}
+		t.logger.Debug("Initialized empty footer widths based on row widths: %v", ctx.widths[tw.Footer])
+		ctx.footerPrepared = true
+		return
+	}
+
+	t.logger.Debugf("Preparing footer with merge mode: %d", t.config.Footer.Formatting.MergeMode)
+
+	globalLimitActive := t.effectiveMaxWidth() > 0
+	var footerContent [][]string
+	if globalLimitActive {
+		footerContent = t.prepareContent(t.rawFooters, t.config.Footer, ctx.widths[tw.Footer])
+	} else {
+		footerContent = ctx.footerLines
+	}
+
+	preparedLines, mergeStates := t.prepareWithMerges(footerContent, t.config.Footer, tw.Footer)
+	t.footers = preparedLines
+	mctx.footerMerges = mergeStates
+	ctx.footerLines = t.footers
+	t.logger.Debugf("Base footer widths (normalized from rows/header): %v", ctx.widths[tw.Footer])
+	t.applyHorizontalMerges(tw.Footer, ctx, mctx.footerMerges)
+	ctx.footerPrepared = true
+	t.logger.Debugf("Footer preparation completed. Final footer widths: %v", ctx.widths[tw.Footer])
+}
+
+// prepareWithMerges processes content and detects horizontal merges.
+// Parameters include content, config, and position (Header, Row, Footer).
+// Returns processed lines, merge states, and horizontal merge map.
+func (t *Table) prepareWithMerges(content [][]string, config tw.CellConfig, position tw.Position) ([][]string, map[int]tw.MergeState) {
+	t.logger.Call(func(l *ll.Logger) {
+		l.Debugf("PrepareWithMerges START: position=%s, mergeMode=%d", position, config.Formatting.MergeMode)
+	})
+	if len(content) == 0 {
+		t.logger.Debugf("PrepareWithMerges END: No content.")
+		return content, nil
+	}
+
+	numCols := 0
+	if len(content) > 0 && len(content[0]) > 0 { // Assumes content[0] exists and has items
+		numCols = len(content[0])
+	} else { // Fallback if first line is empty or content is empty
+		for _, line := range content { // Find max columns from any line
+			if len(line) > numCols {
+				numCols = len(line)
+			}
+		}
+		if numCols == 0 { // If still 0, try table-wide max (batch mode context)
+			numCols = t.maxColumns()
+		}
+	}
+
+	if numCols == 0 {
+		t.logger.Debugf("PrepareWithMerges END: numCols is zero.")
+		return content, nil
+	}
+
+	horzMergeMap := make(map[int]bool)      // Tracks if a column is part of any horizontal merge for this logical row
+	mergeMap := make(map[int]tw.MergeState) // Final merge states for this logical row
+
+	// Ensure all lines in 'content' are padded to numCols for consistent processing
+	// This result is what will be modified and returned.
+	result := make([][]string, len(content))
+	for i := range content {
+		result[i] = padLine(content[i], numCols)
+	}
+
+	if config.Formatting.MergeMode&tw.MergeHorizontal != 0 {
+		t.logger.Debugf("Checking for horizontal merges (logical cell comparison) for %d visual lines, %d columns", len(content), numCols)
+
+		// Special handling for footer lead merge (often for "TOTAL" spanning empty cells)
+		// This logic only applies if it's a footer and typically to the first (often only) visual line.
+		if position == tw.Footer && len(content) > 0 {
+			lineIdx := 0                                       // Assume footer lead merge applies to the first visual line primarily
+			originalLine := padLine(content[lineIdx], numCols) // Use original content for decision
+			currentLineResult := result[lineIdx]               // Modify the result line
+
+			firstContentIdx := -1
+			var firstContent string
+			for c := 0; c < numCols; c++ {
+				if c >= len(originalLine) {
+					break
+				}
+				trimmedVal := t.Trimmer(originalLine[c])
+
+				if trimmedVal != "" && trimmedVal != "-" { // "-" is often a placeholder not to merge over
+					firstContentIdx = c
+					firstContent = originalLine[c] // Store the raw content for placement
+					break
+				} else if trimmedVal == "-" { // Stop if we hit a hard non-mergeable placeholder
+					break
+				}
+			}
+
+			if firstContentIdx > 0 { // If content starts after the first column
+				span := firstContentIdx + 1 // Merge from col 0 up to and including firstContentIdx
+				startCol := 0
+
+				allEmptyBefore := true
+				for c := 0; c < firstContentIdx; c++ {
+					originalLine[c] = t.Trimmer(originalLine[c])
+					if c >= len(originalLine) || originalLine[c] != "" {
+						allEmptyBefore = false
+						break
+					}
+				}
+
+				if allEmptyBefore {
+					t.logger.Debugf("Footer lead-merge applied line %d: content '%s' from col %d moved to col %d, span %d",
+						lineIdx, firstContent, firstContentIdx, startCol, span)
+
+					if startCol < len(currentLineResult) {
+						currentLineResult[startCol] = firstContent // Place the original content
+					}
+					for k := startCol + 1; k < startCol+span; k++ { // Clear out other cells in the span
+						if k < len(currentLineResult) {
+							currentLineResult[k] = tw.Empty
+						}
+					}
+
+					// Update mergeMap for all visual lines of this logical row
+					for visualLine := 0; visualLine < len(result); visualLine++ {
+						// Only apply the data move to the line where it was detected,
+						// but the merge state should apply to the logical cell (all its visual lines).
+						if visualLine != lineIdx { // For other visual lines, just clear the cells in the span
+							if startCol < len(result[visualLine]) {
+								result[visualLine][startCol] = tw.Empty // Typically empty for other lines in a lead merge
+							}
+							for k := startCol + 1; k < startCol+span; k++ {
+								if k < len(result[visualLine]) {
+									result[visualLine][k] = tw.Empty
+								}
+							}
+						}
+					}
+
+					// Set merge state for the starting column
+					startState := mergeMap[startCol]
+					startState.Horizontal = tw.MergeStateOption{Present: true, Span: span, Start: true, End: (span == 1)}
+					mergeMap[startCol] = startState
+					horzMergeMap[startCol] = true // Mark this column as processed by a merge
+
+					// Set merge state for subsequent columns in the span
+					for k := startCol + 1; k < startCol+span; k++ {
+						colState := mergeMap[k]
+						colState.Horizontal = tw.MergeStateOption{Present: true, Span: span, Start: false, End: k == startCol+span-1}
+						mergeMap[k] = colState
+						horzMergeMap[k] = true // Mark as processed
+					}
+				}
+			}
+		}
+
+		// Standard horizontal merge logic based on full logical cell content
+		col := 0
+		for col < numCols {
+			if horzMergeMap[col] { // If already part of a footer lead-merge, skip
+				col++
+				continue
+			}
+
+			// Get full content of logical cell 'col'
+			currentLogicalCellTrimmed := t.Trimmer(cellText(content, col))
+			if currentLogicalCellTrimmed == "" || currentLogicalCellTrimmed == "-" {
+				col++
+				continue
+			}
+
+			span := 1
+			for nextCol := col + 1; nextCol < numCols; nextCol++ {
+				if horzMergeMap[nextCol] { // Don't merge into an already merged (e.g. footer lead) column
+					break
+				}
+				nextLogicalCellTrimmed := t.Trimmer(cellText(content, nextCol))
+				if currentLogicalCellTrimmed == nextLogicalCellTrimmed && nextLogicalCellTrimmed != "-" {
+					span++
+				} else {
+					break
+				}
+			}
+
+			if span > 1 {
+				t.logger.Debugf("Standard horizontal merge (logical cell): startCol %d, span %d for content '%s'", col, span, currentLogicalCellTrimmed)
+				startState := mergeMap[col]
+				startState.Horizontal = tw.MergeStateOption{Present: true, Span: span, Start: true, End: (span == 1)}
+				mergeMap[col] = startState
+				horzMergeMap[col] = true
+
+				// For all visual lines, clear out the content of the merged-over cells
+				for lineIdx := 0; lineIdx < len(result); lineIdx++ {
+					for k := col + 1; k < col+span; k++ {
+						if k < len(result[lineIdx]) {
+							result[lineIdx][k] = tw.Empty
+						}
+					}
+				}
+
+				// Set merge state for subsequent columns in the span
+				for k := col + 1; k < col+span; k++ {
+					colState := mergeMap[k]
+					colState.Horizontal = tw.MergeStateOption{Present: true, Span: span, Start: false, End: k == col+span-1}
+					mergeMap[k] = colState
+					horzMergeMap[k] = true
+				}
+				col += span
+			} else {
+				col++
+			}
+		}
+	}
+
+	t.logger.Call(func(l *ll.Logger) {
+		l.Debugf("PrepareWithMerges END: position=%s, lines=%d, mergeMapH: %v", position, len(result), func() map[int]tw.MergeStateOption {
+			m := make(map[int]tw.MergeStateOption)
+			for k, v := range mergeMap {
+				m[k] = v.Horizontal
+			}
+			return m
+		}())
+	})
+	return result, mergeMap
 }

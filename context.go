@@ -257,3 +257,43 @@ func (t *Table) buildPaddingLineContents(padChar string, widths tw.Mapper[int, i
 	}
 	return line
 }
+
+// renderContext holds the core state for rendering the table.
+type renderContext struct {
+	table          *Table                                      // Reference to the table instance
+	renderer       tw.Renderer                                 // Renderer instance
+	cfg            tw.Rendition                                // Renderer configuration
+	numCols        int                                         // Total number of columns
+	headerLines    [][]string                                  // Processed header lines
+	rowLines       [][][]string                                // Processed row lines
+	footerLines    [][]string                                  // Processed footer lines
+	widths         tw.Mapper[tw.Position, tw.Mapper[int, int]] // Widths per section
+	footerPrepared bool                                        // Tracks if footer is prepared
+	emptyColumns   []bool                                      // Tracks which original columns are empty (true if empty)
+	logger         *ll.Logger                                  // Debug trace log
+}
+
+// mergeContext holds state related to cell merging.
+type mergeContext struct {
+	headerMerges map[int]tw.MergeState   // Merge states for header columns
+	rowMerges    []map[int]tw.MergeState // Merge states for each row
+	footerMerges map[int]tw.MergeState   // Merge states for footer columns
+}
+
+// helperContext holds additional data for rendering helpers.
+type helperContext struct {
+	position tw.Position // Section being processed (Header, Row, Footer)
+	rowIdx   int         // Row index within section
+	lineIdx  int         // Line index within row
+	location tw.Location // Boundary location (First, Middle, End)
+	line     []string    // Current line content
+}
+
+// renderMergeResponse holds cell context data from rendering operations.
+type renderMergeResponse struct {
+	cells        map[int]tw.CellContext // Current line cells
+	prevCells    map[int]tw.CellContext // Previous line cells
+	nextCells    map[int]tw.CellContext // Next line cells
+	location     tw.Location            // Determined Location for this line
+	cellsContent []string
+}
