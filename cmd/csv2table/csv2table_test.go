@@ -9,7 +9,8 @@ import (
 	"testing"
 )
 
-func TestCSVErrors(t *testing.T) {
+func buildCSV2Table(t *testing.T) string {
+	t.Helper()
 	binary := filepath.Join(t.TempDir(), "csv2table")
 	if runtime.GOOS == "windows" {
 		binary += ".exe"
@@ -18,7 +19,11 @@ func TestCSVErrors(t *testing.T) {
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("go build csv2table: %v\n%s", err, output)
 	}
+	return binary
+}
 
+func TestCSVErrors(t *testing.T) {
+	binary := buildCSV2Table(t)
 	missing := filepath.Join(t.TempDir(), "missing.csv")
 	for _, tc := range []struct {
 		name    string
@@ -57,6 +62,104 @@ func TestCSVErrors(t *testing.T) {
 			}
 			if strings.Contains(stdout.String(), tc.wantErr[0]) {
 				t.Fatalf("error message written to stdout: %q", stdout.String())
+			}
+		})
+	}
+}
+
+func TestCSVOutput(t *testing.T) {
+	binary := buildCSV2Table(t)
+	tests := []struct {
+		name  string
+		args  []string
+		stdin string
+		want  []string
+	}{
+		{
+			name:  "ascii symbols",
+			args:  []string{"-symbols", "ascii"},
+			stdin: "Name,Age\nAlice,30\nBob,24\n",
+			want: []string{
+				"+-------+-----+",
+				"| NAME  | AGE |",
+				"| Alice | 30  |",
+				"| Bob   | 24  |",
+			},
+		},
+		{
+			name:  "without header",
+			args:  []string{"-symbols", "ascii", "-h=false"},
+			stdin: "Alice,30\nBob,24\n",
+			want: []string{
+				"| Alice | 30 |",
+				"| Bob   | 24 |",
+			},
+		},
+		{
+			name:  "tab delimiter",
+			args:  []string{"-symbols", "ascii", "-d", "\\t"},
+			stdin: "Name\tAge\nAlice\t30\n",
+			want: []string{
+				"| NAME  | AGE |",
+				"| Alice | 30  |",
+			},
+		},
+		{
+			name:  "markdown renderer",
+			args:  []string{"-renderer", "markdown"},
+			stdin: "Name,Age\nAlice,30\nBob,24\n",
+			want: []string{
+				"| NAME  | AGE |",
+				"|:------|:----|",
+				"| Alice | 30  |",
+				"| Bob   | 24  |",
+			},
+		},
+		{
+			name:  "ragged rows are inferred",
+			args:  []string{"-symbols", "ascii"},
+			stdin: "Name,Age,City\nAlice,30\nBob,24,Paris\n",
+			want: []string{
+				"| Alice | 30  |       |",
+				"| Bob   | 24  | Paris |",
+			},
+		},
+		{
+			name:  "streaming without inference",
+			args:  []string{"-symbols", "ascii", "-s", "-infer=false"},
+			stdin: "Name,Age\nAlice,30\n",
+			want: []string{
+				"|  NAME  |  AGE   |",
+				"| Alice  | 30     |",
+			},
+		},
+		{
+			name:  "invalid symbol style falls back",
+			args:  []string{"-symbols", "nope"},
+			stdin: "Name,Age\nAlice,30\n",
+			want: []string{
+				"Default symbol style 'nope', using default (Light).",
+				"│ NAME  │ AGE │",
+				"│ Alice │ 30  │",
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := exec.Command(binary, tc.args...)
+			cmd.Stdin = strings.NewReader(tc.stdin)
+			var stdout, stderr bytes.Buffer
+			cmd.Stdout = &stdout
+			cmd.Stderr = &stderr
+
+			if err := cmd.Run(); err != nil {
+				t.Fatalf("csv2table failed: %v; stdout=%q stderr=%q", err, stdout.String(), stderr.String())
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(stdout.String(), want) {
+					t.Fatalf("stdout=%q, want %q", stdout.String(), want)
+				}
 			}
 		})
 	}
