@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/olekukonko/ll"
 	"github.com/olekukonko/tablewriter/pkg/twcache"
@@ -1005,6 +1006,43 @@ func TestHeaderAutoFormatKeepsPunctuationTogether(t *testing.T) {
 			got := strings.TrimSpace(strings.Trim(lines[1], "│"))
 			if got != tt.want {
 				t.Errorf("header %q rendered as %q, want %q", tt.header, got, tt.want)
+			}
+		})
+	}
+}
+
+type pointerFormatter struct{ text string }
+
+func (f *pointerFormatter) Format() string { return f.text }
+
+// TestAppendNilStringerAndFormatterCells checks that nil entries and nil
+// pointers in []fmt.Stringer and []tw.Formatter rows render as empty cells,
+// like they do in []any rows, instead of panicking.
+func TestAppendNilStringerAndFormatterCells(t *testing.T) {
+	date := time.Date(2024, 1, 2, 3, 4, 5, 0, time.UTC)
+	var nilTime *time.Time
+	var nilFormatter *pointerFormatter
+	tests := []struct {
+		name  string
+		input any
+		want  []string
+	}{
+		{"stringer slice", []fmt.Stringer{date, nilTime, nil}, []string{date.String(), "", ""}},
+		{"formatter slice", []tw.Formatter{&pointerFormatter{"x"}, nilFormatter, nil}, []string{"x", "", ""}},
+		{"single nil stringer", nilTime, []string{""}},
+		{"single nil formatter", nilFormatter, []string{""}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			table := NewTable(&bytes.Buffer{})
+			if err := table.Append(tt.input); err != nil {
+				t.Fatalf("Append failed: %v", err)
+			}
+			if !reflect.DeepEqual(table.rows[0], tt.want) {
+				t.Errorf("cells = %q, want %q", table.rows[0], tt.want)
+			}
+			if err := table.Render(); err != nil {
+				t.Fatalf("Render failed: %v", err)
 			}
 		})
 	}
