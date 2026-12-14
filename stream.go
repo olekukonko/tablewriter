@@ -65,6 +65,7 @@ func (t *Table) Close() error {
 	t.lastRenderedMergeState = nil
 	t.lastRenderedPosition = ""
 	t.streamFooterLines = nil
+	t.streamFooterMerges = nil
 	// t.streamWidths should persist if we want to make multiple Start/Close calls on same config?
 	// For now, let's assume Start re-evaluates. If widths are from StreamConfig, they'd be reused.
 	// If derived, they'd be re-derived. Let's clear for true reset.
@@ -117,6 +118,7 @@ func (t *Table) Start() error {
 	t.lastRenderedLineContent = nil
 	t.lastRenderedPosition = "" // Reset last rendered position
 	t.streamFooterLines = nil   // Reset footer buffer
+	t.streamFooterMerges = nil  // Reset footer merge states
 	t.streamNumCols = 0         // Reset derived column count
 
 	// Calculate initial fixed widths if provided in StreamConfig.Widths
@@ -201,6 +203,7 @@ func (t *Table) Start() error {
 		t.lastRenderedLineContent = nil
 		t.lastRenderedPosition = ""
 		t.streamFooterLines = nil
+		t.streamFooterMerges = nil
 		t.streamWidths = tw.NewMapper[int, int]() // Clear any widths that might have been set
 		t.streamNumCols = 0
 		t.logger.Errorf("Renderer.Start() failed: %v. Streaming initialization failed.", err)
@@ -830,26 +833,12 @@ func (t *Table) streamRenderFooter(processedFooterLines [][]string) error {
 		prevCells := t.streamRenderedMergeState(t.lastRenderedLineContent, t.lastRenderedMergeState)
 
 		// Next context is the first line of this footer
-		var nextCells map[int]tw.CellContext = nil
+		var nextCells map[int]tw.CellContext
 		if len(processedFooterLines) > 0 {
-			// Need merge states for the footer section.
-			// Since footer is processed once and stored, detect merges on its raw input once.
-			// This requires access to the *original* raw footer strings passed to Footer().
-			// For simplicity now, assume no complex horizontal merges in footer for this separator line context.
-			// A better approach: streamStoreFooter should also calculate and store footerMerges.
-			// For now, create nextCells without specific merge info for the separator line.
-			// Or, call prepareWithMerges on the *stored processed* lines, which might be okay for simple cases.
-			// Let's pass nil for sectionMerges to streamBuildCellContexts for this specific Next context.
-			// It will result in default (no-merge) states.
-
-			// For now, let's build nextCells manually for the separator line context
-			nextCells = make(map[int]tw.CellContext)
-			firstFooterLineContent := padLine(processedFooterLines[0], t.streamNumCols)
-			// Footer merges should be calculated in streamStoreFooter and stored if needed.
-			// For now, assume no merges for this 'Next' context.
-			for j := 0; j < t.streamNumCols; j++ {
-				nextCells[j] = tw.CellContext{Data: firstFooterLineContent[j], Width: t.streamWidths.Get(j)}
-			}
+			firstFooterLineResp := t.streamBuildCellContexts(
+				tw.Footer, 0, 0, processedFooterLines, t.streamFooterMerges, t.config.Footer,
+			)
+			nextCells = firstFooterLineResp.cells
 		}
 
 		separatorLevel := tw.LevelFooter // Line before footer section is LevelFooter
@@ -878,14 +867,8 @@ func (t *Table) streamRenderFooter(processedFooterLines [][]string) error {
 	}
 	//  End Render Separator Line
 
-	// Detect horizontal merges for the footer section based on its (assumed stored) raw input.
-	// This is tricky because streamStoreFooter gets []string, but prepareWithMerges expects [][]string.
-	// For simplicity, if complex merges are needed in footer, streamStoreFooter should
-	// have received raw data, called prepareWithMerges, and stored those merges.
-	// For now, assume no complex horizontal merges in footer or pass nil for sectionMerges.
-	// Let's assume footerMerges were calculated and stored as `t.streamFooterMerges map[int]tw.MergeState`
-	// by `streamStoreFooter`. For this example, we'll pass nil, meaning no merges.
-	var footerMerges map[int]tw.MergeState = nil // Placeholder
+	footerMerges := t.streamFooterMerges
+	footerWidths := t.streamAdjustWidthsForMerges(t.streamWidths, footerMerges)
 
 	totalFooterLines := len(processedFooterLines)
 	for i := 0; i < totalFooterLines; i++ {
@@ -915,7 +898,7 @@ func (t *Table) streamRenderFooter(processedFooterLines [][]string) error {
 
 		f.Footer([][]string{resp.cellsContent}, tw.Formatting{
 			Row: tw.RowContext{
-				Widths:       t.streamWidths,
+				Widths:       footerWidths,
 				ColMaxWidths: tw.CellWidth{PerColumn: t.streamWidths},
 				Current:      resp.cells,
 				Previous:     resp.prevCells,
@@ -939,6 +922,46 @@ func (t *Table) streamRenderFooter(processedFooterLines [][]string) error {
 
 	t.logger.Debug("streamRenderFooter: Footer content rendering completed.")
 	return nil
+}
+
+// streamAdjustWidthsForMerges returns a copy of baseWidths with horizontal merge spans applied.
+func (t *Table) streamAdjustWidthsForMerges(baseWidths tw.Mapper[int, int], mergeStates map[int]tw.MergeState) tw.Mapper[int, int] {
+	if len(mergeStates) == 0 {
+		return baseWidths
+	}
+
+	adjusted := tw.NewMapper[int, int]()
+	for i := 0; i < t.streamNumCols; i++ {
+		adjusted.Set(i, baseWidths.Get(i))
+	}
+
+	separatorWidth := 0
+	if t.renderer != nil {
+		rendererConfig := t.renderer.Config()
+		if rendererConfig.Settings.Separators.BetweenColumns.Enabled() {
+			separatorWidth = twwidth.Width(rendererConfig.Symbols.Column())
+		}
+	}
+
+	for col := 0; col < t.streamNumCols; col++ {
+		state, exists := mergeStates[col]
+		if !exists || !state.Horizontal.Present || !state.Horizontal.Start {
+			continue
+		}
+		totalWidth := 0
+		span := state.Horizontal.Span
+		for k := 0; k < span && col+k < t.streamNumCols; k++ {
+			totalWidth += baseWidths.Get(col + k)
+			if k > 0 && separatorWidth > 0 {
+				totalWidth += separatorWidth
+			}
+		}
+		adjusted.Set(col, totalWidth)
+		for k := 1; k < span && col+k < t.streamNumCols; k++ {
+			adjusted.Set(col+k, 0)
+		}
+	}
+	return adjusted
 }
 
 // streamRenderHeader processes and renders the header section in streaming mode.
@@ -1176,12 +1199,14 @@ func (t *Table) streamStoreFooter(footers []string) error {
 	if len(footers) == 0 {
 		t.logger.Debug("streamStoreFooter: Empty footer cells, storing empty footer lines.")
 		t.streamFooterLines = [][]string{}
+		t.streamFooterMerges = nil
 		return nil
 	}
 
 	if err := t.ensureStreamWidthsCalculated(footers, t.config.Footer); err != nil {
 		t.logger.Warnf("streamStoreFooter: Failed to determine column count from footer data: %v", err)
 		t.streamFooterLines = [][]string{}
+		t.streamFooterMerges = nil
 		return nil
 	}
 
@@ -1202,9 +1227,11 @@ func (t *Table) streamStoreFooter(footers []string) error {
 	if t.streamNumCols == 0 {
 		t.logger.Warn("streamStoreFooter: streamNumCols is 0, cannot process/store footer lines meaningfully.")
 		t.streamFooterLines = [][]string{}
+		t.streamFooterMerges = nil
 		return nil
 	}
 
+	_, t.streamFooterMerges, _ = t.prepareWithMerges([][]string{footers}, t.config.Footer, tw.Footer)
 	t.streamFooterLines = t.prepareContent(footers, t.config.Footer, t.streamWidths)
 	t.logger.Debug("streamStoreFooter: Processed and stored footer lines: %d lines. Content: %v", len(t.streamFooterLines), t.streamFooterLines)
 
