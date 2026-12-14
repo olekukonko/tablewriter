@@ -1,6 +1,7 @@
 package tw
 
 import (
+	"github.com/olekukonko/tablewriter/pkg/twwidth"
 	"reflect"
 	"testing"
 )
@@ -112,8 +113,8 @@ func TestBreakPoint(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if output := BreakPoint(tt.input, tt.limit); output != tt.expected {
-				t.Errorf("BreakPoint(%q, %d) = %d, want %d", tt.input, tt.limit, output, tt.expected)
+			if output := twwidth.BreakPoint(tt.input, tt.limit); output != tt.expected {
+				t.Errorf("twwidth.BreakPoint(%q, %d) = %d, want %d", tt.input, tt.limit, output, tt.expected)
 			}
 		})
 	}

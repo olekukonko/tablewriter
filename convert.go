@@ -247,9 +247,47 @@ func (t *Table) convertItemToCells(item any) ([]string, error) {
 func (t *Table) convertCellsToStrings(rowInput any, cellCfg tw.CellConfig) ([]string, error) {
 	t.logger.Debugf("convertCellsToStrings: Converting row: %v (type: %T)", rowInput, rowInput)
 
+	if cells, ok := t.convertSliceToStrings(rowInput); ok {
+		cells = t.applyCellFilters(cells, cellCfg.Filter)
+		t.logger.Call(func(l *ll.Logger) {
+			l.Debugf("convertCellsToStrings: Conversion and filtering completed, raw cells: %v", cells)
+		})
+		return cells, nil
+	}
+
 	var cells []string
 	var err error
+	switch v := rowInput.(type) {
+	case tw.Formatter:
+		t.logger.Debugf("convertCellsToStrings: Input is a single tw.Formatter. Using Format().")
+		cells = []string{""}
+		if !isNilValue(v) {
+			cells[0] = v.Format()
+		}
+	case fmt.Stringer:
+		t.logger.Debugf("convertCellsToStrings: Input is a single fmt.Stringer. Using String().")
+		cells = []string{""}
+		if !isNilValue(v) {
+			cells[0] = v.String()
+		}
+	default:
+		t.logger.Debugf("convertCellsToStrings: Default case for type %T. Dispatching to convertItemToCells.", rowInput)
+		cells, err = t.convertItemToCells(rowInput)
+		if err != nil {
+			t.logger.Errorf("convertCellsToStrings: Error from convertItemToCells for type %T: %v", rowInput, err)
+			return nil, err
+		}
+	}
 
+	cells = t.applyCellFilters(cells, cellCfg.Filter)
+	t.logger.Call(func(l *ll.Logger) {
+		l.Debugf("convertCellsToStrings: Conversion and filtering completed, raw cells: %v", cells)
+	})
+	return cells, nil
+}
+
+func (t *Table) convertSliceToStrings(rowInput any) ([]string, bool) {
+	var cells []string
 	switch v := rowInput.(type) {
 	// Directly supported slice types
 	case []string:
@@ -340,69 +378,35 @@ func (t *Table) convertCellsToStrings(rowInput any, cellCfg tw.CellConfig) ([]st
 				cells[i] = val.String()
 			}
 		}
-
-	// Cases for single items that are NOT slices
-	// These are now dispatched to convertItemToCells by the default case.
-	// Keeping direct tw.Formatter and fmt.Stringer here could be a micro-optimization
-	// if `rowInput` is *exactly* that type (not a struct implementing it),
-	// but for clarity, `convertItemToCells` can handle these too.
-	// For this iteration, to match the described flow:
-	case tw.Formatter: // This handles a single Formatter item
-		t.logger.Debugf("convertCellsToStrings: Input is a single tw.Formatter. Using Format().")
-		cells = []string{""}
-		if !isNilValue(v) {
-			cells[0] = v.Format()
-		}
-	case fmt.Stringer: // This handles a single Stringer item
-		t.logger.Debugf("convertCellsToStrings: Input is a single fmt.Stringer. Using String().")
-		cells = []string{""}
-		if !isNilValue(v) {
-			cells[0] = v.String()
-		}
-
 	default:
-		// If rowInput is not one of the recognized slice types above,
-		// or not a single Formatter/Stringer that was directly matched,
-		// it's treated as a single item that needs to be converted into potentially multiple cells.
-		// This is where structs (for field expansion) or other single values (for a single cell) are handled.
-		t.logger.Debugf("convertCellsToStrings: Default case for type %T. Dispatching to convertItemToCells.", rowInput)
-		cells, err = t.convertItemToCells(rowInput)
-		if err != nil {
-			t.logger.Errorf("convertCellsToStrings: Error from convertItemToCells for type %T: %v", rowInput, err)
-			return nil, err
-		}
+		return nil, false
 	}
+	return cells, true
+}
 
-	// Apply filters (common logic for all successful conversions)
-	if err == nil && cells != nil {
-		if cellCfg.Filter.Global != nil {
-			t.logger.Debugf("convertCellsToStrings: Applying global filter to cells: %v", cells)
-			cells = cellCfg.Filter.Global(cells)
-		}
-		if len(cellCfg.Filter.PerColumn) > 0 {
-			t.logger.Debugf("convertCellsToStrings: Applying per-column filters to %d cells", len(cells))
-			for i := 0; i < len(cellCfg.Filter.PerColumn); i++ {
-				if i < len(cells) && cellCfg.Filter.PerColumn[i] != nil {
-					originalCell := cells[i]
-					cells[i] = cellCfg.Filter.PerColumn[i](cells[i])
-					if cells[i] != originalCell {
-						t.logger.Debugf("  convertCellsToStrings: Col %d filter applied: '%s' -> '%s'", i, originalCell, cells[i])
-					}
-				} else if i >= len(cells) && cellCfg.Filter.PerColumn[i] != nil {
-					t.logger.Warnf("  convertCellsToStrings: Per-column filter defined for col %d, but item only produced %d cells. Filter for this column skipped.", i, len(cells))
+func (t *Table) applyCellFilters(cells []string, filter tw.CellFilter) []string {
+	if cells == nil {
+		return cells
+	}
+	if filter.Global != nil {
+		t.logger.Debugf("convertCellsToStrings: Applying global filter to cells: %v", cells)
+		cells = filter.Global(cells)
+	}
+	if len(filter.PerColumn) > 0 {
+		t.logger.Debugf("convertCellsToStrings: Applying per-column filters to %d cells", len(cells))
+		for i := 0; i < len(filter.PerColumn); i++ {
+			if i < len(cells) && filter.PerColumn[i] != nil {
+				originalCell := cells[i]
+				cells[i] = filter.PerColumn[i](cells[i])
+				if cells[i] != originalCell {
+					t.logger.Debugf("  convertCellsToStrings: Col %d filter applied: '%s' -> '%s'", i, originalCell, cells[i])
 				}
+			} else if i >= len(cells) && filter.PerColumn[i] != nil {
+				t.logger.Warnf("  convertCellsToStrings: Per-column filter defined for col %d, but item only produced %d cells. Filter for this column skipped.", i, len(cells))
 			}
 		}
 	}
-
-	if err != nil {
-		t.logger.Debugf("convertCellsToStrings: Returning with error: %v", err)
-		return nil, err
-	}
-	t.logger.Call(func(l *ll.Logger) {
-		l.Debugf("convertCellsToStrings: Conversion and filtering completed, raw cells: %v", cells)
-	})
-	return cells, nil
+	return cells
 }
 
 // isNilValue reports whether v is nil or a nil pointer. Calling Format or

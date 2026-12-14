@@ -164,11 +164,11 @@ func (t *Table) Start() error {
 	t.streamFooterMerges = nil  // Reset footer merge states
 	t.streamNumCols = 0         // Reset derived column count
 
-	// Calculate initial fixed widths if provided in StreamConfig.Widths
+	// Calculate initial fixed widths if provided in Config.Widths
 	// These widths will be used for all subsequent rendering in streaming mode.
 	if t.config.Widths.PerColumn != nil && t.config.Widths.PerColumn.Len() > 0 {
 		// Use per-column stream widths if set
-		t.logger.Debugf("Using per-column stream widths from StreamConfig: %v", t.config.Widths.PerColumn)
+		t.logger.Debugf("Using per-column stream widths from Config.Widths: %v", t.config.Widths.PerColumn)
 		t.streamWidths = t.config.Widths.PerColumn.Clone()
 		// Determine numCols from the highest index in PerColumn map
 		maxColIdx := -1
@@ -197,7 +197,7 @@ func (t *Table) Start() error {
 		// Defer applying global width until the first data (Header or first Row) arrives.
 		// Store a placeholder or flag indicating global width should be used.
 		// The simple way for now: Keep streamWidths empty, signal the global width preference.
-		// The width calculation function called later will need to check StreamConfig.Widths.Global
+		// The width calculation function called later will need to check Config.Widths.Global
 		// if streamWidths is empty.
 		t.logger.Debugf("Global stream width %d set in config. Will derive numCols from first data.", globalLimit)
 		t.streamWidths = tw.NewMapper[int, int]() // Initialize as empty, will be populated later
@@ -477,7 +477,7 @@ func (t *Table) streamAppendRow(row interface{}) error {
 			IsSubRow: i > 0,
 
 			NormalizedWidths: t.streamWidths,
-			HasFooter:        len(t.streamFooterLines) > 0,
+			HasFooter:        t.hasStreamFooterElements(),
 		})
 		t.recordStreamLine(resp, tw.Row)
 	}
@@ -516,7 +516,7 @@ func (t *Table) streamRenderRowPadding(padChar string, rowMerges map[int]tw.Merg
 		Level:            tw.LevelBody,
 		IsSubRow:         true,
 		NormalizedWidths: t.streamWidths,
-		HasFooter:        len(t.streamFooterLines) > 0,
+		HasFooter:        t.hasStreamFooterElements(),
 	})
 	t.recordStreamLine(resp, tw.Row)
 }
@@ -591,7 +591,7 @@ func (t *Table) streamBuildCellContexts(
 }
 
 // streamCalculateWidths determines the fixed column widths for streaming mode.
-// It prioritizes widths from StreamConfig.Widths.PerColumn, then StreamConfig.Widths.Global,
+// It prioritizes widths from Config.Widths.PerColumn, then Config.Widths.Global,
 // then derives from the provided sample data lines.
 // It populates t.streamWidths and t.streamNumCols if they are currently empty.
 // The sampleDataLines should be the *raw* input lines (e.g., []string for Header/Footer, or the first row's []string cells for Row).
@@ -615,7 +615,7 @@ func (t *Table) streamCalculateWidths(sampling []string, config tw.CellConfig) i
 			}
 		})
 		determinedNumCols = maxColIdx + 1
-		t.logger.Debug("streamCalculateWidths: Determined numCols (%d) from StreamConfig.Widths.PerColumn", determinedNumCols)
+		t.logger.Debug("streamCalculateWidths: Determined numCols (%d) from Config.Widths.PerColumn", determinedNumCols)
 	} else if len(sampling) > 0 {
 		determinedNumCols = len(sampling)
 		t.logger.Debug("streamCalculateWidths: Determined numCols (%d) from sample data length", determinedNumCols)
@@ -629,12 +629,28 @@ func (t *Table) streamCalculateWidths(sampling []string, config tw.CellConfig) i
 	t.streamNumCols = determinedNumCols
 	t.streamWidths = tw.NewMapper[int, int]()
 
+	t.deriveStreamWidths(sampling, config)
+
+	t.applyStreamGlobalWidthLimit()
+
+	// Final sanitization
+	t.streamWidths.Each(func(col, width int) {
+		if width < 0 {
+			t.streamWidths.Set(col, 0)
+		}
+	})
+
+	t.logger.Debug("streamCalculateWidths: Final derived stream widths after all adjustments (%d columns): %v", t.streamNumCols, t.streamWidths)
+	return t.streamNumCols
+}
+
+func (t *Table) deriveStreamWidths(sampling []string, config tw.CellConfig) {
 	// Use padding and autowrap from the provided config
 	paddingForWidthCalc := config.Padding
 	autoWrapForWidthCalc := config.Formatting.AutoWrap
 
 	if t.config.Widths.PerColumn != nil && t.config.Widths.PerColumn.Len() > 0 {
-		t.logger.Debug("streamCalculateWidths: Using widths from StreamConfig.Widths.PerColumn")
+		t.logger.Debug("streamCalculateWidths: Using widths from Config.Widths.PerColumn")
 		for i := 0; i < t.streamNumCols; i++ {
 			width, ok := t.config.Widths.PerColumn.OK(i)
 			if !ok {
@@ -739,7 +755,9 @@ func (t *Table) streamCalculateWidths(sampling []string, config tw.CellConfig) i
 				i, sampleContentDisplayWidth, currentTotalPaddingWidth, ellipsisWidthBuffer, varianceBuffer, calculatedWidth)
 		}
 	}
+}
 
+func (t *Table) applyStreamGlobalWidthLimit() {
 	// Apply Global Constraint (Widths.Global takes precedence over MaxWidth, matching batch mode)
 	globalLimit := t.effectiveMaxWidth()
 	if globalLimit > 0 && t.streamNumCols > 0 {
@@ -813,16 +831,6 @@ func (t *Table) streamCalculateWidths(sampling []string, config tw.CellConfig) i
 			t.logger.Debug("streamCalculateWidths: Total calculated width (%d) fits global stream width (%d). No scaling needed.", totalWidthIncludingSeparators, globalLimit)
 		}
 	}
-
-	// Final sanitization
-	t.streamWidths.Each(func(col, width int) {
-		if width < 0 {
-			t.streamWidths.Set(col, 0)
-		}
-	})
-
-	t.logger.Debug("streamCalculateWidths: Final derived stream widths after all adjustments (%d columns): %v", t.streamNumCols, t.streamWidths)
-	return t.streamNumCols
 }
 
 // streamRenderBottomBorder renders the bottom border of the table in streaming mode.
@@ -1024,15 +1032,20 @@ func (t *Table) streamRenderFooter(processedFooterLines [][]string) error {
 	}
 
 	if t.config.Footer.Padding.Global.Bottom != tw.Empty || t.hasPerColumnBottomPadding() {
-		contextCells, paddingLine := t.footerBottomPaddingLine(cfg, footerWidths, footerMerges, t.streamNumCols)
-		t.logger.Debugf("streamRenderFooter: Rendering footer bottom padding line: %s", strings.TrimSuffix(paddingLine, t.newLine))
-		var writer io.Writer = t.writer
-		if t.streamCaption != nil {
-			writer = t.streamCaption
-		}
-		if _, err := writer.Write([]byte(paddingLine)); err != nil {
-			t.logger.Errorf("streamRenderFooter: Failed to write footer bottom padding: %v", err)
-		}
+		contextCells, formattedPaddingCells := t.footerBottomPaddingCells(footerWidths, footerMerges, t.streamNumCols)
+		paddingCells := t.buildCoreCellContexts(formattedPaddingCells, footerMerges, footerWidths, nil, nil, t.streamNumCols)
+		t.renderer.Footer([][]string{formattedPaddingCells}, tw.Formatting{
+			Row: tw.RowContext{
+				Widths:       footerWidths,
+				ColMaxWidths: tw.CellWidth{PerColumn: t.streamWidths},
+				Current:      paddingCells,
+				Position:     tw.Footer,
+				Location:     tw.LocationEnd,
+			},
+			Level:            tw.LevelFooter,
+			IsSubRow:         true,
+			NormalizedWidths: t.streamWidths,
+		})
 		mergeStates := tw.NewMapper[int, tw.MergeState]()
 		for colIdx, state := range footerMerges {
 			mergeStates[colIdx] = state
@@ -1081,54 +1094,9 @@ func (t *Table) streamRenderHeader(headers []string) error {
 	f := t.renderer
 	cfg := t.renderer.Config()
 
-	if t.lastRenderedPosition == "" && cfg.Borders.Top.Enabled() && cfg.Settings.Lines.ShowTop.Enabled() {
-		t.logger.Debug("streamRenderHeader: Rendering table top border.")
-		var nextCellsCtx map[int]tw.CellContext
-		if len(processedHeaderLines) > 0 {
-			firstHeaderLineResp := t.streamBuildCellContexts(
-				tw.Header, 0, 0, processedHeaderLines, headerMerges, t.config.Header,
-			)
-			nextCellsCtx = firstHeaderLineResp.cells
-		}
-		f.Line(tw.Formatting{
-			Row: tw.RowContext{
-				Widths:       t.streamWidths,
-				ColMaxWidths: tw.CellWidth{PerColumn: t.streamWidths},
-				Next:         nextCellsCtx,
-				Position:     tw.Header,
-				Location:     tw.LocationFirst,
-			},
-			Level:    tw.LevelHeader,
-			IsSubRow: false,
+	t.streamRenderHeaderTopBorder(processedHeaderLines, headerMerges)
 
-			NormalizedWidths: t.streamWidths,
-		})
-		t.logger.Debug("streamRenderHeader: Top border rendered.")
-	}
-
-	hasTopPadding := t.config.Header.Padding.Global.Top != tw.Empty
-	if hasTopPadding {
-		resp := t.streamBuildCellContexts(tw.Header, 0, -1, nil, headerMerges, t.config.Header)
-		resp.cellsContent = t.buildPaddingLineContents(t.config.Header.Padding.Global.Top, t.streamWidths, t.streamNumCols, headerMerges)
-		resp.location = tw.LocationFirst
-		t.logger.Debug("streamRenderHeader: Rendering header top padding line: %v (loc: %v)", resp.cellsContent, resp.location)
-		f.Header([][]string{resp.cellsContent}, tw.Formatting{
-			Row: tw.RowContext{
-				Widths:       t.streamWidths,
-				ColMaxWidths: tw.CellWidth{PerColumn: t.streamWidths},
-				Current:      resp.cells,
-				Previous:     resp.prevCells,
-				Next:         resp.nextCells,
-				Position:     tw.Header,
-				Location:     resp.location,
-			},
-			Level:    tw.LevelHeader,
-			IsSubRow: true,
-
-			NormalizedWidths: t.streamWidths,
-		})
-		t.recordStreamLine(resp, tw.Header)
-	}
+	t.streamRenderHeaderPadding(t.config.Header.Padding.Global.Top, tw.LocationFirst, -1, headerMerges)
 
 	totalHeaderLines := len(processedHeaderLines)
 	for i := 0; i < totalHeaderLines; i++ {
@@ -1153,29 +1121,7 @@ func (t *Table) streamRenderHeader(headers []string) error {
 		t.recordStreamLine(resp, tw.Header)
 	}
 
-	hasBottomPadding := t.config.Header.Padding.Global.Bottom != tw.Empty
-	if hasBottomPadding {
-		resp := t.streamBuildCellContexts(tw.Header, 0, totalHeaderLines, nil, headerMerges, t.config.Header)
-		resp.cellsContent = t.buildPaddingLineContents(t.config.Header.Padding.Global.Bottom, t.streamWidths, t.streamNumCols, headerMerges)
-		resp.location = tw.LocationEnd
-		t.logger.Debug("streamRenderHeader: Rendering header bottom padding line: %v (loc: %v)", resp.cellsContent, resp.location)
-		f.Header([][]string{resp.cellsContent}, tw.Formatting{
-			Row: tw.RowContext{
-				Widths:       t.streamWidths,
-				ColMaxWidths: tw.CellWidth{PerColumn: t.streamWidths},
-				Current:      resp.cells,
-				Previous:     resp.prevCells,
-				Next:         resp.nextCells,
-				Position:     tw.Header,
-				Location:     resp.location,
-			},
-			Level:    tw.LevelHeader,
-			IsSubRow: true,
-
-			NormalizedWidths: t.streamWidths,
-		})
-		t.recordStreamLine(resp, tw.Header)
-	}
+	t.streamRenderHeaderPadding(t.config.Header.Padding.Global.Bottom, tw.LocationEnd, totalHeaderLines, headerMerges)
 
 	if cfg.Settings.Lines.ShowHeaderLine.Enabled() && (t.firstRowRendered || len(t.streamFooterLines) > 0) {
 		t.logger.Debug("streamRenderHeader: Rendering header separator line.")
@@ -1202,6 +1148,64 @@ func (t *Table) streamRenderHeader(headers []string) error {
 
 	t.logger.Debug("streamRenderHeader: Header content rendering completed.")
 	return nil
+}
+
+func (t *Table) streamRenderHeaderTopBorder(processedHeaderLines [][]string, headerMerges map[int]tw.MergeState) {
+	cfg := t.renderer.Config()
+	if t.lastRenderedPosition != "" || !cfg.Borders.Top.Enabled() || !cfg.Settings.Lines.ShowTop.Enabled() {
+		return
+	}
+	f := t.renderer
+	if t.lastRenderedPosition == "" && cfg.Borders.Top.Enabled() && cfg.Settings.Lines.ShowTop.Enabled() {
+		t.logger.Debug("streamRenderHeader: Rendering table top border.")
+		var nextCellsCtx map[int]tw.CellContext
+		if len(processedHeaderLines) > 0 {
+			firstHeaderLineResp := t.streamBuildCellContexts(
+				tw.Header, 0, 0, processedHeaderLines, headerMerges, t.config.Header,
+			)
+			nextCellsCtx = firstHeaderLineResp.cells
+		}
+		f.Line(tw.Formatting{
+			Row: tw.RowContext{
+				Widths:       t.streamWidths,
+				ColMaxWidths: tw.CellWidth{PerColumn: t.streamWidths},
+				Next:         nextCellsCtx,
+				Position:     tw.Header,
+				Location:     tw.LocationFirst,
+			},
+			Level:    tw.LevelHeader,
+			IsSubRow: false,
+
+			NormalizedWidths: t.streamWidths,
+		})
+		t.logger.Debug("streamRenderHeader: Top border rendered.")
+	}
+}
+
+func (t *Table) streamRenderHeaderPadding(padChar string, location tw.Location, lineIdx int, headerMerges map[int]tw.MergeState) {
+	if padChar == tw.Empty {
+		return
+	}
+	resp := t.streamBuildCellContexts(tw.Header, 0, lineIdx, nil, headerMerges, t.config.Header)
+	resp.cellsContent = t.buildPaddingLineContents(padChar, t.streamWidths, t.streamNumCols, headerMerges)
+	resp.location = location
+	t.logger.Debug("streamRenderHeader: Rendering header padding line: %v (loc: %v)", resp.cellsContent, resp.location)
+	t.renderer.Header([][]string{resp.cellsContent}, tw.Formatting{
+		Row: tw.RowContext{
+			Widths:       t.streamWidths,
+			ColMaxWidths: tw.CellWidth{PerColumn: t.streamWidths},
+			Current:      resp.cells,
+			Previous:     resp.prevCells,
+			Next:         resp.nextCells,
+			Position:     tw.Header,
+			Location:     resp.location,
+		},
+		Level:    tw.LevelHeader,
+		IsSubRow: true,
+
+		NormalizedWidths: t.streamWidths,
+	})
+	t.recordStreamLine(resp, tw.Header)
 }
 
 // streamRenderedMergeState converts the stored last rendered line content

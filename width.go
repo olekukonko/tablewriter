@@ -28,6 +28,21 @@ func (t *Table) calculateAndNormalizeWidths(ctx *renderContext) error {
 	ctx.logger.Debugf("calculateAndNormalizeWidths: Computing and normalizing widths for %d columns. Compact: %v",
 		ctx.numCols, t.config.Behavior.Compact.Merge.Enabled())
 
+	t.contentWidths(ctx)
+	headerMergeSpans := t.analyzeHeaderMergeSpans(ctx)
+	naturalColumnWidths := t.computeNaturalColumnWidths(ctx, headerMergeSpans)
+	workingWidths := t.expandMergedHeaderWidths(ctx, naturalColumnWidths, headerMergeSpans)
+	finalWidths := t.applyGlobalWidthConstraints(ctx, workingWidths)
+
+	// Assign final widths to context
+	ctx.widths[tw.Header] = finalWidths.Clone()
+	ctx.widths[tw.Row] = finalWidths.Clone()
+	ctx.widths[tw.Footer] = finalWidths.Clone()
+	ctx.logger.Debugf("Final normalized widths: header=%v, row=%v, footer=%v", ctx.widths[tw.Header], ctx.widths[tw.Row], ctx.widths[tw.Footer])
+	return nil
+}
+
+func (t *Table) contentWidths(ctx *renderContext) {
 	// Compute content-based widths for each section
 	for _, lines := range ctx.headerLines {
 		t.updateWidths(lines, t.headerWidths, t.config.Header.Padding)
@@ -50,6 +65,9 @@ func (t *Table) calculateAndNormalizeWidths(ctx *renderContext) error {
 	}
 	ctx.logger.Debugf("Content-based widths: header=%v, row=%v, footer=%v", t.headerWidths, t.rowWidths, t.footerWidths)
 
+}
+
+func (t *Table) analyzeHeaderMergeSpans(ctx *renderContext) map[int]int {
 	// Analyze header merges for optimization
 	var headerMergeSpans map[int]int
 	if t.config.Header.Formatting.MergeMode&tw.MergeHorizontal != 0 && len(ctx.headerLines) > 0 {
@@ -86,6 +104,10 @@ func (t *Table) calculateAndNormalizeWidths(ctx *renderContext) error {
 		}
 	}
 
+	return headerMergeSpans
+}
+
+func (t *Table) computeNaturalColumnWidths(ctx *renderContext, headerMergeSpans map[int]int) tw.Mapper[int, int] {
 	// Determine natural column widths
 	naturalColumnWidths := tw.NewMapper[int, int]()
 	for i := 0; i < ctx.numCols; i++ {
@@ -131,6 +153,10 @@ func (t *Table) calculateAndNormalizeWidths(ctx *renderContext) error {
 	}
 	ctx.logger.Debugf("Natural column widths: %v", naturalColumnWidths)
 
+	return naturalColumnWidths
+}
+
+func (t *Table) expandMergedHeaderWidths(ctx *renderContext, naturalColumnWidths tw.Mapper[int, int], headerMergeSpans map[int]int) tw.Mapper[int, int] {
 	// Expand columns for merged header content if needed
 	workingWidths := naturalColumnWidths.Clone()
 	if t.config.Header.Formatting.MergeMode&tw.MergeHorizontal != 0 && headerMergeSpans != nil {
@@ -209,6 +235,10 @@ func (t *Table) calculateAndNormalizeWidths(ctx *renderContext) error {
 	}
 	ctx.logger.Debugf("Widths after merged header expansion: %v", workingWidths)
 
+	return workingWidths
+}
+
+func (t *Table) applyGlobalWidthConstraints(ctx *renderContext, workingWidths tw.Mapper[int, int]) tw.Mapper[int, int] {
 	// Apply global width constraint
 	finalWidths := workingWidths.Clone()
 	globalLimit := t.effectiveMaxWidth()
@@ -340,12 +370,7 @@ func (t *Table) calculateAndNormalizeWidths(ctx *renderContext) error {
 		}
 	}
 
-	// Assign final widths to context
-	ctx.widths[tw.Header] = finalWidths.Clone()
-	ctx.widths[tw.Row] = finalWidths.Clone()
-	ctx.widths[tw.Footer] = finalWidths.Clone()
-	ctx.logger.Debugf("Final normalized widths: header=%v, row=%v, footer=%v", ctx.widths[tw.Header], ctx.widths[tw.Row], ctx.widths[tw.Footer])
-	return nil
+	return finalWidths
 }
 
 // calculateContentMaxWidth computes the maximum content width for a column, accounting for padding and mode-specific constraints.

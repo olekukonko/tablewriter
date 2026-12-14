@@ -829,11 +829,11 @@ func TestSectionCallbacksRunInBatchAndStreaming(t *testing.T) {
 					t.Fatalf("Start failed: %v", err)
 				}
 			}
-			table.Header("H")
-			if err := table.Append([]string{"A"}); err != nil {
+			table.Header("H1\nH2", "H3")
+			if err := table.Append([]string{"A1\nA2", "B"}); err != nil {
 				t.Fatalf("Append failed: %v", err)
 			}
-			table.Footer("F")
+			table.Footer("F1\nF2", "F3")
 			if streaming {
 				if err := table.Close(); err != nil {
 					t.Fatalf("Close failed: %v", err)
@@ -842,7 +842,7 @@ func TestSectionCallbacksRunInBatchAndStreaming(t *testing.T) {
 				t.Fatalf("Render failed: %v", err)
 			}
 
-			if headerGlobal != 1 || rowGlobal != 1 || rowColumn != 1 || footerGlobal != 1 {
+			if headerGlobal != 1 || rowGlobal != 2 || rowColumn != 2 || footerGlobal != 2 {
 				t.Fatalf("unexpected callback counts: header=%d row=%d rowColumn=%d footer=%d",
 					headerGlobal, rowGlobal, rowColumn, footerGlobal)
 			}

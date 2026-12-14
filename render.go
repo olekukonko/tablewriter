@@ -2,10 +2,7 @@ package tablewriter
 
 import (
 	"io"
-	"strconv"
 	"strings"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/olekukonko/errors"
 	"github.com/olekukonko/ll"
@@ -37,221 +34,6 @@ func (t *Table) processVariadic(elements []any) []any {
 
 	t.logger.Debugf("Input has multiple elements or single non-slice. Using variadic elements as-is.")
 	return elements
-}
-
-// joinCaseWords joins the words produced by tw.SplitCamelCase with a space,
-// except next to punctuation or symbols, which stay attached to the text around
-// them so a header such as "Size (MB)" or "e-mail" keeps its shape.
-func joinCaseWords(words []string) string {
-	var sb strings.Builder
-	var prev rune
-	for i, word := range words {
-		first, _ := utf8.DecodeRuneInString(word)
-		if i > 0 && isWordRune(prev) && isWordRune(first) {
-			sb.WriteString(tw.Space)
-		}
-		sb.WriteString(word)
-		prev, _ = utf8.DecodeLastRuneInString(word)
-	}
-	return sb.String()
-}
-
-// isWordRune reports whether r is a letter or a digit.
-func isWordRune(r rune) bool {
-	return unicode.IsLetter(r) || unicode.IsDigit(r)
-}
-
-// ansiSequenceFilter matches the ANSI escape sequences that take no width.
-// It is compiled once, because twwidth.Filter compiles a new one on every call.
-var ansiSequenceFilter = twwidth.Filter()
-
-// ansiPlaceholderStart and ansiPlaceholderEnd bracket the placeholders that
-// stand in for ANSI escape sequences while header auto-formatting runs.
-// Private-use runes have no case mapping, are neither letters nor digits,
-// and are never '_' or '.', so they pass through SplitCamelCase,
-// joinCaseWords and Title unchanged and are never split apart.
-const (
-	ansiPlaceholderStart = '\uE000'
-	ansiPlaceholderEnd   = '\uE001'
-)
-
-// formatHeaderCell applies the header auto-formatting pipeline (camel-case
-// splitting and title casing) to the visible text of cellContent, leaving
-// any ANSI escape sequences byte-for-byte unchanged. Running the pipeline
-// over the raw bytes would split inside sequences (digit-to-letter
-// transitions) and uppercase their terminating byte, corrupting e.g.
-// "\x1b[31m" into "\x1b[31 M".
-func formatHeaderCell(cellContent string) string {
-	if !strings.Contains(cellContent, "\x1b") {
-		return tw.Title(joinCaseWords(tw.SplitCamelCase(cellContent)))
-	}
-	sequences := ansiSequenceFilter.FindAllString(cellContent, -1)
-	if len(sequences) == 0 {
-		return tw.Title(joinCaseWords(tw.SplitCamelCase(cellContent)))
-	}
-	// The placeholder scheme collides with user text that already contains
-	// the private-use bracket runes; fall back to formatting each visible
-	// run separately in that (vanishingly rare) case.
-	if strings.ContainsAny(cellContent, string([]rune{ansiPlaceholderStart, ansiPlaceholderEnd})) {
-		return formatHeaderCellPerRun(cellContent, sequences)
-	}
-	placeholder := func(i int) string {
-		return string(ansiPlaceholderStart) + strconv.Itoa(i) + string(ansiPlaceholderEnd)
-	}
-	index := 0
-	masked := ansiSequenceFilter.ReplaceAllStringFunc(cellContent, func(string) string {
-		ph := placeholder(index)
-		index++
-		return ph
-	})
-	formatted := tw.Title(joinCaseWords(tw.SplitCamelCase(masked)))
-	for i, seq := range sequences {
-		formatted = strings.Replace(formatted, placeholder(i), seq, 1)
-	}
-	return formatted
-}
-
-// formatHeaderCellPerRun formats each visible run between ANSI escape
-// sequences separately, leaving the sequences untouched. It is only the
-// fallback for input that already contains the placeholder runes.
-func formatHeaderCellPerRun(cellContent string, sequences []string) string {
-	var sb strings.Builder
-	prev := 0
-	locs := ansiSequenceFilter.FindAllStringIndex(cellContent, -1)
-	for _, loc := range locs {
-		if loc[0] > prev {
-			sb.WriteString(tw.Title(joinCaseWords(tw.SplitCamelCase(cellContent[prev:loc[0]]))))
-		}
-		sb.WriteString(cellContent[loc[0]:loc[1]])
-		prev = loc[1]
-	}
-	if prev < len(cellContent) {
-		sb.WriteString(tw.Title(joinCaseWords(tw.SplitCamelCase(cellContent[prev:]))))
-	}
-	return sb.String()
-}
-
-// splitLongWords breaks every word of s that is wider than limit into pieces
-// that fit, separated by a space. The whitespace between words is kept as is.
-// A word carrying SGR (colour/style) sequences is split so that every piece
-// is balanced: each piece after the first re-opens the sequences that are
-// still in effect at the break, and each piece before the last resets them.
-// Otherwise the colour bleeds over the padding and the border until the
-// reset arrives on a later line.
-func splitLongWords(s string, limit int) string {
-	var b strings.Builder
-	word := 0
-	flush := func(end int) {
-		w := s[word:end]
-		var active []string // SGR sequences in effect at the current break
-		for twwidth.Width(w) > limit {
-			runes := []rune(w)
-			n := max(tw.BreakPoint(w, limit), 1)
-			if n >= len(runes) {
-				break
-			}
-			chunk := string(runes[:n])
-			active = trackSGR(active, chunk)
-			b.WriteString(chunk)
-			if len(active) > 0 {
-				b.WriteString(ansiReset)
-			}
-			b.WriteString(tw.Space)
-			for _, seq := range active {
-				b.WriteString(seq)
-			}
-			w = string(runes[n:])
-		}
-		b.WriteString(w)
-	}
-	for i, r := range s {
-		if unicode.IsSpace(r) {
-			flush(i)
-			b.WriteRune(r)
-			word = i + utf8.RuneLen(r)
-		}
-	}
-	flush(len(s))
-	return b.String()
-}
-
-// ansiReset closes every SGR attribute.
-const ansiReset = "\x1b[0m"
-
-// trackSGR folds the SGR escape sequences of chunk into the active list: a
-// reset clears it, anything else is appended. Non-SGR sequences (OSC 8
-// hyperlinks and the like) are ignored.
-func trackSGR(active []string, chunk string) []string {
-	for _, loc := range ansiSequenceFilter.FindAllStringIndex(chunk, -1) {
-		seq := chunk[loc[0]:loc[1]]
-		if !strings.HasPrefix(seq, "\x1b[") || !strings.HasSuffix(seq, "m") {
-			continue
-		}
-		if seq == ansiReset || seq == "\x1b[m" {
-			active = nil
-		} else {
-			active = append(active, seq)
-		}
-	}
-	return active
-}
-
-// balanceWrappedSGR ends the SGR sequences still in effect at the end of a
-// wrapped line before the padding and border, then reopens them on the next
-// line, so a colour opened on one line neither bleeds into the border nor is
-// lost on the continuation lines. It mirrors balanceWrappedLinks for SGR
-// sequences and reuses trackSGR, so a line splitLongWords already balanced
-// is left untouched. The last line is left as written: an SGR sequence the
-// cell itself never closes is the caller's, not the wrapper's.
-func balanceWrappedSGR(lines []string) {
-	var active []string
-	for i, line := range lines {
-		if len(active) > 0 {
-			lines[i] = strings.Join(active, "") + line
-		}
-		// Fold only the line as written, not the sequences just prepended,
-		// or they would be counted twice.
-		active = trackSGR(active, line)
-		if len(active) > 0 && i < len(lines)-1 {
-			lines[i] += ansiReset
-		}
-	}
-}
-
-// balanceWrappedLinks ends an OSC 8 link before the padding and border,
-// then reopens it on the next line with its original parameters and URI.
-func balanceWrappedLinks(lines []string) {
-	var open, end string
-	for i, line := range lines {
-		if open != "" {
-			lines[i] = open + line
-		}
-		if i == len(lines)-1 {
-			break
-		}
-		for _, seq := range ansiSequenceFilter.FindAllString(line, -1) {
-			payload, ok := strings.CutPrefix(seq, "\x1b]8;")
-			if !ok {
-				continue
-			}
-			_, uri, ok := strings.Cut(payload, ";")
-			if !ok {
-				continue
-			}
-			term := "\x1b\\"
-			if strings.HasSuffix(uri, "\x07") {
-				term = "\x07"
-			}
-			if uri == term { // An empty URI ends the link.
-				open = ""
-			} else {
-				open, end = seq, "\x1b]8;;"+term
-			}
-		}
-		if open != "" {
-			lines[i] += end
-		}
-	}
 }
 
 // prepareContent processes cell content with formatting and wrapping.
@@ -307,95 +89,105 @@ func (t *Table) prepareContent(cells []string, config tw.CellConfig, resolvedWid
 		effectiveContentMaxWidth := t.calculateContentMaxWidth(i, config, padLeftWidth, padRightWidth, resolvedWidths)
 
 		if config.Formatting.AutoFormat.Enabled() {
-			cellContent = formatHeaderCell(cellContent)
+			cellContent = tw.FormatHeaderCell(cellContent)
 		}
 
-		lines := strings.Split(cellContent, "\n")
-		finalLinesForCell := make([]string, 0)
-		for _, line := range lines {
-			if effectiveContentMaxWidth > 0 {
-				switch config.Formatting.AutoWrap {
-				case tw.WrapNormal:
-					wrap := twwarp.WrapStringWithSpaces
-					if t.config.Behavior.TrimSpace.Enabled() && t.config.Behavior.TrimTab.Enabled() {
-						wrap = twwarp.WrapString
-					}
-					wrapped, limit := wrap(line, effectiveContentMaxWidth)
-					if limit > effectiveContentMaxWidth {
-						// A word is wider than the column, so the wrapper widened its
-						// limit and the extra width would be cut off when rendering.
-						// Split the long words and wrap again.
-						wrapped, _ = wrap(splitLongWords(line, effectiveContentMaxWidth), effectiveContentMaxWidth)
-					}
-					if len(wrapped) > 1 && strings.Contains(line, "\x1b]8;") {
-						balanceWrappedLinks(wrapped)
-					}
-					finalLinesForCell = append(finalLinesForCell, wrapped...)
-				case tw.WrapTruncate:
-					if twwidth.Width(line) > effectiveContentMaxWidth {
-						ellipsisWidth := twwidth.Width(tw.CharEllipsis)
-						if effectiveContentMaxWidth >= ellipsisWidth {
-							finalLinesForCell = append(finalLinesForCell, twwidth.Truncate(line, effectiveContentMaxWidth-ellipsisWidth, tw.CharEllipsis))
-						} else {
-							finalLinesForCell = append(finalLinesForCell, twwidth.Truncate(line, effectiveContentMaxWidth, ""))
-						}
-					} else {
-						finalLinesForCell = append(finalLinesForCell, line)
-					}
-				case tw.WrapBreak:
-					wrapped := make([]string, 0)
-					currentLine := line
-					breakCharWidth := twwidth.Width(tw.CharBreak)
-					for twwidth.Width(currentLine) > effectiveContentMaxWidth {
-						targetWidth := max(effectiveContentMaxWidth-breakCharWidth, 0)
-						breakPoint := tw.BreakPoint(currentLine, max(targetWidth, 1))
-						runes := []rune(currentLine)
-						wrapped = append(wrapped, string(runes[:breakPoint])+tw.CharBreak)
-						currentLine = string(runes[breakPoint:])
-					}
-					if twwidth.Width(currentLine) > 0 {
-						wrapped = append(wrapped, currentLine)
-					}
-					if len(wrapped) == 0 && twwidth.Width(line) > 0 && len(finalLinesForCell) == 0 {
-						finalLinesForCell = append(finalLinesForCell, line)
-					} else {
-						finalLinesForCell = append(finalLinesForCell, wrapped...)
-					}
-				default:
-					finalLinesForCell = append(finalLinesForCell, line)
-				}
-			} else {
-				finalLinesForCell = append(finalLinesForCell, line)
-			}
-		}
+		finalLinesForCell := t.wrapCellLines(cellContent, config, effectiveContentMaxWidth)
 
-		// Balance SGR sequences across every physical line of the cell, whether
-		// the break came from wrapping or from a newline in the cell itself.
-		balanceWrappedSGR(finalLinesForCell)
-
-		for len(result) < len(finalLinesForCell) {
-			newRow := make([]string, effectiveNumCols)
-			for j := range newRow {
-				newRow[j] = tw.Empty
-			}
-			result = append(result, newRow)
-		}
-
-		for j := 0; j < len(result); j++ {
-			cellLineContent := tw.Empty
-			if j < len(finalLinesForCell) {
-				cellLineContent = finalLinesForCell[j]
-			}
-			if i < len(result[j]) {
-				result[j][i] = cellLineContent
-			} else {
-				t.logger.Warnf("prepareContent: Column index %d out of bounds (%d) during result matrix population. EffectiveNumCols: %d. This indicates a logic error.",
-					i, len(result[j]), effectiveNumCols)
-			}
-		}
+		result = t.appendPreparedCell(result, finalLinesForCell, i, effectiveNumCols)
 	}
 
 	t.logger.Debugf("prepareContent: Content prepared, result %d lines.", len(result))
+	return result
+}
+
+func (t *Table) wrapCellLines(cellContent string, config tw.CellConfig, effectiveContentMaxWidth int) []string {
+	lines := strings.Split(cellContent, "\n")
+	finalLinesForCell := make([]string, 0)
+	for _, line := range lines {
+		if effectiveContentMaxWidth > 0 {
+			switch config.Formatting.AutoWrap {
+			case tw.WrapNormal:
+				wrap := twwarp.WrapStringWithSpaces
+				if t.config.Behavior.TrimSpace.Enabled() && t.config.Behavior.TrimTab.Enabled() {
+					wrap = twwarp.WrapString
+				}
+				wrapped, limit := wrap(line, effectiveContentMaxWidth)
+				if limit > effectiveContentMaxWidth {
+					// A word is wider than the column, so the wrapper widened its
+					// limit and the extra width would be cut off when rendering.
+					// Split the long words and wrap again.
+					wrapped, _ = wrap(twwarp.SplitLongWords(line, effectiveContentMaxWidth), effectiveContentMaxWidth)
+				}
+				if len(wrapped) > 1 && strings.Contains(line, "\x1b]8;") {
+					twwarp.BalanceWrappedLinks(wrapped)
+				}
+				finalLinesForCell = append(finalLinesForCell, wrapped...)
+			case tw.WrapTruncate:
+				if twwidth.Width(line) > effectiveContentMaxWidth {
+					ellipsisWidth := twwidth.Width(tw.CharEllipsis)
+					if effectiveContentMaxWidth >= ellipsisWidth {
+						finalLinesForCell = append(finalLinesForCell, twwidth.Truncate(line, effectiveContentMaxWidth-ellipsisWidth, tw.CharEllipsis))
+					} else {
+						finalLinesForCell = append(finalLinesForCell, twwidth.Truncate(line, effectiveContentMaxWidth, ""))
+					}
+				} else {
+					finalLinesForCell = append(finalLinesForCell, line)
+				}
+			case tw.WrapBreak:
+				wrapped := make([]string, 0)
+				currentLine := line
+				breakCharWidth := twwidth.Width(tw.CharBreak)
+				for twwidth.Width(currentLine) > effectiveContentMaxWidth {
+					targetWidth := max(effectiveContentMaxWidth-breakCharWidth, 0)
+					breakPoint := twwidth.BreakPoint(currentLine, max(targetWidth, 1))
+					runes := []rune(currentLine)
+					wrapped = append(wrapped, string(runes[:breakPoint])+tw.CharBreak)
+					currentLine = string(runes[breakPoint:])
+				}
+				if twwidth.Width(currentLine) > 0 {
+					wrapped = append(wrapped, currentLine)
+				}
+				if len(wrapped) == 0 && twwidth.Width(line) > 0 && len(finalLinesForCell) == 0 {
+					finalLinesForCell = append(finalLinesForCell, line)
+				} else {
+					finalLinesForCell = append(finalLinesForCell, wrapped...)
+				}
+			default:
+				finalLinesForCell = append(finalLinesForCell, line)
+			}
+		} else {
+			finalLinesForCell = append(finalLinesForCell, line)
+		}
+	}
+
+	// Balance SGR sequences across every physical line of the cell, whether
+	// the break came from wrapping or from a newline in the cell itself.
+	twwarp.BalanceWrappedSGR(finalLinesForCell)
+	return finalLinesForCell
+}
+
+func (t *Table) appendPreparedCell(result [][]string, finalLinesForCell []string, colIdx, effectiveNumCols int) [][]string {
+	for len(result) < len(finalLinesForCell) {
+		newRow := make([]string, effectiveNumCols)
+		for j := range newRow {
+			newRow[j] = tw.Empty
+		}
+		result = append(result, newRow)
+	}
+
+	for j := 0; j < len(result); j++ {
+		cellLineContent := tw.Empty
+		if j < len(finalLinesForCell) {
+			cellLineContent = finalLinesForCell[j]
+		}
+		if colIdx < len(result[j]) {
+			result[j][colIdx] = cellLineContent
+		} else {
+			t.logger.Warnf("prepareContent: Column index %d out of bounds (%d) during result matrix population. EffectiveNumCols: %d. This indicates a logic error.",
+				colIdx, len(result[j]), effectiveNumCols)
+		}
+	}
 	return result
 }
 
@@ -542,25 +334,6 @@ func (t *Table) prepareContexts() (*renderContext, *mergeContext, error) {
 	return ctx, mctx, nil
 }
 
-// renderOutput retains write failures from renderers whose section methods
-// cannot return errors. Once a write fails, later writes return the same error.
-type renderOutput struct {
-	writer io.Writer
-	err    error
-}
-
-func (w *renderOutput) Write(p []byte) (int, error) {
-	if w.err != nil {
-		return 0, w.err
-	}
-	n, err := w.writer.Write(p)
-	if err == nil && n < len(p) {
-		err = io.ErrShortWrite
-	}
-	w.err = err
-	return n, err
-}
-
 // render generates the table output using the configured renderer.
 // No parameters are required.
 // Returns an error if rendering fails in any section.
@@ -686,7 +459,7 @@ func (t *Table) render() error {
 			var sb strings.Builder
 			if t.renderer.Config().Borders.Top.Enabled() {
 				sb.WriteString("+--+")
-				sb.WriteString(t.newLine)
+				sb.WriteString(tw.NewLine)
 			}
 			if t.renderer.Config().Borders.Bottom.Enabled() {
 				sb.WriteString("+--+")
@@ -715,7 +488,7 @@ func (t *Table) render() error {
 		if len(renderedTableContent) > 0 {
 			t.logger.Debugf("[Render] Printing table content (length %d) to final writer.", len(renderedTableContent))
 			t.writer.Write([]byte(renderedTableContent))
-			if !isTopCaption && t.caption.Text != "" && !strings.HasSuffix(renderedTableContent, t.newLine) {
+			if !isTopCaption && t.caption.Text != "" && !strings.HasSuffix(renderedTableContent, tw.NewLine) {
 				t.writer.Write([]byte(tw.NewLine))
 				t.logger.Debugf("[Render] Added trailing newline after table content before bottom caption.")
 			}
@@ -917,9 +690,7 @@ func (t *Table) renderFooter(ctx *renderContext, mctx *mergeContext) error {
 		}
 		hctx.line = t.buildPaddingLineContents(t.config.Footer.Padding.Global.Top, ctx.widths[tw.Footer], ctx.numCols, mctx.footerMerges)
 		ctx.logger.Debugf("Calling renderPadding for Footer Top Padding line: %v (loc: %v)", hctx.line, hctx.location)
-		if err := t.renderPadding(ctx, mctx, hctx, t.config.Footer.Padding.Global.Top); err != nil {
-			return err
-		}
+		t.renderPadding(ctx, mctx, hctx)
 	}
 
 	lastRenderedLineIdx := -2
@@ -941,16 +712,14 @@ func (t *Table) renderFooter(ctx *renderContext, mctx *mergeContext) error {
 		}
 		ctx.logger.Debugf("Rendering footer content line %d with location %v", i, hctx.location)
 		invokeCellCallbacks(t.config.Footer.Callbacks, ctx.numCols)
-		if err := t.renderLine(ctx, mctx, hctx, colAligns, colPadding); err != nil {
-			return err
-		}
+		t.renderLine(ctx, mctx, hctx, colAligns, colPadding)
 		lastRenderedLineIdx = i
 	}
 
 	if hasBottomPaddingConfig {
-		paddingLineContentForContext, paddingLine := t.footerBottomPaddingLine(cfg, ctx.widths[tw.Footer], mctx.footerMerges, ctx.numCols)
-		ctx.logger.Debugf("Manually rendering Footer Bottom Padding line: %s", strings.TrimSuffix(paddingLine, t.newLine))
-		t.writer.Write([]byte(paddingLine))
+		var formattedPaddingCells []string
+		paddingLineContentForContext, formattedPaddingCells = t.footerBottomPaddingCells(ctx.widths[tw.Footer], mctx.footerMerges, ctx.numCols)
+		t.renderFooterBottomPadding(ctx, mctx, f, formattedPaddingCells)
 		hctx.rowIdx = 0
 		hctx.lineIdx = len(ctx.footerLines)
 		hctx.line = paddingLineContentForContext
@@ -958,48 +727,7 @@ func (t *Table) renderFooter(ctx *renderContext, mctx *mergeContext) error {
 		lastRenderedLineIdx = hctx.lineIdx
 	}
 
-	if cfg.Borders.Bottom.Enabled() && cfg.Settings.Lines.ShowBottom.Enabled() {
-		ctx.logger.Debugf("Rendering final table bottom border")
-		if lastRenderedLineIdx == len(ctx.footerLines) {
-			hctx.rowIdx = 0
-			hctx.lineIdx = lastRenderedLineIdx
-			hctx.line = paddingLineContentForContext
-			hctx.location = tw.LocationEnd
-			ctx.logger.Debugf("Setting border context based on bottom padding line")
-		} else if lastRenderedLineIdx >= 0 {
-			hctx.rowIdx = 0
-			hctx.lineIdx = lastRenderedLineIdx
-			hctx.line = padLine(ctx.footerLines[hctx.lineIdx], ctx.numCols)
-			hctx.location = tw.LocationEnd
-			ctx.logger.Debugf("Setting border context based on last content line idx %d", hctx.lineIdx)
-		} else if lastRenderedLineIdx == -1 {
-			hctx.rowIdx = 0
-			hctx.lineIdx = -1
-			hctx.line = paddingLineContentForContext
-			hctx.location = tw.LocationEnd
-			ctx.logger.Debugf("Setting border context based on top padding line")
-		} else {
-			hctx.rowIdx = 0
-			hctx.lineIdx = -2
-			hctx.line = make([]string, ctx.numCols)
-			hctx.location = tw.LocationEnd
-			ctx.logger.Debugf("Warning: Cannot determine context for bottom border")
-		}
-		resp := t.buildCellContexts(ctx, mctx, hctx, colAligns, colPadding)
-		ctx.logger.Debugf("Bottom border: Using Widths=%v", ctx.widths[tw.Row])
-		f.Line(tw.Formatting{
-			Row: tw.RowContext{
-				Widths:       ctx.widths[tw.Row],
-				Current:      resp.cells,
-				Previous:     resp.prevCells,
-				Position:     tw.Footer,
-				Location:     tw.LocationEnd,
-				ColMaxWidths: t.getColMaxWidths(tw.Footer),
-			},
-			Level:    tw.LevelFooter,
-			IsSubRow: false,
-		})
-	}
+	t.renderFooterBottomBorder(ctx, mctx, hctx, f, colAligns, colPadding, lastRenderedLineIdx, paddingLineContentForContext)
 
 	return nil
 }
@@ -1042,9 +770,7 @@ func (t *Table) renderHeader(ctx *renderContext, mctx *mergeContext) error {
 	if t.config.Header.Padding.Global.Top != tw.Empty {
 		hctx.location = tw.LocationFirst
 		hctx.line = t.buildPaddingLineContents(t.config.Header.Padding.Global.Top, ctx.widths[tw.Header], ctx.numCols, mctx.headerMerges)
-		if err := t.renderPadding(ctx, mctx, hctx, t.config.Header.Padding.Global.Top); err != nil {
-			return err
-		}
+		t.renderPadding(ctx, mctx, hctx)
 	}
 
 	for i, line := range ctx.headerLines {
@@ -1056,17 +782,13 @@ func (t *Table) renderHeader(ctx *renderContext, mctx *mergeContext) error {
 		ctx.logger.Debug("Executing header callbacks for line %d", i)
 		invokeCellCallbacks(t.config.Header.Callbacks, ctx.numCols)
 
-		if err := t.renderLine(ctx, mctx, hctx, colAligns, colPadding); err != nil {
-			return err
-		}
+		t.renderLine(ctx, mctx, hctx, colAligns, colPadding)
 	}
 
 	if t.config.Header.Padding.Global.Bottom != tw.Empty {
 		hctx.location = tw.LocationEnd
 		hctx.line = t.buildPaddingLineContents(t.config.Header.Padding.Global.Bottom, ctx.widths[tw.Header], ctx.numCols, mctx.headerMerges)
-		if err := t.renderPadding(ctx, mctx, hctx, t.config.Header.Padding.Global.Bottom); err != nil {
-			return err
-		}
+		t.renderPadding(ctx, mctx, hctx)
 	}
 
 	if cfg.Settings.Lines.ShowHeaderLine.Enabled() && (len(ctx.rowLines) > 0 || len(ctx.footerLines) > 0) {
@@ -1132,7 +854,7 @@ func (t *Table) renderHeader(ctx *renderContext, mctx *mergeContext) error {
 // renderLine renders a single line with callbacks and normalized widths.
 // Parameters include ctx, mctx, hctx, aligns, and padding for rendering.
 // Returns an error if rendering fails.
-func (t *Table) renderLine(ctx *renderContext, mctx *mergeContext, hctx *helperContext, aligns map[int]tw.Align, padding map[int]tw.Padding) error {
+func (t *Table) renderLine(ctx *renderContext, mctx *mergeContext, hctx *helperContext, aligns map[int]tw.Align, padding map[int]tw.Padding) {
 	resp := t.buildCellContexts(ctx, mctx, hctx, aligns, padding)
 	f := ctx.renderer
 
@@ -1184,14 +906,13 @@ func (t *Table) renderLine(ctx *renderContext, mctx *mergeContext, hctx *helperC
 	case tw.Footer:
 		f.Footer([][]string{hctx.line}, formatting)
 	}
-	return nil
 }
 
 // renderPadding renders padding lines for a section.
 // Parameters include ctx, mctx, hctx, and padChar for padding content.
 // Returns an error if rendering fails.
-func (t *Table) renderPadding(ctx *renderContext, mctx *mergeContext, hctx *helperContext, padChar string) error {
-	ctx.logger.Debug("Rendering padding line for %s (using char like '%s')", hctx.position, padChar)
+func (t *Table) renderPadding(ctx *renderContext, mctx *mergeContext, hctx *helperContext) {
+	ctx.logger.Debug("Rendering padding line for %s", hctx.position)
 
 	colAligns := t.buildAligns(t.config.Row)
 	colPadding := t.buildPadding(t.config.Row.Padding)
@@ -1205,7 +926,7 @@ func (t *Table) renderPadding(ctx *renderContext, mctx *mergeContext, hctx *help
 		colPadding = t.buildPadding(t.config.Footer.Padding)
 	}
 
-	return t.renderLine(ctx, mctx, hctx, colAligns, colPadding)
+	t.renderLine(ctx, mctx, hctx, colAligns, colPadding)
 }
 
 // renderRow renders the table's row section with borders and padding.
@@ -1218,37 +939,11 @@ func (t *Table) renderRow(ctx *renderContext, mctx *mergeContext) error {
 	ctx.logger.Debugf("Rendering row section (total rows: %d)", len(ctx.rowLines))
 
 	f := ctx.renderer
-	cfg := ctx.cfg
 	colAligns := t.buildAligns(t.config.Row)
 	colPadding := t.buildPadding(t.config.Row.Padding)
 	hctx := &helperContext{position: tw.Row}
 
-	footerIsEmptyOrNonExistent := !t.hasFooterElements()
-	if len(ctx.headerLines) == 0 && footerIsEmptyOrNonExistent && cfg.Borders.Top.Enabled() && cfg.Settings.Lines.ShowTop.Enabled() {
-		ctx.logger.Debug("Rendering table top border (rows only table)")
-		nextCells := make(map[int]tw.CellContext)
-		if len(ctx.rowLines) > 0 && len(ctx.rowLines[0]) > 0 && len(mctx.rowMerges) > 0 {
-			firstLine := ctx.rowLines[0][0]
-			firstMerges := mctx.rowMerges[0]
-			for j, cell := range padLine(firstLine, ctx.numCols) {
-				mergeState := tw.MergeState{}
-				if firstMerges != nil {
-					mergeState = firstMerges[j]
-				}
-				nextCells[j] = tw.CellContext{Data: cell, Merge: mergeState, Width: ctx.widths[tw.Row].Get(j)}
-			}
-		}
-		f.Line(tw.Formatting{
-			Row: tw.RowContext{
-				Widths:   ctx.widths[tw.Row],
-				Next:     nextCells,
-				Position: tw.Row,
-				Location: tw.LocationFirst,
-			},
-			Level:    tw.LevelHeader,
-			IsSubRow: false,
-		})
-	}
+	t.renderRowsOnlyTopBorder(ctx, mctx)
 
 	for i, lines := range ctx.rowLines {
 		rowHasTopPadding := t.config.Row.Padding.Global.Top != tw.Empty
@@ -1262,9 +957,7 @@ func (t *Table) renderRow(ctx *renderContext, mctx *mergeContext) error {
 			}
 			hctx.line = t.buildPaddingLineContents(t.config.Row.Padding.Global.Top, ctx.widths[tw.Row], ctx.numCols, mctx.rowMerges[i])
 			ctx.logger.Debug("Calling renderPadding for Row Top Padding (row %d): %v (loc: %v)", i, hctx.line, hctx.location)
-			if err := t.renderPadding(ctx, mctx, hctx, t.config.Row.Padding.Global.Top); err != nil {
-				return err
-			}
+			t.renderPadding(ctx, mctx, hctx)
 		}
 
 		footerExists := t.hasFooterElements()
@@ -1309,9 +1002,7 @@ func (t *Table) renderRow(ctx *renderContext, mctx *mergeContext) error {
 				l.Debugf("Rendering row %d line %d with location %v. Content: %q", i, j, hctx.location, hctx.line)
 			})
 			invokeCellCallbacks(t.config.Row.Callbacks, ctx.numCols)
-			if err := t.renderLine(ctx, mctx, hctx, colAligns, colPadding); err != nil {
-				return err
-			}
+			t.renderLine(ctx, mctx, hctx, colAligns, colPadding)
 		}
 
 		if rowHasBottomPadding {
@@ -1324,53 +1015,11 @@ func (t *Table) renderRow(ctx *renderContext, mctx *mergeContext) error {
 			}
 			hctx.line = t.buildPaddingLineContents(t.config.Row.Padding.Global.Bottom, ctx.widths[tw.Row], ctx.numCols, mctx.rowMerges[i])
 			ctx.logger.Debug("Calling renderPadding for Row Bottom Padding (row %d): %v (loc: %v)", i, hctx.line, hctx.location)
-			if err := t.renderPadding(ctx, mctx, hctx, t.config.Row.Padding.Global.Bottom); err != nil {
-				return err
-			}
+			t.renderPadding(ctx, mctx, hctx)
 		}
 
-		if cfg.Settings.Separators.BetweenRows.Enabled() && !isLastRow {
-			ctx.logger.Debug("Rendering between-rows separator after logical row %d", i)
-			respCurrent := t.buildCellContexts(ctx, mctx, hctx, colAligns, colPadding)
+		t.renderBetweenRowsSeparator(ctx, mctx, hctx, f, colAligns, colPadding, i, isLastRow, footerExists)
 
-			var nextCellsForSeparator map[int]tw.CellContext = nil
-			nextRowIdx := i + 1
-			if nextRowIdx < len(ctx.rowLines) && nextRowIdx < len(mctx.rowMerges) {
-				hctxNext := &helperContext{position: tw.Row, rowIdx: nextRowIdx, location: tw.LocationMiddle}
-				nextRowActualLines := ctx.rowLines[nextRowIdx]
-				nextRowMerges := mctx.rowMerges[nextRowIdx]
-
-				if t.config.Row.Padding.Global.Top != tw.Empty {
-					hctxNext.lineIdx = -1
-					hctxNext.line = t.buildPaddingLineContents(t.config.Row.Padding.Global.Top, ctx.widths[tw.Row], ctx.numCols, nextRowMerges)
-				} else if len(nextRowActualLines) > 0 {
-					hctxNext.lineIdx = 0
-					hctxNext.line = padLine(nextRowActualLines[0], ctx.numCols)
-				} else {
-					hctxNext.lineIdx = 0
-					hctxNext.line = make([]string, ctx.numCols)
-				}
-				respNext := t.buildCellContexts(ctx, mctx, hctxNext, colAligns, colPadding)
-				nextCellsForSeparator = respNext.cells
-			} else {
-				ctx.logger.Debug("Separator context: No next logical row for separator after row %d.", i)
-			}
-
-			f.Line(tw.Formatting{
-				Row: tw.RowContext{
-					Widths:       ctx.widths[tw.Row],
-					Current:      respCurrent.cells,
-					Previous:     respCurrent.prevCells,
-					Next:         nextCellsForSeparator,
-					Position:     tw.Row,
-					Location:     tw.LocationMiddle,
-					ColMaxWidths: t.getColMaxWidths(tw.Row),
-				},
-				Level:     tw.LevelBody,
-				IsSubRow:  false,
-				HasFooter: footerExists,
-			})
-		}
 	}
 	return nil
 }
@@ -1388,10 +1037,9 @@ func (t *Table) determineLocation(lineIdx, totalLines int, topPad, bottomPad str
 	return tw.LocationMiddle
 }
 
-// footerBottomPaddingLine builds the raw footer bottom padding line shared by
-// batch and streaming renderers. It returns the context cell values and the
-// complete rendered line, including borders, separators, and the newline.
-func (t *Table) footerBottomPaddingLine(cfg tw.Rendition, widths tw.Mapper[int, int], merges map[int]tw.MergeState, numCols int) ([]string, string) {
+// footerBottomPaddingCells builds the footer bottom padding cells shared by
+// batch and streaming renderers.
+func (t *Table) footerBottomPaddingCells(widths tw.Mapper[int, int], merges map[int]tw.MergeState, numCols int) ([]string, []string) {
 	paddingLineContent := make([]string, numCols)
 	formattedPaddingCells := make([]string, numCols)
 	for j := 0; j < numCols; j++ {
@@ -1439,40 +1087,146 @@ func (t *Table) footerBottomPaddingLine(cfg tw.Rendition, widths tw.Mapper[int, 
 		formattedPaddingCells[j] = rawPaddingContent
 	}
 
-	var paddingLineOutput strings.Builder
-	if cfg.Borders.Left.Enabled() {
-		paddingLineOutput.WriteString(cfg.Symbols.Column())
+	return paddingLineContent, formattedPaddingCells
+}
+
+func (t *Table) renderFooterBottomPadding(ctx *renderContext, mctx *mergeContext, f tw.Renderer, formattedCells []string) {
+	cells := t.buildCoreCellContexts(formattedCells, mctx.footerMerges, ctx.widths[tw.Footer], nil, nil, ctx.numCols)
+	t.logger.Debugf("Rendering Footer Bottom Padding line through renderer: %v", formattedCells)
+	f.Footer([][]string{formattedCells}, tw.Formatting{
+		Row: tw.RowContext{
+			Widths:       ctx.widths[tw.Footer],
+			ColMaxWidths: t.getColMaxWidths(tw.Footer),
+			Current:      cells,
+			Position:     tw.Footer,
+			Location:     tw.LocationEnd,
+		},
+		Level:            tw.LevelFooter,
+		IsSubRow:         true,
+		NormalizedWidths: ctx.widths[tw.Row],
+	})
+}
+
+func (t *Table) renderRowsOnlyTopBorder(ctx *renderContext, mctx *mergeContext) {
+	f := ctx.renderer
+	cfg := ctx.cfg
+	if len(ctx.headerLines) != 0 || t.hasFooterElements() || !cfg.Borders.Top.Enabled() || !cfg.Settings.Lines.ShowTop.Enabled() {
+		return
 	}
-	for colIdx := 0; colIdx < numCols; {
-		if colIdx > 0 && cfg.Settings.Separators.BetweenColumns.Enabled() {
-			shouldAddSeparator := true
-			if prevMergeState, ok := merges[colIdx-1]; ok {
-				if prevMergeState.Horizontal.Present && !prevMergeState.Horizontal.End {
-					shouldAddSeparator = false
-				}
+	ctx.logger.Debug("Rendering table top border (rows only table)")
+	nextCells := make(map[int]tw.CellContext)
+	if len(ctx.rowLines) > 0 && len(ctx.rowLines[0]) > 0 && len(mctx.rowMerges) > 0 {
+		firstLine := ctx.rowLines[0][0]
+		firstMerges := mctx.rowMerges[0]
+		for j, cell := range padLine(firstLine, ctx.numCols) {
+			mergeState := tw.MergeState{}
+			if firstMerges != nil {
+				mergeState = firstMerges[j]
 			}
-			if shouldAddSeparator {
-				paddingLineOutput.WriteString(cfg.Symbols.Column())
+			nextCells[j] = tw.CellContext{Data: cell, Merge: mergeState, Width: ctx.widths[tw.Row].Get(j)}
+		}
+	}
+	f.Line(tw.Formatting{
+		Row: tw.RowContext{
+			Widths:   ctx.widths[tw.Row],
+			Next:     nextCells,
+			Position: tw.Row,
+			Location: tw.LocationFirst,
+		},
+		Level:    tw.LevelHeader,
+		IsSubRow: false,
+	})
+}
+
+func (t *Table) renderBetweenRowsSeparator(ctx *renderContext, mctx *mergeContext, hctx *helperContext, f tw.Renderer, colAligns map[int]tw.Align, colPadding map[int]tw.Padding, i int, isLastRow, footerExists bool) {
+	cfg := ctx.cfg
+	if cfg.Settings.Separators.BetweenRows.Enabled() && !isLastRow {
+		ctx.logger.Debug("Rendering between-rows separator after logical row %d", i)
+		respCurrent := t.buildCellContexts(ctx, mctx, hctx, colAligns, colPadding)
+
+		var nextCellsForSeparator map[int]tw.CellContext = nil
+		nextRowIdx := i + 1
+		if nextRowIdx < len(ctx.rowLines) && nextRowIdx < len(mctx.rowMerges) {
+			hctxNext := &helperContext{position: tw.Row, rowIdx: nextRowIdx, location: tw.LocationMiddle}
+			nextRowActualLines := ctx.rowLines[nextRowIdx]
+			nextRowMerges := mctx.rowMerges[nextRowIdx]
+
+			if t.config.Row.Padding.Global.Top != tw.Empty {
+				hctxNext.lineIdx = -1
+				hctxNext.line = t.buildPaddingLineContents(t.config.Row.Padding.Global.Top, ctx.widths[tw.Row], ctx.numCols, nextRowMerges)
+			} else if len(nextRowActualLines) > 0 {
+				hctxNext.lineIdx = 0
+				hctxNext.line = padLine(nextRowActualLines[0], ctx.numCols)
+			} else {
+				hctxNext.lineIdx = 0
+				hctxNext.line = make([]string, ctx.numCols)
 			}
-		}
-		if colIdx < len(formattedPaddingCells) {
-			paddingLineOutput.WriteString(formattedPaddingCells[colIdx])
-		}
-		currentMergeState := tw.MergeState{}
-		if merges != nil {
-			if state, ok := merges[colIdx]; ok {
-				currentMergeState = state
-			}
-		}
-		if currentMergeState.Horizontal.Present && currentMergeState.Horizontal.Start {
-			colIdx += currentMergeState.Horizontal.Span
+			respNext := t.buildCellContexts(ctx, mctx, hctxNext, colAligns, colPadding)
+			nextCellsForSeparator = respNext.cells
 		} else {
-			colIdx++
+			ctx.logger.Debug("Separator context: No next logical row for separator after row %d.", i)
 		}
+
+		f.Line(tw.Formatting{
+			Row: tw.RowContext{
+				Widths:       ctx.widths[tw.Row],
+				Current:      respCurrent.cells,
+				Previous:     respCurrent.prevCells,
+				Next:         nextCellsForSeparator,
+				Position:     tw.Row,
+				Location:     tw.LocationMiddle,
+				ColMaxWidths: t.getColMaxWidths(tw.Row),
+			},
+			Level:     tw.LevelBody,
+			IsSubRow:  false,
+			HasFooter: footerExists,
+		})
 	}
-	if cfg.Borders.Right.Enabled() {
-		paddingLineOutput.WriteString(cfg.Symbols.Column())
+}
+
+func (t *Table) renderFooterBottomBorder(ctx *renderContext, mctx *mergeContext, hctx *helperContext, f tw.Renderer, colAligns map[int]tw.Align, colPadding map[int]tw.Padding, lastRenderedLineIdx int, paddingLineContentForContext []string) {
+	cfg := ctx.cfg
+	if cfg.Borders.Bottom.Enabled() && cfg.Settings.Lines.ShowBottom.Enabled() {
+		ctx.logger.Debugf("Rendering final table bottom border")
+		if lastRenderedLineIdx == len(ctx.footerLines) {
+			hctx.rowIdx = 0
+			hctx.lineIdx = lastRenderedLineIdx
+			hctx.line = paddingLineContentForContext
+			hctx.location = tw.LocationEnd
+			ctx.logger.Debugf("Setting border context based on bottom padding line")
+		} else if lastRenderedLineIdx >= 0 {
+			hctx.rowIdx = 0
+			hctx.lineIdx = lastRenderedLineIdx
+			hctx.line = padLine(ctx.footerLines[hctx.lineIdx], ctx.numCols)
+			hctx.location = tw.LocationEnd
+			ctx.logger.Debugf("Setting border context based on last content line idx %d", hctx.lineIdx)
+		} else if lastRenderedLineIdx == -1 {
+			hctx.rowIdx = 0
+			hctx.lineIdx = -1
+			hctx.line = paddingLineContentForContext
+			hctx.location = tw.LocationEnd
+			ctx.logger.Debugf("Setting border context based on top padding line")
+		} else {
+			hctx.rowIdx = 0
+			hctx.lineIdx = -2
+			hctx.line = make([]string, ctx.numCols)
+			hctx.location = tw.LocationEnd
+			ctx.logger.Debugf("Warning: Cannot determine context for bottom border")
+		}
+		resp := t.buildCellContexts(ctx, mctx, hctx, colAligns, colPadding)
+		ctx.logger.Debugf("Bottom border: Using Widths=%v", ctx.widths[tw.Row])
+		f.Line(tw.Formatting{
+			Row: tw.RowContext{
+				Widths:       ctx.widths[tw.Row],
+				Current:      resp.cells,
+				Previous:     resp.prevCells,
+				Position:     tw.Footer,
+				Location:     tw.LocationEnd,
+				ColMaxWidths: t.getColMaxWidths(tw.Footer),
+			},
+			Level:    tw.LevelFooter,
+			IsSubRow: false,
+		})
 	}
-	paddingLineOutput.WriteString(t.newLine)
-	return paddingLineContent, paddingLineOutput.String()
+
 }

@@ -538,88 +538,7 @@ func (t *Table) prepareWithMerges(content [][]string, config tw.CellConfig, posi
 	if config.Formatting.MergeMode&tw.MergeHorizontal != 0 {
 		t.logger.Debugf("Checking for horizontal merges (logical cell comparison) for %d visual lines, %d columns", len(content), numCols)
 
-		// Special handling for footer lead merge (often for "TOTAL" spanning empty cells)
-		// This logic only applies if it's a footer and typically to the first (often only) visual line.
-		if position == tw.Footer && len(content) > 0 {
-			lineIdx := 0                                       // Assume footer lead merge applies to the first visual line primarily
-			originalLine := padLine(content[lineIdx], numCols) // Use original content for decision
-			currentLineResult := result[lineIdx]               // Modify the result line
-
-			firstContentIdx := -1
-			var firstContent string
-			for c := 0; c < numCols; c++ {
-				if c >= len(originalLine) {
-					break
-				}
-				trimmedVal := t.Trimmer(originalLine[c])
-
-				if trimmedVal != "" && trimmedVal != "-" { // "-" is often a placeholder not to merge over
-					firstContentIdx = c
-					firstContent = originalLine[c] // Store the raw content for placement
-					break
-				} else if trimmedVal == "-" { // Stop if we hit a hard non-mergeable placeholder
-					break
-				}
-			}
-
-			if firstContentIdx > 0 { // If content starts after the first column
-				span := firstContentIdx + 1 // Merge from col 0 up to and including firstContentIdx
-				startCol := 0
-
-				allEmptyBefore := true
-				for c := 0; c < firstContentIdx; c++ {
-					originalLine[c] = t.Trimmer(originalLine[c])
-					if c >= len(originalLine) || originalLine[c] != "" {
-						allEmptyBefore = false
-						break
-					}
-				}
-
-				if allEmptyBefore {
-					t.logger.Debugf("Footer lead-merge applied line %d: content '%s' from col %d moved to col %d, span %d",
-						lineIdx, firstContent, firstContentIdx, startCol, span)
-
-					if startCol < len(currentLineResult) {
-						currentLineResult[startCol] = firstContent // Place the original content
-					}
-					for k := startCol + 1; k < startCol+span; k++ { // Clear out other cells in the span
-						if k < len(currentLineResult) {
-							currentLineResult[k] = tw.Empty
-						}
-					}
-
-					// Update mergeMap for all visual lines of this logical row
-					for visualLine := 0; visualLine < len(result); visualLine++ {
-						// Only apply the data move to the line where it was detected,
-						// but the merge state should apply to the logical cell (all its visual lines).
-						if visualLine != lineIdx { // For other visual lines, just clear the cells in the span
-							if startCol < len(result[visualLine]) {
-								result[visualLine][startCol] = tw.Empty // Typically empty for other lines in a lead merge
-							}
-							for k := startCol + 1; k < startCol+span; k++ {
-								if k < len(result[visualLine]) {
-									result[visualLine][k] = tw.Empty
-								}
-							}
-						}
-					}
-
-					// Set merge state for the starting column
-					startState := mergeMap[startCol]
-					startState.Horizontal = tw.MergeStateOption{Present: true, Span: span, Start: true, End: (span == 1)}
-					mergeMap[startCol] = startState
-					horzMergeMap[startCol] = true // Mark this column as processed by a merge
-
-					// Set merge state for subsequent columns in the span
-					for k := startCol + 1; k < startCol+span; k++ {
-						colState := mergeMap[k]
-						colState.Horizontal = tw.MergeStateOption{Present: true, Span: span, Start: false, End: k == startCol+span-1}
-						mergeMap[k] = colState
-						horzMergeMap[k] = true // Mark as processed
-					}
-				}
-			}
-		}
+		t.applyFooterLeadMerge(position, content, result, numCols, mergeMap, horzMergeMap)
 
 		// Standard horizontal merge logic based on full logical cell content
 		col := 0
@@ -689,4 +608,89 @@ func (t *Table) prepareWithMerges(content [][]string, config tw.CellConfig, posi
 		}())
 	})
 	return result, mergeMap
+}
+
+func (t *Table) applyFooterLeadMerge(position tw.Position, content [][]string, result [][]string, numCols int, mergeMap map[int]tw.MergeState, horzMergeMap map[int]bool) {
+	// Special handling for footer lead merge (often for "TOTAL" spanning empty cells)
+	// This logic only applies if it's a footer and typically to the first (often only) visual line.
+	if position == tw.Footer && len(content) > 0 {
+		lineIdx := 0                                       // Assume footer lead merge applies to the first visual line primarily
+		originalLine := padLine(content[lineIdx], numCols) // Use original content for decision
+		currentLineResult := result[lineIdx]               // Modify the result line
+
+		firstContentIdx := -1
+		var firstContent string
+		for c := 0; c < numCols; c++ {
+			if c >= len(originalLine) {
+				break
+			}
+			trimmedVal := t.Trimmer(originalLine[c])
+
+			if trimmedVal != "" && trimmedVal != "-" { // "-" is often a placeholder not to merge over
+				firstContentIdx = c
+				firstContent = originalLine[c] // Store the raw content for placement
+				break
+			} else if trimmedVal == "-" { // Stop if we hit a hard non-mergeable placeholder
+				break
+			}
+		}
+
+		if firstContentIdx > 0 { // If content starts after the first column
+			span := firstContentIdx + 1 // Merge from col 0 up to and including firstContentIdx
+			startCol := 0
+
+			allEmptyBefore := true
+			for c := 0; c < firstContentIdx; c++ {
+				originalLine[c] = t.Trimmer(originalLine[c])
+				if c >= len(originalLine) || originalLine[c] != "" {
+					allEmptyBefore = false
+					break
+				}
+			}
+
+			if allEmptyBefore {
+				t.logger.Debugf("Footer lead-merge applied line %d: content '%s' from col %d moved to col %d, span %d",
+					lineIdx, firstContent, firstContentIdx, startCol, span)
+
+				if startCol < len(currentLineResult) {
+					currentLineResult[startCol] = firstContent // Place the original content
+				}
+				for k := startCol + 1; k < startCol+span; k++ { // Clear out other cells in the span
+					if k < len(currentLineResult) {
+						currentLineResult[k] = tw.Empty
+					}
+				}
+
+				// Update mergeMap for all visual lines of this logical row
+				for visualLine := 0; visualLine < len(result); visualLine++ {
+					// Only apply the data move to the line where it was detected,
+					// but the merge state should apply to the logical cell (all its visual lines).
+					if visualLine != lineIdx { // For other visual lines, just clear the cells in the span
+						if startCol < len(result[visualLine]) {
+							result[visualLine][startCol] = tw.Empty // Typically empty for other lines in a lead merge
+						}
+						for k := startCol + 1; k < startCol+span; k++ {
+							if k < len(result[visualLine]) {
+								result[visualLine][k] = tw.Empty
+							}
+						}
+					}
+				}
+
+				// Set merge state for the starting column
+				startState := mergeMap[startCol]
+				startState.Horizontal = tw.MergeStateOption{Present: true, Span: span, Start: true, End: (span == 1)}
+				mergeMap[startCol] = startState
+				horzMergeMap[startCol] = true // Mark this column as processed by a merge
+
+				// Set merge state for subsequent columns in the span
+				for k := startCol + 1; k < startCol+span; k++ {
+					colState := mergeMap[k]
+					colState.Horizontal = tw.MergeStateOption{Present: true, Span: span, Start: false, End: k == startCol+span-1}
+					mergeMap[k] = colState
+					horzMergeMap[k] = true // Mark as processed
+				}
+			}
+		}
+	}
 }

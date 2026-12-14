@@ -1294,3 +1294,48 @@ func TestStreamFooterBottomPaddingMatchesBatch(t *testing.T) {
 			batchBuf.String(), streamBuf.String())
 	}
 }
+
+func TestStreamMergedFooterBottomPaddingMatchesBatch(t *testing.T) {
+	cfg := tablewriter.Config{
+		Footer: tw.CellConfig{
+			Padding: tw.CellPadding{Global: tw.Padding{Left: " ", Right: " ", Bottom: "="}},
+			Merging: tw.CellMerging{Mode: tw.MergeHorizontal},
+		},
+		Widths: tw.CellWidth{
+			PerColumn: tw.NewMapper[int, int]().Set(0, 5).Set(1, 5),
+		},
+	}
+
+	var batchBuf bytes.Buffer
+	bt := tablewriter.NewTable(&batchBuf, tablewriter.WithConfig(cfg))
+	bt.Header("A", "B")
+	if err := bt.Append([]string{"x", "y"}); err != nil {
+		t.Fatalf("batch Append failed: %v", err)
+	}
+	bt.Footer("F", "F")
+	if err := bt.Render(); err != nil {
+		t.Fatalf("batch Render failed: %v", err)
+	}
+
+	var streamBuf bytes.Buffer
+	st := tablewriter.NewTable(&streamBuf,
+		tablewriter.WithConfig(cfg),
+		tablewriter.WithStreaming(tw.StreamConfig{Enable: true}),
+	)
+	if err := st.Start(); err != nil {
+		t.Fatalf("Start failed: %v", err)
+	}
+	st.Header("A", "B")
+	if err := st.Append([]string{"x", "y"}); err != nil {
+		t.Fatalf("stream Append failed: %v", err)
+	}
+	st.Footer("F", "F")
+	if err := st.Close(); err != nil {
+		t.Fatalf("Close failed: %v", err)
+	}
+
+	if streamBuf.String() != batchBuf.String() {
+		t.Fatalf("streaming merged footer bottom padding does not match batch output:\n--- batch ---\n%s\n--- stream ---\n%s",
+			batchBuf.String(), streamBuf.String())
+	}
+}

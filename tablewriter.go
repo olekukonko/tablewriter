@@ -33,7 +33,6 @@ type Table struct {
 	renderer     tw.Renderer         // Engine for rendering the table
 	config       Config              // Table configuration settings
 	stringer     any                 // Function to convert rows to strings
-	newLine      string              // Newline character (e.g., "\n")
 	hasPrinted   bool                // Indicates if the table has been rendered
 	logger       *ll.Logger          // Debug trace log
 	trace        *bytes.Buffer       // Debug trace log
@@ -72,7 +71,6 @@ func NewTable(w io.Writer, opts ...Option) *Table {
 		footerWidths: tw.NewMapper[int, int](),
 		renderer:     renderer.NewBlueprint(),
 		config:       defaultConfig(),
-		newLine:      tw.NewLine,
 		trace:        &bytes.Buffer{},
 
 		// Streaming
@@ -634,6 +632,10 @@ func (t *Table) hasFooterElements() bool {
 	hasTopPadding := t.config.Footer.Padding.Global.Top != tw.Empty
 	hasBottomPaddingConfig := t.config.Footer.Padding.Global.Bottom != tw.Empty || t.hasPerColumnBottomPadding()
 	return hasContent || hasTopPadding || hasBottomPaddingConfig
+}
+
+func (t *Table) hasStreamFooterElements() bool {
+	return len(t.streamFooterLines) > 0 || t.hasFooterElements()
 }
 
 // hasPerColumnBottomPadding checks for per-column bottom padding in footer.
