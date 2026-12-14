@@ -948,95 +948,9 @@ func (t *Table) renderFooter(ctx *renderContext, mctx *mergeContext) error {
 	}
 
 	if hasBottomPaddingConfig {
-		paddingLineContentForContext = make([]string, ctx.numCols)
-		formattedPaddingCells := make([]string, ctx.numCols)
-		representativePadChar := " "
-		ctx.logger.Debugf("Constructing Footer Bottom Padding line content strings")
-		for j := 0; j < ctx.numCols; j++ {
-			colWd := ctx.widths[tw.Footer].Get(j)
-			mergeState := tw.MergeState{}
-			if mctx.footerMerges != nil {
-				if state, ok := mctx.footerMerges[j]; ok {
-					mergeState = state
-				}
-			}
-			if mergeState.Horizontal.Present && !mergeState.Horizontal.Start {
-				paddingLineContentForContext[j] = ""
-				formattedPaddingCells[j] = ""
-				continue
-			}
-			padChar := " "
-			if j < len(t.config.Footer.Padding.PerColumn) && t.config.Footer.Padding.PerColumn[j].Bottom != tw.Empty {
-				padChar = t.config.Footer.Padding.PerColumn[j].Bottom
-			} else if t.config.Footer.Padding.Global.Bottom != tw.Empty {
-				padChar = t.config.Footer.Padding.Global.Bottom
-			}
-			paddingLineContentForContext[j] = padChar
-			if j == 0 || representativePadChar == " " {
-				representativePadChar = padChar
-			}
-			padWidth := max(twwidth.Width(padChar), 1)
-			repeatCount := 0
-			if colWd > 0 && padWidth > 0 {
-				repeatCount = colWd / padWidth
-			}
-			if colWd > 0 && repeatCount < 1 && padChar != " " {
-				repeatCount = 1
-			}
-			if colWd == 0 {
-				repeatCount = 0
-			}
-			rawPaddingContent := strings.Repeat(padChar, repeatCount)
-			currentWd := twwidth.Width(rawPaddingContent)
-			if currentWd < colWd {
-				rawPaddingContent += strings.Repeat(" ", colWd-currentWd)
-			}
-			if currentWd > colWd && colWd > 0 {
-				rawPaddingContent = twwidth.Truncate(rawPaddingContent, colWd)
-			}
-			if colWd == 0 {
-				rawPaddingContent = ""
-			}
-			formattedPaddingCells[j] = rawPaddingContent
-		}
-		ctx.logger.Debugf("Manually rendering Footer Bottom Padding line (char like '%s')", representativePadChar)
-		var paddingLineOutput strings.Builder
-		if cfg.Borders.Left.Enabled() {
-			paddingLineOutput.WriteString(cfg.Symbols.Column())
-		}
-		for colIdx := 0; colIdx < ctx.numCols; {
-			if colIdx > 0 && cfg.Settings.Separators.BetweenColumns.Enabled() {
-				shouldAddSeparator := true
-				if prevMergeState, ok := mctx.footerMerges[colIdx-1]; ok {
-					if prevMergeState.Horizontal.Present && !prevMergeState.Horizontal.End {
-						shouldAddSeparator = false
-					}
-				}
-				if shouldAddSeparator {
-					paddingLineOutput.WriteString(cfg.Symbols.Column())
-				}
-			}
-			if colIdx < len(formattedPaddingCells) {
-				paddingLineOutput.WriteString(formattedPaddingCells[colIdx])
-			}
-			currentMergeState := tw.MergeState{}
-			if mctx.footerMerges != nil {
-				if state, ok := mctx.footerMerges[colIdx]; ok {
-					currentMergeState = state
-				}
-			}
-			if currentMergeState.Horizontal.Present && currentMergeState.Horizontal.Start {
-				colIdx += currentMergeState.Horizontal.Span
-			} else {
-				colIdx++
-			}
-		}
-		if cfg.Borders.Right.Enabled() {
-			paddingLineOutput.WriteString(cfg.Symbols.Column())
-		}
-		paddingLineOutput.WriteString(t.newLine)
-		t.writer.Write([]byte(paddingLineOutput.String()))
-		ctx.logger.Debugf("Manually rendered Footer Bottom Padding line: %s", strings.TrimSuffix(paddingLineOutput.String(), t.newLine))
+		paddingLineContentForContext, paddingLine := t.footerBottomPaddingLine(cfg, ctx.widths[tw.Footer], mctx.footerMerges, ctx.numCols)
+		ctx.logger.Debugf("Manually rendering Footer Bottom Padding line: %s", strings.TrimSuffix(paddingLine, t.newLine))
+		t.writer.Write([]byte(paddingLine))
 		hctx.rowIdx = 0
 		hctx.lineIdx = len(ctx.footerLines)
 		hctx.line = paddingLineContentForContext
@@ -1472,4 +1386,93 @@ func (t *Table) determineLocation(lineIdx, totalLines int, topPad, bottomPad str
 		return tw.LocationEnd
 	}
 	return tw.LocationMiddle
+}
+
+// footerBottomPaddingLine builds the raw footer bottom padding line shared by
+// batch and streaming renderers. It returns the context cell values and the
+// complete rendered line, including borders, separators, and the newline.
+func (t *Table) footerBottomPaddingLine(cfg tw.Rendition, widths tw.Mapper[int, int], merges map[int]tw.MergeState, numCols int) ([]string, string) {
+	paddingLineContent := make([]string, numCols)
+	formattedPaddingCells := make([]string, numCols)
+	for j := 0; j < numCols; j++ {
+		colWd := widths.Get(j)
+		mergeState := tw.MergeState{}
+		if merges != nil {
+			if state, ok := merges[j]; ok {
+				mergeState = state
+			}
+		}
+		if mergeState.Horizontal.Present && !mergeState.Horizontal.Start {
+			paddingLineContent[j] = ""
+			formattedPaddingCells[j] = ""
+			continue
+		}
+		padChar := " "
+		if j < len(t.config.Footer.Padding.PerColumn) && t.config.Footer.Padding.PerColumn[j].Bottom != tw.Empty {
+			padChar = t.config.Footer.Padding.PerColumn[j].Bottom
+		} else if t.config.Footer.Padding.Global.Bottom != tw.Empty {
+			padChar = t.config.Footer.Padding.Global.Bottom
+		}
+		paddingLineContent[j] = padChar
+		padWidth := max(twwidth.Width(padChar), 1)
+		repeatCount := 0
+		if colWd > 0 && padWidth > 0 {
+			repeatCount = colWd / padWidth
+		}
+		if colWd > 0 && repeatCount < 1 && padChar != " " {
+			repeatCount = 1
+		}
+		if colWd == 0 {
+			repeatCount = 0
+		}
+		rawPaddingContent := strings.Repeat(padChar, repeatCount)
+		currentWd := twwidth.Width(rawPaddingContent)
+		if currentWd < colWd {
+			rawPaddingContent += strings.Repeat(" ", colWd-currentWd)
+		}
+		if currentWd > colWd && colWd > 0 {
+			rawPaddingContent = twwidth.Truncate(rawPaddingContent, colWd)
+		}
+		if colWd == 0 {
+			rawPaddingContent = ""
+		}
+		formattedPaddingCells[j] = rawPaddingContent
+	}
+
+	var paddingLineOutput strings.Builder
+	if cfg.Borders.Left.Enabled() {
+		paddingLineOutput.WriteString(cfg.Symbols.Column())
+	}
+	for colIdx := 0; colIdx < numCols; {
+		if colIdx > 0 && cfg.Settings.Separators.BetweenColumns.Enabled() {
+			shouldAddSeparator := true
+			if prevMergeState, ok := merges[colIdx-1]; ok {
+				if prevMergeState.Horizontal.Present && !prevMergeState.Horizontal.End {
+					shouldAddSeparator = false
+				}
+			}
+			if shouldAddSeparator {
+				paddingLineOutput.WriteString(cfg.Symbols.Column())
+			}
+		}
+		if colIdx < len(formattedPaddingCells) {
+			paddingLineOutput.WriteString(formattedPaddingCells[colIdx])
+		}
+		currentMergeState := tw.MergeState{}
+		if merges != nil {
+			if state, ok := merges[colIdx]; ok {
+				currentMergeState = state
+			}
+		}
+		if currentMergeState.Horizontal.Present && currentMergeState.Horizontal.Start {
+			colIdx += currentMergeState.Horizontal.Span
+		} else {
+			colIdx++
+		}
+	}
+	if cfg.Borders.Right.Enabled() {
+		paddingLineOutput.WriteString(cfg.Symbols.Column())
+	}
+	paddingLineOutput.WriteString(t.newLine)
+	return paddingLineContent, paddingLineOutput.String()
 }

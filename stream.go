@@ -894,12 +894,17 @@ func (t *Table) streamRenderFooter(processedFooterLines [][]string) error {
 
 	f := t.renderer
 	cfg := t.renderer.Config()
+	footerMerges := t.streamFooterMerges
+	footerWidths := t.horizontalMergedWidths(t.streamWidths, footerMerges, t.streamNumCols)
+	hasTopPadding := t.config.Footer.Padding.Global.Top != tw.Empty
+	hasContentAbove := t.lastRenderedPosition == tw.Row ||
+		t.lastRenderedPosition == tw.Header ||
+		t.lastRenderedPosition == tw.Position("separator")
 
 	//  Render Row/Footer or Header/Footer Separator Line
 	// This separator is drawn if ShowFooterLine is enabled AND there was content before the footer.
 	// The last rendered position (t.lastRenderedPosition) should be Row or Header or "separator".
-	if (t.lastRenderedPosition == tw.Row || t.lastRenderedPosition == tw.Header || t.lastRenderedPosition == tw.Position("separator")) &&
-		cfg.Settings.Lines.ShowFooterLine.Enabled() {
+	if hasContentAbove && cfg.Settings.Lines.ShowFooterLine.Enabled() && !hasTopPadding {
 
 		t.logger.Debug("streamRenderFooter: Rendering Row/Footer or Header/Footer separator line.")
 
@@ -941,8 +946,36 @@ func (t *Table) streamRenderFooter(processedFooterLines [][]string) error {
 	}
 	//  End Render Separator Line
 
-	footerMerges := t.streamFooterMerges
-	footerWidths := t.horizontalMergedWidths(t.streamWidths, footerMerges, t.streamNumCols)
+	if hasTopPadding {
+		location := tw.LocationFirst
+		if hasContentAbove && cfg.Settings.Lines.ShowFooterLine.Enabled() {
+			location = tw.LocationMiddle
+		}
+		paddingLine := t.buildPaddingLineContents(t.config.Footer.Padding.Global.Top, footerWidths, t.streamNumCols, footerMerges)
+		resp := t.streamBuildCellContexts(tw.Footer, 0, 0, [][]string{paddingLine}, footerMerges, t.config.Footer)
+		resp.location = location
+		if len(processedFooterLines) > 0 {
+			nextResp := t.streamBuildCellContexts(tw.Footer, 0, 0, processedFooterLines, footerMerges, t.config.Footer)
+			resp.nextCells = nextResp.cells
+		}
+		t.logger.Debug("streamRenderFooter: Rendering footer top padding line: %v (loc: %v)", paddingLine, location)
+		f.Footer([][]string{paddingLine}, tw.Formatting{
+			Row: tw.RowContext{
+				Widths:       footerWidths,
+				ColMaxWidths: tw.CellWidth{PerColumn: t.streamWidths},
+				Current:      resp.cells,
+				Previous:     resp.prevCells,
+				Next:         resp.nextCells,
+				Position:     tw.Footer,
+				Location:     resp.location,
+			},
+			Level:    tw.LevelFooter,
+			IsSubRow: true,
+
+			NormalizedWidths: t.streamWidths,
+		})
+		t.recordStreamLine(resp, tw.Footer)
+	}
 
 	totalFooterLines := len(processedFooterLines)
 	for i := 0; i < totalFooterLines; i++ {
@@ -988,6 +1021,25 @@ func (t *Table) streamRenderFooter(processedFooterLines [][]string) error {
 		})
 
 		t.recordStreamLine(resp, tw.Footer)
+	}
+
+	if t.config.Footer.Padding.Global.Bottom != tw.Empty || t.hasPerColumnBottomPadding() {
+		contextCells, paddingLine := t.footerBottomPaddingLine(cfg, footerWidths, footerMerges, t.streamNumCols)
+		t.logger.Debugf("streamRenderFooter: Rendering footer bottom padding line: %s", strings.TrimSuffix(paddingLine, t.newLine))
+		var writer io.Writer = t.writer
+		if t.streamCaption != nil {
+			writer = t.streamCaption
+		}
+		if _, err := writer.Write([]byte(paddingLine)); err != nil {
+			t.logger.Errorf("streamRenderFooter: Failed to write footer bottom padding: %v", err)
+		}
+		mergeStates := tw.NewMapper[int, tw.MergeState]()
+		for colIdx, state := range footerMerges {
+			mergeStates[colIdx] = state
+		}
+		t.lastRenderedLineContent = contextCells
+		t.lastRenderedMergeState = mergeStates
+		t.lastRenderedPosition = tw.Footer
 	}
 
 	t.logger.Debug("streamRenderFooter: Footer content rendering completed.")
