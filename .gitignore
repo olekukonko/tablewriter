@@ -7,5 +7,7 @@
 /lab
 dev.sh
 *csv2table
+/wasm/web/*.wasm
+/wasm/web/wasm_exec.js
 _test/
 *.test
