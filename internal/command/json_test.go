@@ -1,10 +1,20 @@
 package command
 
 import (
+	"io"
 	"reflect"
 	"strings"
 	"testing"
 )
+
+func TestNormalizeJSONError(t *testing.T) {
+	if got := normalizeJSONError(io.ErrUnexpectedEOF).Error(); got != "unexpected end of JSON input" {
+		t.Fatalf("normalizeJSONError(ErrUnexpectedEOF) = %q", got)
+	}
+	if got := normalizeJSONError(io.EOF).Error(); got != "EOF" {
+		t.Fatalf("normalizeJSONError(EOF) = %q, want EOF preserved", got)
+	}
+}
 
 func TestParseJSONTableErrors(t *testing.T) {
 	tests := []struct {

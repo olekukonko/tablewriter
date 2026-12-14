@@ -2,6 +2,7 @@ package command
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -22,11 +23,11 @@ func ParseJSONTable(input string, useHeader bool) ([]string, [][]string, bool, e
 	decoder.UseNumber()
 	value, err := decodeJSONValue(decoder)
 	if err != nil {
-		return nil, nil, useHeader, err
+		return nil, nil, useHeader, normalizeJSONError(err)
 	}
 	if _, err := decoder.Token(); err != io.EOF {
 		if err != nil {
-			return nil, nil, useHeader, err
+			return nil, nil, useHeader, normalizeJSONError(err)
 		}
 		return nil, nil, useHeader, fmt.Errorf("unexpected trailing JSON data")
 	}
@@ -256,4 +257,14 @@ func jsonValueToTable(value any, useHeader bool) ([]string, [][]string, bool, er
 	default:
 		return nil, nil, useHeader, fmt.Errorf("JSON input must be an object or array")
 	}
+}
+
+func normalizeJSONError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, io.ErrUnexpectedEOF) || err.Error() == "unexpected EOF" {
+		return errors.New("unexpected end of JSON input")
+	}
+	return err
 }
