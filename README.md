@@ -37,7 +37,7 @@ go get github.com/olekukonko/tablewriter@v1.1.5
 > **Version Guidance**
 > - Legacy: Use `v0.0.5` (stable)
 > - New Features: Use `@latest` (includes generics, super fast streaming APIs)
-> - Legacy Docs: See [README_LEGACY.md](README_LEGACY.md)
+> - Legacy Docs: See [README_LEGACY.md](docs/README_LEGACY.md)
 
 ---
 

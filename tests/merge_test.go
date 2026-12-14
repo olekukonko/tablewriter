@@ -1051,7 +1051,6 @@ func TestAutoHideWithHorizontalMerge(t *testing.T) {
 	var buf bytes.Buffer
 	table := tablewriter.NewTable(
 		&buf,
-		tablewriter.WithAutoHide(tw.On),
 		tablewriter.WithConfig(tablewriter.Config{
 			Row: tw.CellConfig{
 				Merging: tw.CellMerging{
@@ -1060,6 +1059,7 @@ func TestAutoHideWithHorizontalMerge(t *testing.T) {
 			},
 			Debug: true,
 		}),
+		tablewriter.WithAutoHide(tw.On),
 	)
 
 	table.Header([]string{"Group", "", "Value"})
@@ -1067,12 +1067,12 @@ func TestAutoHideWithHorizontalMerge(t *testing.T) {
 	table.Render()
 
 	expected := `
-┌───────┬───────┐
-│ GROUP │ VALUE │
-├───────┼───────┤
-│ Group │ Value │
-│ Group │ Result│
-└───────┴───────┘
+┌───────┬────────┐
+│ GROUP │ VALUE  │
+├───────┼────────┤
+│ Group │ Value  │
+│ Group │ Result │
+└───────┴────────┘
 `
 
 	if !visualCheck(t, "AutoHideWithHorizontalMerge", buf.String(), expected) {
