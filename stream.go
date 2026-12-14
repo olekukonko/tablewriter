@@ -1081,10 +1081,11 @@ func (t *Table) streamRenderHeader(headers []string) error {
 
 	f := t.renderer
 	cfg := t.renderer.Config()
+	headerWidths := t.horizontalMergedWidths(t.streamWidths, headerMerges, t.streamNumCols)
 
 	t.streamRenderHeaderTopBorder(processedHeaderLines, headerMerges)
 
-	t.streamRenderHeaderPadding(t.config.Header.Padding.Global.Top, tw.LocationFirst, -1, headerMerges)
+	t.streamRenderHeaderPadding(t.config.Header.Padding.Global.Top, tw.LocationFirst, -1, headerMerges, headerWidths)
 
 	totalHeaderLines := len(processedHeaderLines)
 	for i := 0; i < totalHeaderLines; i++ {
@@ -1093,7 +1094,7 @@ func (t *Table) streamRenderHeader(headers []string) error {
 		invokeCellCallbacks(t.config.Header.Callbacks, t.streamNumCols)
 		f.Header([][]string{resp.cellsContent}, tw.Formatting{
 			Row: tw.RowContext{
-				Widths:       t.streamWidths,
+				Widths:       headerWidths,
 				ColMaxWidths: tw.CellWidth{PerColumn: t.streamWidths},
 				Current:      resp.cells,
 				Previous:     resp.prevCells,
@@ -1109,7 +1110,7 @@ func (t *Table) streamRenderHeader(headers []string) error {
 		t.recordStreamLine(resp, tw.Header)
 	}
 
-	t.streamRenderHeaderPadding(t.config.Header.Padding.Global.Bottom, tw.LocationEnd, totalHeaderLines, headerMerges)
+	t.streamRenderHeaderPadding(t.config.Header.Padding.Global.Bottom, tw.LocationEnd, totalHeaderLines, headerMerges, headerWidths)
 
 	if cfg.Settings.Lines.ShowHeaderLine.Enabled() && (t.firstRowRendered || len(t.streamFooterLines) > 0) {
 		t.logger.Debug("streamRenderHeader: Rendering header separator line.")
@@ -1138,17 +1139,17 @@ func (t *Table) streamRenderHeader(headers []string) error {
 	return nil
 }
 
-func (t *Table) streamRenderHeaderPadding(padChar string, location tw.Location, lineIdx int, headerMerges map[int]tw.MergeState) {
+func (t *Table) streamRenderHeaderPadding(padChar string, location tw.Location, lineIdx int, headerMerges map[int]tw.MergeState, headerWidths tw.Mapper[int, int]) {
 	if padChar == tw.Empty {
 		return
 	}
 	resp := t.streamBuildCellContexts(tw.Header, 0, lineIdx, nil, headerMerges, t.config.Header)
-	resp.cellsContent = t.buildPaddingLineContents(padChar, t.streamWidths, t.streamNumCols, headerMerges)
+	resp.cellsContent = t.buildPaddingLineContents(padChar, headerWidths, t.streamNumCols, headerMerges)
 	resp.location = location
 	t.logger.Debug("streamRenderHeader: Rendering header padding line: %v (loc: %v)", resp.cellsContent, resp.location)
 	t.renderer.Header([][]string{resp.cellsContent}, tw.Formatting{
 		Row: tw.RowContext{
-			Widths:       t.streamWidths,
+			Widths:       headerWidths,
 			ColMaxWidths: tw.CellWidth{PerColumn: t.streamWidths},
 			Current:      resp.cells,
 			Previous:     resp.prevCells,
