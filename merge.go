@@ -1,0 +1,394 @@
+package tablewriter
+
+import (
+	"strings"
+
+	"github.com/olekukonko/tablewriter/pkg/twwidth"
+	"github.com/olekukonko/tablewriter/tw"
+)
+
+// applyHierarchicalMerges applies hierarchical merges to row content.
+// Parameters ctx and mctx hold rendering and merge state.
+// No return value.
+func (t *Table) applyHierarchicalMerges(ctx *renderContext, mctx *mergeContext) {
+	// First, ensure we should even run this logic.
+	// Check both the new CellMerging struct and the deprecated Formatting field.
+	mergeMode := t.config.Row.Merging.Mode
+	if mergeMode == 0 {
+		mergeMode = t.config.Row.Formatting.MergeMode
+	}
+	if !(mergeMode&tw.MergeHierarchical != 0) {
+		return
+	}
+
+	mergeColumnMapper := t.config.Row.Merging.ByColumnIndex
+	if mergeColumnMapper != nil {
+		ctx.logger.Debugf("Applying hierarchical merges ONLY to specified columns: %v", mergeColumnMapper.Keys())
+	} else {
+		ctx.logger.Debug("Applying hierarchical merges (left-to-right vertical flow - snapshot comparison)")
+	}
+
+	if len(ctx.rowLines) <= 1 {
+		ctx.logger.Debug("Skipping hierarchical merges - less than 2 rows")
+		return
+	}
+	numCols := ctx.numCols
+
+	originalRowLines := make([][][]string, len(ctx.rowLines))
+	for i, row := range ctx.rowLines {
+		originalRowLines[i] = make([][]string, len(row))
+		for j, line := range row {
+			originalRowLines[i][j] = make([]string, len(line))
+			copy(originalRowLines[i][j], line)
+		}
+	}
+	ctx.logger.Debug("Created snapshot of original row data for hierarchical merge comparison.")
+
+	hMergeStartRow := make(map[int]int)
+
+	for r := 1; r < len(ctx.rowLines); r++ {
+		leftCellContinuedHierarchical := false
+
+		for c := 0; c < numCols; c++ {
+			// If a column map is specified, skip columns that are not in it.
+			if mergeColumnMapper != nil && !mergeColumnMapper.Has(c) {
+				leftCellContinuedHierarchical = false // Reset hierarchy tracking
+				continue
+			}
+
+			if mctx.rowMerges[r] == nil {
+				mctx.rowMerges[r] = make(map[int]tw.MergeState)
+			}
+			if mctx.rowMerges[r-1] == nil {
+				mctx.rowMerges[r-1] = make(map[int]tw.MergeState)
+			}
+
+			canCompare := r > 0 &&
+				len(originalRowLines[r]) > 0 &&
+				len(originalRowLines[r-1]) > 0
+
+			if !canCompare {
+				currentState := mctx.rowMerges[r][c]
+				currentState.Hierarchical = tw.MergeStateOption{}
+				mctx.rowMerges[r][c] = currentState
+				ctx.logger.Debugf("HCompare Skipped: r=%d, c=%d - Insufficient data in snapshot", r, c)
+				leftCellContinuedHierarchical = false
+				continue
+			}
+
+			// Join all lines of the cell for comparison
+			currentVal := t.Trimmer(cellText(originalRowLines[r], c))
+			aboveVal := t.Trimmer(cellText(originalRowLines[r-1], c))
+
+			currentState := mctx.rowMerges[r][c]
+			prevStateAbove := mctx.rowMerges[r-1][c]
+
+			valuesMatch := currentVal == aboveVal && currentVal != "" && currentVal != "-"
+			hierarchyAllowed := c == 0 || leftCellContinuedHierarchical
+			shouldContinue := valuesMatch && hierarchyAllowed
+
+			ctx.logger.Debugf("HCompare: r=%d, c=%d; current='%s', above='%s'; match=%v; leftCont=%v; shouldCont=%v",
+				r, c, currentVal, aboveVal, valuesMatch, leftCellContinuedHierarchical, shouldContinue)
+
+			if shouldContinue {
+				currentState.Hierarchical.Present = true
+				currentState.Hierarchical.Start = false
+
+				if prevStateAbove.Hierarchical.Present && !prevStateAbove.Hierarchical.End {
+					startRow, ok := hMergeStartRow[c]
+					if !ok {
+						ctx.logger.Debugf("Hierarchical merge WARNING: Recovering lost start row at r=%d, c=%d. Assuming r-1 was start.", r, c)
+						startRow = r - 1
+						hMergeStartRow[c] = startRow
+						startState := mctx.rowMerges[startRow][c]
+						startState.Hierarchical.Present = true
+						startState.Hierarchical.Start = true
+						startState.Hierarchical.End = false
+						mctx.rowMerges[startRow][c] = startState
+					}
+					ctx.logger.Debugf("Hierarchical merge CONTINUED row %d, col %d. Block previously started row %d", r, c, startRow)
+				} else {
+					startRow := r - 1
+					hMergeStartRow[c] = startRow
+					startState := mctx.rowMerges[startRow][c]
+					startState.Hierarchical.Present = true
+					startState.Hierarchical.Start = true
+					startState.Hierarchical.End = false
+					mctx.rowMerges[startRow][c] = startState
+					ctx.logger.Debugf("Hierarchical merge START detected for block ending at or after row %d, col %d (started at row %d)", r, c, startRow)
+				}
+
+				for lineIdx := range ctx.rowLines[r] {
+					if c < len(ctx.rowLines[r][lineIdx]) {
+						ctx.rowLines[r][lineIdx][c] = tw.Empty
+					}
+				}
+
+				leftCellContinuedHierarchical = true
+			} else {
+				currentState.Hierarchical = tw.MergeStateOption{}
+
+				if startRow, ok := hMergeStartRow[c]; ok {
+					t.finalizeHierarchicalMergeBlock(ctx, mctx, c, startRow, r-1)
+					delete(hMergeStartRow, c)
+				}
+
+				leftCellContinuedHierarchical = false
+			}
+
+			mctx.rowMerges[r][c] = currentState
+		}
+	}
+
+	lastRowIdx := len(ctx.rowLines) - 1
+	if lastRowIdx >= 0 {
+		for c, startRow := range hMergeStartRow {
+			t.finalizeHierarchicalMergeBlock(ctx, mctx, c, startRow, lastRowIdx)
+		}
+	}
+	ctx.logger.Debug("Hierarchical merge processing completed")
+}
+
+// applyHorizontalMerges adjusts column widths for horizontal merges.
+// Parameters include position, ctx for rendering, and mergeStates for merges.
+// No return value.
+func (t *Table) applyHorizontalMerges(position tw.Position, ctx *renderContext, mergeStates map[int]tw.MergeState) {
+	if mergeStates == nil {
+		t.logger.Debugf("applyHorizontalMerges: Skipping %s - no merge states", position)
+		return
+	}
+	t.logger.Debugf("applyHorizontalMerges: Applying HMerge width recalc for %s", position)
+
+	ctx.widths[position] = t.horizontalMergedWidths(ctx.widths[position], mergeStates, ctx.numCols)
+	ctx.logger.Debugf("applyHorizontalMerges: Final widths for %s: %v", position, ctx.widths[position])
+}
+
+// horizontalMergedWidths returns a copy of baseWidths with horizontal merge
+// spans applied.
+func (t *Table) horizontalMergedWidths(baseWidths tw.Mapper[int, int], mergeStates map[int]tw.MergeState, numCols int) tw.Mapper[int, int] {
+	adjusted := tw.NewMapper[int, int]()
+	for i := 0; i < numCols; i++ {
+		adjusted.Set(i, baseWidths.Get(i))
+	}
+	if len(mergeStates) == 0 {
+		return adjusted
+	}
+
+	separatorWidth := 0
+	if t.renderer != nil {
+		rendererConfig := t.renderer.Config()
+		if rendererConfig.Settings.Separators.BetweenColumns.Enabled() {
+			separatorWidth = twwidth.Width(rendererConfig.Symbols.Column())
+		}
+	}
+
+	processed := make(map[int]bool)
+	for col := 0; col < numCols; col++ {
+		if processed[col] {
+			continue
+		}
+		state, exists := mergeStates[col]
+		if !exists || !state.Horizontal.Present || !state.Horizontal.Start {
+			continue
+		}
+		totalWidth := 0
+		span := state.Horizontal.Span
+		for i := 0; i < span && col+i < numCols; i++ {
+			totalWidth += baseWidths.Get(col + i)
+			if i > 0 && separatorWidth > 0 {
+				totalWidth += separatorWidth
+			}
+		}
+		adjusted.Set(col, totalWidth)
+		processed[col] = true
+		for i := 1; i < span && col+i < numCols; i++ {
+			adjusted.Set(col+i, 0)
+			processed[col+i] = true
+		}
+	}
+	return adjusted
+}
+
+// applyVerticalMerges applies vertical merges to row content.
+// Parameters ctx and mctx hold rendering and merge state.
+// No return value.
+func (t *Table) applyVerticalMerges(ctx *renderContext, mctx *mergeContext) {
+	// First, ensure we should even run this logic.
+	// Check both the new CellMerging struct and the deprecated Formatting field.
+	mergeMode := t.config.Row.Merging.Mode
+	if mergeMode == 0 {
+		mergeMode = t.config.Row.Formatting.MergeMode
+	}
+	if !(mergeMode&tw.MergeVertical != 0) {
+		return
+	}
+
+	mergeColumnMapper := t.config.Row.Merging.ByColumnIndex
+	if mergeColumnMapper != nil {
+		ctx.logger.Debugf("Applying vertical merges ONLY to specified columns: %v", mergeColumnMapper.Keys())
+	} else {
+		ctx.logger.Debugf("Applying vertical merges across %d rows", len(ctx.rowLines))
+	}
+
+	numCols := ctx.numCols
+	mergeStartRow := make(map[int]int)
+	mergeStartContent := make(map[int]string)
+	mergeStartWidth := make(map[int]int)
+
+	for i := 0; i < len(ctx.rowLines); i++ {
+		if i >= len(mctx.rowMerges) {
+			newRowMerges := make([]map[int]tw.MergeState, i+1)
+			copy(newRowMerges, mctx.rowMerges)
+			for k := len(mctx.rowMerges); k <= i; k++ {
+				newRowMerges[k] = make(map[int]tw.MergeState)
+			}
+			mctx.rowMerges = newRowMerges
+			ctx.logger.Debugf("Extended rowMerges to index %d", i)
+		} else if mctx.rowMerges[i] == nil {
+			mctx.rowMerges[i] = make(map[int]tw.MergeState)
+		}
+
+		if len(ctx.rowLines[i]) == 0 {
+			continue
+		}
+		currentLineContent := ctx.rowLines[i]
+
+		for col := 0; col < numCols; col++ {
+			// If a column map is specified, skip columns that are not in it.
+			if mergeColumnMapper != nil && !mergeColumnMapper.Has(col) {
+				continue
+			}
+
+			// Join all lines of the cell to compare full content
+			currentValStr := t.Trimmer(cellText(currentLineContent, col))
+
+			startRow, ongoingMerge := mergeStartRow[col]
+			startContent := mergeStartContent[col]
+			mergeState := mctx.rowMerges[i][col]
+
+			if ongoingMerge && currentValStr == startContent && currentValStr != "" && horizontalWidth(mergeState) == mergeStartWidth[col] {
+				mergeState.Vertical = tw.MergeStateOption{
+					Present: true,
+					Span:    0,
+					Start:   false,
+					End:     false,
+				}
+				mctx.rowMerges[i][col] = mergeState
+				for lineIdx := range ctx.rowLines[i] {
+					if col < len(ctx.rowLines[i][lineIdx]) {
+						ctx.rowLines[i][lineIdx][col] = tw.Empty
+					}
+				}
+				ctx.logger.Debugf("Vertical merge continued at row %d, col %d", i, col)
+			} else {
+				if ongoingMerge {
+					endedRow := i - 1
+					if endedRow >= 0 && endedRow >= startRow {
+						startState := mctx.rowMerges[startRow][col]
+						startState.Vertical.Span = (endedRow - startRow) + 1
+						startState.Vertical.End = startState.Vertical.Span == 1
+						mctx.rowMerges[startRow][col] = startState
+
+						endState := mctx.rowMerges[endedRow][col]
+						endState.Vertical.End = true
+						endState.Vertical.Span = startState.Vertical.Span
+						mctx.rowMerges[endedRow][col] = endState
+						ctx.logger.Debugf("Vertical merge ended at row %d, col %d, span %d", endedRow, col, startState.Vertical.Span)
+					}
+					delete(mergeStartRow, col)
+					delete(mergeStartContent, col)
+					delete(mergeStartWidth, col)
+				}
+
+				if currentValStr != "" {
+					mergeState.Vertical = tw.MergeStateOption{
+						Present: true,
+						Span:    1,
+						Start:   true,
+						End:     false,
+					}
+					mctx.rowMerges[i][col] = mergeState
+					mergeStartRow[col] = i
+					mergeStartContent[col] = currentValStr
+					mergeStartWidth[col] = horizontalWidth(mergeState)
+					ctx.logger.Debugf("Vertical merge started at row %d, col %d", i, col)
+				} else if !mergeState.Horizontal.Present {
+					mergeState.Vertical = tw.MergeStateOption{}
+					mctx.rowMerges[i][col] = mergeState
+				}
+			}
+		}
+	}
+
+	lastRowIdx := len(ctx.rowLines) - 1
+	if lastRowIdx >= 0 {
+		for col, startRow := range mergeStartRow {
+			startState := mctx.rowMerges[startRow][col]
+			finalSpan := (lastRowIdx - startRow) + 1
+			startState.Vertical.Span = finalSpan
+			startState.Vertical.End = finalSpan == 1
+			mctx.rowMerges[startRow][col] = startState
+
+			endState := mctx.rowMerges[lastRowIdx][col]
+			endState.Vertical.Present = true
+			endState.Vertical.End = true
+			endState.Vertical.Span = finalSpan
+			if startRow != lastRowIdx {
+				endState.Vertical.Start = false
+			}
+			mctx.rowMerges[lastRowIdx][col] = endState
+			ctx.logger.Debugf("Vertical merge finalized at row %d, col %d, span %d", lastRowIdx, col, finalSpan)
+		}
+	}
+
+	// A vertical merge of horizontally merged cells covers a block of
+	// columns. Give the covered columns the same vertical state so
+	// renderers see the whole block, not just its first column.
+	//
+	// The block wins over the covered columns' own vertical state: a
+	// covered cell is part of the block, so its column's merge cannot
+	// reach past the block's rows. A run of the same value in a covered
+	// column just above or below the block stays a cell of its own.
+	for i := range mctx.rowMerges {
+		for col := 0; col < numCols; col++ {
+			state := mctx.rowMerges[i][col]
+			width := horizontalWidth(state)
+			if width == 1 || !state.Vertical.Present || (state.Vertical.Start && state.Vertical.Span <= 1) {
+				continue
+			}
+			for k := 1; k < width && col+k < numCols; k++ {
+				covered := mctx.rowMerges[i][col+k]
+				covered.Vertical = state.Vertical
+				mctx.rowMerges[i][col+k] = covered
+			}
+		}
+	}
+	ctx.logger.Debug("Vertical merges completed")
+}
+
+// horizontalWidth returns the number of columns a cell covers in its row.
+func horizontalWidth(state tw.MergeState) int {
+	if state.Horizontal.Present && state.Horizontal.Start && state.Horizontal.Span > 1 {
+		return state.Horizontal.Span
+	}
+	return 1
+}
+
+// cellText returns the text of column col across the visual lines of a cell.
+// The lines are joined with newlines, so cells such as "ab\nc" and "a\nbc"
+// do not compare as equal when merges are detected. Empty lines at the end,
+// which only pad the cell to the height of the row, are left out.
+func cellText(lines [][]string, col int) string {
+	parts := make([]string, 0, len(lines))
+	for _, line := range lines {
+		if col < len(line) {
+			parts = append(parts, line[col])
+		} else {
+			parts = append(parts, tw.Empty)
+		}
+	}
+	for len(parts) > 0 && parts[len(parts)-1] == tw.Empty {
+		parts = parts[:len(parts)-1]
+	}
+	return strings.Join(parts, tw.NewLine)
+}
