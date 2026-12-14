@@ -231,6 +231,37 @@ func TestWrapStringWithSpacesMultiByteLastWord(t *testing.T) {
 	}
 }
 
+// A no-break space binds a number to its unit: "١٠٠ كم" (Arabic-Indic digits),
+// "50 €" with U+202F, "1 000" with U+2007. It is not a place to end a line, and
+// it is kept as it was written instead of turning into an ordinary space.
+func TestWrapStringKeepsNoBreakSpaces(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		in   string
+		lim  int
+		want []string
+	}{
+		{"arabic digits and unit", "المسافة ١٠٠\u00a0كم", 10, []string{"المسافة", "١٠٠\u00a0كم"}},
+		{"narrow no-break space before a currency", "الثمن 50\u202f€ نقدا", 8, []string{"الثمن", "50\u202f€", "نقدا"}},
+		{"figure space in a number", "a 1\u2007000", 4, []string{"a", "1\u2007000"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, _ := WrapString(tc.in, tc.lim)
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("WrapString(%q, %d) = %q, want %q", tc.in, tc.lim, got, tc.want)
+			}
+			got, _ = WrapStringWithSpaces(tc.in, tc.lim)
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("WrapStringWithSpaces(%q, %d) = %q, want %q", tc.in, tc.lim, got, tc.want)
+			}
+		})
+	}
+
+	if got, want := SplitWords("a\u00a0b c"), []string{"a\u00a0b", "c"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("SplitWords = %q, want %q", got, want)
+	}
+}
+
 func TestWrapWords(t *testing.T) {
 	for _, tc := range []struct {
 		name  string

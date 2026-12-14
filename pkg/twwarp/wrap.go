@@ -24,12 +24,23 @@ const (
 
 const defaultPenalty = 1e5
 
+// isBreakSpace reports whether c separates words. The no-break spaces
+// (U+00A0, U+2007, U+202F) are spaces to unicode.IsSpace but must never end a
+// line: they bind the digits of "١٠٠ كم" or "10 €" to their unit.
+func isBreakSpace(c rune) bool {
+	switch c {
+	case '\u00a0', '\u2007', '\u202f':
+		return false
+	}
+	return unicode.IsSpace(c)
+}
+
 func SplitWords(s string) []string {
 	words := make([]string, 0, len(s)/5)
 	var wordBegin int
 	wordPending := false
 	for i, c := range s {
-		if unicode.IsSpace(c) {
+		if isBreakSpace(c) {
 			if wordPending {
 				words = append(words, s[wordBegin:i])
 				wordPending = false
@@ -82,7 +93,7 @@ func WrapStringWithSpaces(s string, lim int) ([]string, int) {
 	if len(s) == 0 {
 		return []string{""}, lim
 	}
-	if strings.TrimSpace(s) == "" { // All spaces
+	if strings.TrimFunc(s, isBreakSpace) == "" { // All spaces
 		if twwidth.Width(s) <= lim {
 			return []string{s}, twwidth.Width(s)
 		}
@@ -95,9 +106,9 @@ func WrapStringWithSpaces(s string, lim int) ([]string, int) {
 	}
 
 	var leadingSpaces, trailingSpaces, coreContent string
-	firstNonSpace := strings.IndexFunc(s, func(r rune) bool { return !unicode.IsSpace(r) })
+	firstNonSpace := strings.IndexFunc(s, func(r rune) bool { return !isBreakSpace(r) })
 	leadingSpaces = s[:firstNonSpace]
-	lastNonSpace := strings.LastIndexFunc(s, func(r rune) bool { return !unicode.IsSpace(r) })
+	lastNonSpace := strings.LastIndexFunc(s, func(r rune) bool { return !isBreakSpace(r) })
 	// lastNonSpace is the byte index of the last non-space rune's first byte;
 	// the content ends after the whole rune, not after its first byte, or a
 	// multi-byte rune is cut in two and measured as the broken remainder.
