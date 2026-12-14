@@ -24,9 +24,6 @@ type CellMerging struct {
 	// If the mapper is nil or empty, merging applies to all columns (if Mode is set).
 	// Otherwise, only columns with an index present as a key will be merged.
 	ByColumnIndex Mapper[int, bool]
-
-	// ByRowIndex is reserved for future features to specify merging on specific rows.
-	ByRowIndex Mapper[int, bool]
 }
 
 // CellPadding defines padding settings for table cells.

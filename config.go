@@ -14,7 +14,6 @@ type Config struct {
 	Stream   tw.StreamConfig
 	Behavior tw.Behavior
 	Widths   tw.CellWidth
-	Counter  tw.Counter
 }
 
 // ConfigBuilder provides a fluent interface for building Config
@@ -1180,18 +1179,25 @@ func defaultConfig() Config {
 // mergeCellConfig merges a source CellConfig into a destination CellConfig, prioritizing non-default source values.
 // It handles deep merging for complex fields like padding and callbacks.
 func mergeCellConfig(dst, src tw.CellConfig) tw.CellConfig {
+	dst = mergeCellFormatting(dst, src)
+	dst = mergeCellPadding(dst, src)
+	dst = mergeCellCallbacks(dst, src)
+	dst = mergeCellFilters(dst, src)
+	dst = mergeCellAlignment(dst, src)
+	dst = mergeCellMaxWidths(dst, src)
+	return dst
+}
+
+func mergeCellFormatting(dst, src tw.CellConfig) tw.CellConfig {
 	if src.Formatting.Alignment != tw.Empty {
 		dst.Formatting.Alignment = src.Formatting.Alignment
 	}
-
 	if src.Formatting.AutoWrap != 0 {
 		dst.Formatting.AutoWrap = src.Formatting.AutoWrap
 	}
 	if src.ColMaxWidths.Global != 0 {
 		dst.ColMaxWidths.Global = src.ColMaxWidths.Global
 	}
-
-	// Handle merging of the new CellMerging struct and the deprecated MergeMode
 	if src.Merging.Mode != 0 {
 		dst.Merging.Mode = src.Merging.Mode
 		dst.Formatting.MergeMode = src.Merging.Mode
@@ -1199,19 +1205,19 @@ func mergeCellConfig(dst, src tw.CellConfig) tw.CellConfig {
 		dst.Merging.Mode = src.Formatting.MergeMode
 		dst.Formatting.MergeMode = src.Formatting.MergeMode
 	}
-
 	if src.Merging.ByColumnIndex != nil {
 		dst.Merging.ByColumnIndex = src.Merging.ByColumnIndex.Clone()
 	}
-
 	if src.Formatting.AutoFormat != tw.Unknown {
 		dst.Formatting.AutoFormat = src.Formatting.AutoFormat
 	}
+	return dst
+}
 
+func mergeCellPadding(dst, src tw.CellConfig) tw.CellConfig {
 	if src.Padding.Global.Paddable() {
 		dst.Padding.Global = src.Padding.Global
 	}
-
 	if len(src.Padding.PerColumn) > 0 {
 		if dst.Padding.PerColumn == nil {
 			dst.Padding.PerColumn = make([]tw.Padding, len(src.Padding.PerColumn))
@@ -1224,6 +1230,10 @@ func mergeCellConfig(dst, src tw.CellConfig) tw.CellConfig {
 			}
 		}
 	}
+	return dst
+}
+
+func mergeCellCallbacks(dst, src tw.CellConfig) tw.CellConfig {
 	if src.Callbacks.Global != nil {
 		dst.Callbacks.Global = src.Callbacks.Global
 	}
@@ -1239,6 +1249,10 @@ func mergeCellConfig(dst, src tw.CellConfig) tw.CellConfig {
 			}
 		}
 	}
+	return dst
+}
+
+func mergeCellFilters(dst, src tw.CellConfig) tw.CellConfig {
 	if src.Filter.Global != nil {
 		dst.Filter.Global = src.Filter.Global
 	}
@@ -1254,12 +1268,13 @@ func mergeCellConfig(dst, src tw.CellConfig) tw.CellConfig {
 			}
 		}
 	}
+	return dst
+}
 
-	// Merge Alignment
+func mergeCellAlignment(dst, src tw.CellConfig) tw.CellConfig {
 	if src.Alignment.Global != tw.Empty {
 		dst.Alignment.Global = src.Alignment.Global
 	}
-
 	if len(src.Alignment.PerColumn) > 0 {
 		if dst.Alignment.PerColumn == nil {
 			dst.Alignment.PerColumn = make([]tw.Align, len(src.Alignment.PerColumn))
@@ -1272,7 +1287,6 @@ func mergeCellConfig(dst, src tw.CellConfig) tw.CellConfig {
 			}
 		}
 	}
-
 	if len(src.ColumnAligns) > 0 {
 		if dst.ColumnAligns == nil {
 			dst.ColumnAligns = make([]tw.Align, len(src.ColumnAligns))
@@ -1285,7 +1299,10 @@ func mergeCellConfig(dst, src tw.CellConfig) tw.CellConfig {
 			}
 		}
 	}
+	return dst
+}
 
+func mergeCellMaxWidths(dst, src tw.CellConfig) tw.CellConfig {
 	if len(src.ColMaxWidths.PerColumn) > 0 {
 		if dst.ColMaxWidths.PerColumn == nil {
 			dst.ColMaxWidths.PerColumn = make(map[int]int)
@@ -1355,7 +1372,8 @@ func mergeStreamConfig(dst, src tw.StreamConfig) tw.StreamConfig {
 	if src.Enable {
 		dst.Enable = true
 	}
-
-	dst.StrictColumns = src.StrictColumns
+	if src.StrictColumns {
+		dst.StrictColumns = true
+	}
 	return dst
 }

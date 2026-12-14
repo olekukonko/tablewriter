@@ -331,7 +331,6 @@ type Config struct {
 	Stream   tw.StreamConfig
 	Behavior tw.Behavior
 	Widths   tw.CellWidth
-	Counter  tw.Counter
 }
 ```
 
@@ -344,7 +343,6 @@ type Config struct {
 - `Behavior` holds table-wide behavior: trimming, auto-hiding empty
   columns, header/footer visibility, compact merging, and struct handling.
 - `Widths` holds a `tw.CellWidth` for fixed column widths.
-- `Counter` holds a `tw.Counter` for line counting.
 
 Pass a finished `Config` with `WithConfig`:
 
@@ -758,15 +756,12 @@ appended, and the footer and bottom border print when `Close` runs. The
 output appears incrementally, which is what makes streaming right for
 progress displays, log tails, and long-running jobs.
 
-`tw.StreamConfig` has three fields:
+`tw.StreamConfig` has two fields:
 
 - `Enable` - turns streaming on.
 - `StrictColumns` - when true, `Append` returns an error if a row's cell
   count does not match the established column count. When false (the
   default), mismatched rows are padded or truncated with a warning log.
-- `Widths` - a `tw.CellWidth` for streaming width control. Deprecated in
-  favor of top-level `Config.Widths`, but still respected when
-  `Config.Widths` is not set.
 
 Two behaviors differ in streaming mode: auto-hiding empty columns is
 ignored (the renderer cannot know a column is empty until the stream
@@ -1597,7 +1592,7 @@ spanning the rows or columns they cover. The mode lives on
   spans the rows of every distinct value beneath it.
 
 `CellMerging.ByColumnIndex` (a `Mapper[int, bool]`) restricts merging to
-specific columns; `ByRowIndex` is reserved for future use. The per-section
+specific columns. The per-section
 options are `WithHeaderMergeMode`, `WithRowMergeMode`, and
 `WithFooterMergeMode`, and the builder form is `Row().Merging().WithMode(...).ByColumnIndex([]int{...})`.
 
@@ -1835,8 +1830,7 @@ The configuration surface also lives in `tw`:
   [Configuration](#configuration).
 - `tw.Behavior` - table-wide behavior, including `Structs` (`tw.Struct`
   with `AutoHeader` and `Tags`).
-- `tw.StreamConfig` - streaming mode: `Enable`, `StrictColumns`, and the
-  deprecated `Widths`.
+- `tw.StreamConfig` - streaming mode: `Enable` and `StrictColumns`.
 - `tw.Counter` and `tw.LineCounter` - line counting. `LineCounter` has
   `Total()` and `Write()`; attach one with `WithLineCounter()` and read it
   back with `Table.Counters()`.
