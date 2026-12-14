@@ -147,14 +147,18 @@ func (t *Table) Start() error {
 			t.logger.Debugf("PerColumn widths map is effectively empty or contains only negative values, streamNumCols = 0.")
 		}
 
-	} else if t.config.Widths.Global > 0 {
+	} else if t.config.Widths.Global > 0 || t.config.MaxWidth > 0 {
+		globalLimit := t.config.Widths.Global
+		if globalLimit <= 0 {
+			globalLimit = t.config.MaxWidth
+		}
 		// Global width is set, but we don't know the number of columns yet.
 		// Defer applying global width until the first data (Header or first Row) arrives.
 		// Store a placeholder or flag indicating global width should be used.
 		// The simple way for now: Keep streamWidths empty, signal the global width preference.
 		// The width calculation function called later will need to check StreamConfig.Widths.Global
 		// if streamWidths is empty.
-		t.logger.Debugf("Global stream width %d set in StreamConfig. Will derive numCols from first data.", t.config.Widths.Global)
+		t.logger.Debugf("Global stream width %d set in config. Will derive numCols from first data.", globalLimit)
 		t.streamWidths = tw.NewMapper[int, int]() // Initialize as empty, will be populated later
 		// Note: No need to store Global width value here, it's available in t.config.Stream.Widths.Global
 
@@ -656,9 +660,13 @@ func (t *Table) streamCalculateWidths(sampling []string, config tw.CellConfig) i
 		}
 	}
 
-	// Apply Global Constraint (if t.config.Widths.Global > 0)
-	if t.config.Widths.Global > 0 && t.streamNumCols > 0 {
-		t.logger.Debug("streamCalculateWidths: Applying global stream width constraint %d", t.config.Widths.Global)
+	// Apply Global Constraint (Widths.Global takes precedence over MaxWidth, matching batch mode)
+	globalLimit := t.config.Widths.Global
+	if globalLimit <= 0 && t.config.MaxWidth > 0 {
+		globalLimit = t.config.MaxWidth
+	}
+	if globalLimit > 0 && t.streamNumCols > 0 {
+		t.logger.Debug("streamCalculateWidths: Applying global stream width constraint %d", globalLimit)
 		currentTotalColumnWidthsSum := 0
 		t.streamWidths.Each(func(_, w int) {
 			currentTotalColumnWidthsSum += w
@@ -687,10 +695,10 @@ func (t *Table) streamCalculateWidths(sampling []string, config tw.CellConfig) i
 
 		totalWidthIncludingSeparators := currentTotalColumnWidthsSum + numSeparators
 
-		if t.config.Widths.Global < totalWidthIncludingSeparators && totalWidthIncludingSeparators > 0 {
-			t.logger.Debug("streamCalculateWidths: Total calculated width (%d incl separators) exceeds global stream width (%d). Shrinking.", totalWidthIncludingSeparators, t.config.Widths.Global)
+		if globalLimit < totalWidthIncludingSeparators && totalWidthIncludingSeparators > 0 {
+			t.logger.Debug("streamCalculateWidths: Total calculated width (%d incl separators) exceeds global stream width (%d). Shrinking.", totalWidthIncludingSeparators, globalLimit)
 
-			targetSumForColumnWidths := t.config.Widths.Global - numSeparators
+			targetSumForColumnWidths := globalLimit - numSeparators
 			if targetSumForColumnWidths < t.streamNumCols && t.streamNumCols > 0 { // Ensure at least 1 per column if possible
 				targetSumForColumnWidths = t.streamNumCols
 			} else if targetSumForColumnWidths < 0 {
@@ -725,7 +733,7 @@ func (t *Table) streamCalculateWidths(sampling []string, config tw.CellConfig) i
 			}
 			t.logger.Debug("streamCalculateWidths: Widths after scaling and distribution: %v", t.streamWidths)
 		} else {
-			t.logger.Debug("streamCalculateWidths: Total calculated width (%d) fits global stream width (%d). No scaling needed.", totalWidthIncludingSeparators, t.config.Widths.Global)
+			t.logger.Debug("streamCalculateWidths: Total calculated width (%d) fits global stream width (%d). No scaling needed.", totalWidthIncludingSeparators, globalLimit)
 		}
 	}
 

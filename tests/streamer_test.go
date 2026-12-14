@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/olekukonko/tablewriter"
+	"github.com/olekukonko/tablewriter/pkg/twwidth"
 	"github.com/olekukonko/tablewriter/renderer"
 	"github.com/olekukonko/tablewriter/tw"
 )
@@ -652,4 +653,95 @@ func TestStreamFormating(t *testing.T) {
 		fmt.Println(st.Debug())
 		t.Fail()
 	}
+}
+
+func TestStreamMaxWidth(t *testing.T) {
+	headers := []string{
+		"Very Long First Column Header Name",
+		"Another Very Long Second Column Header",
+	}
+	row := []string{
+		"Some long content in the first column",
+		"Some long content in the second column",
+	}
+
+	assertMaxLineWidth := func(t *testing.T, out string, maxW int) {
+		t.Helper()
+		lines := strings.Split(strings.TrimSpace(out), "\n")
+		if len(lines) == 0 {
+			t.Fatal("expected non-empty rendered table")
+		}
+		for i, line := range lines {
+			if w := twwidth.Width(line); w > maxW {
+				t.Errorf("line %d width %d exceeds max width %d: %q", i, w, maxW, line)
+			}
+		}
+	}
+
+	t.Run("WithMaxWidth", func(t *testing.T) {
+		var buf bytes.Buffer
+		st := tablewriter.NewTable(&buf,
+			tablewriter.WithStreaming(tw.StreamConfig{Enable: true}),
+			tablewriter.WithMaxWidth(30),
+		)
+		if err := st.Start(); err != nil {
+			t.Fatalf("Start failed: %v", err)
+		}
+		st.Header(headers)
+		if err := st.Append(row); err != nil {
+			t.Fatalf("Append failed: %v", err)
+		}
+		if err := st.Close(); err != nil {
+			t.Fatalf("Close failed: %v", err)
+		}
+		assertMaxLineWidth(t, buf.String(), 30)
+	})
+
+	t.Run("ConfigMaxWidth", func(t *testing.T) {
+		var buf bytes.Buffer
+		st := tablewriter.NewTable(&buf,
+			tablewriter.WithConfig(tablewriter.Config{MaxWidth: 30}),
+			tablewriter.WithStreaming(tw.StreamConfig{Enable: true}),
+		)
+		if err := st.Start(); err != nil {
+			t.Fatalf("Start failed: %v", err)
+		}
+		st.Header(headers)
+		if err := st.Append(row); err != nil {
+			t.Fatalf("Append failed: %v", err)
+		}
+		if err := st.Close(); err != nil {
+			t.Fatalf("Close failed: %v", err)
+		}
+		assertMaxLineWidth(t, buf.String(), 30)
+	})
+
+	t.Run("WidthsGlobalPrecedenceOverMaxWidth", func(t *testing.T) {
+		var buf bytes.Buffer
+		st := tablewriter.NewTable(&buf,
+			tablewriter.WithConfig(tablewriter.Config{
+				MaxWidth: 25,
+				Widths:   tw.CellWidth{Global: 40},
+			}),
+			tablewriter.WithStreaming(tw.StreamConfig{Enable: true}),
+		)
+		if err := st.Start(); err != nil {
+			t.Fatalf("Start failed: %v", err)
+		}
+		st.Header(headers)
+		if err := st.Append(row); err != nil {
+			t.Fatalf("Append failed: %v", err)
+		}
+		if err := st.Close(); err != nil {
+			t.Fatalf("Close failed: %v", err)
+		}
+		lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
+		if len(lines) == 0 {
+			t.Fatal("expected non-empty rendered table")
+		}
+		topW := twwidth.Width(lines[0])
+		if topW <= 25 || topW > 40 {
+			t.Errorf("expected Widths.Global(40) to take precedence over MaxWidth(25), got width %d", topW)
+		}
+	})
 }
