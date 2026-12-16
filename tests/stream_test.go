@@ -1420,58 +1420,98 @@ func TestStreamHeaderMergeHorizontal(t *testing.T) {
 }
 
 func TestStreamPartialPerColumnWidths(t *testing.T) {
-	t.Run("middle column fixed with header", func(t *testing.T) {
-		var buf bytes.Buffer
-		st := createStreamTable(t, &buf, tablewriter.WithConfig(tablewriter.Config{
-			Stream: tw.StreamConfig{Enable: true},
-			Widths: tw.CellWidth{
-				PerColumn: tw.NewMapper[int, int]().Set(1, 10),
+	tests := []struct {
+		name     string
+		widths   tw.CellWidth
+		header   []string
+		rows     [][]string
+		expected string
+	}{
+		{
+			name:   "middle column fixed with header",
+			widths: tw.CellWidth{PerColumn: tw.NewMapper[int, int]().Set(1, 10)},
+			header: []string{"ID", "Desc", "Status"},
+			rows:   [][]string{{"1", "alpha", "OK"}},
+			expected: `
+				┌────────┬──────────┬──────────┐
+				│   ID   │   DESC   │  STATUS  │
+				├────────┼──────────┼──────────┤
+				│ 1      │ alpha    │ OK       │
+				└────────┴──────────┴──────────┘
+			`,
+		},
+		{
+			name:   "first column fixed without header",
+			widths: tw.CellWidth{PerColumn: tw.NewMapper[int, int]().Set(0, 6)},
+			rows:   [][]string{{"A1", "beta", "READY"}},
+			expected: `
+				┌──────┬────────┬─────────┐
+				│ A1   │ beta   │ READY   │
+				└──────┴────────┴─────────┘
+			`,
+		},
+		{
+			// The global width limits the table even when every column is set in PerColumn.
+			name: "global width applies with full PerColumn",
+			widths: tw.CellWidth{
+				Global:    20,
+				PerColumn: tw.NewMapper[int, int]().Set(0, 12).Set(1, 12).Set(2, 12),
 			},
-		}))
-
-		if err := st.Start(); err != nil {
-			t.Fatalf("Start: %v", err)
-		}
-		st.Header([]string{"ID", "Desc", "Status"})
-		if err := st.Append([]string{"1", "alpha", "OK"}); err != nil {
-			t.Fatalf("Append: %v", err)
-		}
-		if err := st.Close(); err != nil {
-			t.Fatalf("Close: %v", err)
-		}
-
-		out := buf.String()
-		for _, want := range []string{"ID", "DESC", "STATUS", "1", "alpha", "OK"} {
-			if !strings.Contains(out, want) {
-				t.Errorf("streaming output missing %q:\n%s", want, out)
+			header: []string{"ID", "Desc", "Status"},
+			rows:   [][]string{{"1", "alpha", "OK"}},
+			expected: `
+				┌──────┬─────┬─────┐
+				│  ID  │ D…  │ S…  │
+				├──────┼─────┼─────┤
+				│ 1    │ alp │ OK  │
+				│      │ ha  │     │
+				└──────┴─────┴─────┘
+			`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			st := createStreamTable(t, &buf, tablewriter.WithConfig(tablewriter.Config{
+				Stream: tw.StreamConfig{Enable: true},
+				Widths: tt.widths,
+			}))
+			if err := st.Start(); err != nil {
+				t.Fatalf("Start: %v", err)
 			}
-		}
-	})
-
-	t.Run("first column fixed without header", func(t *testing.T) {
-		var buf bytes.Buffer
-		st := createStreamTable(t, &buf, tablewriter.WithConfig(tablewriter.Config{
-			Stream: tw.StreamConfig{Enable: true},
-			Widths: tw.CellWidth{
-				PerColumn: tw.NewMapper[int, int]().Set(0, 6),
-			},
-		}))
-
-		if err := st.Start(); err != nil {
-			t.Fatalf("Start: %v", err)
-		}
-		if err := st.Append([]string{"A1", "beta", "READY"}); err != nil {
-			t.Fatalf("Append: %v", err)
-		}
-		if err := st.Close(); err != nil {
-			t.Fatalf("Close: %v", err)
-		}
-
-		out := buf.String()
-		for _, want := range []string{"A1", "beta", "READY"} {
-			if !strings.Contains(out, want) {
-				t.Errorf("streaming output missing %q:\n%s", want, out)
+			if tt.header != nil {
+				st.Header(tt.header)
 			}
-		}
-	})
+			for _, row := range tt.rows {
+				if err := st.Append(row); err != nil {
+					t.Fatalf("Append: %v", err)
+				}
+			}
+			if err := st.Close(); err != nil {
+				t.Fatalf("Close: %v", err)
+			}
+			if !visualCheck(t, "StreamPartialPerColumnWidths/"+tt.name, buf.String(), tt.expected) {
+				t.Fail()
+			}
+		})
+	}
+}
+
+// Widths are derived from the first data, so a stream that never receives any
+// has no columns and must not draw a lone border.
+func TestStreamStartCloseWithoutData(t *testing.T) {
+	var buf bytes.Buffer
+	st := createStreamTable(t, &buf, tablewriter.WithConfig(tablewriter.Config{
+		Stream: tw.StreamConfig{Enable: true},
+		Widths: tw.CellWidth{PerColumn: tw.NewMapper[int, int]().Set(0, 6).Set(1, 6)},
+	}))
+	if err := st.Start(); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if got := buf.String(); got != "" {
+		t.Errorf("expected no output, got:\n%s", got)
+	}
 }
