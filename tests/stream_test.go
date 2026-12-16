@@ -1340,6 +1340,85 @@ func TestStreamWriteErrorBeforeCloseError(t *testing.T) {
 	}
 }
 
+func TestStreamHeaderMergeHorizontal(t *testing.T) {
+	t.Run("basic", func(t *testing.T) {
+		var buf bytes.Buffer
+		st := tablewriter.NewTable(&buf,
+			tablewriter.WithConfig(tablewriter.Config{
+				Header: tw.CellConfig{
+					Merging: tw.CellMerging{Mode: tw.MergeHorizontal},
+				},
+				Widths: tw.CellWidth{
+					PerColumn: tw.NewMapper[int, int]().Set(0, 7).Set(1, 7).Set(2, 7),
+				},
+			}),
+			tablewriter.WithStreaming(tw.StreamConfig{Enable: true}),
+		)
+		if err := st.Start(); err != nil {
+			t.Fatalf("Start failed: %v", err)
+		}
+		st.Header("Name", "Name", "n")
+		if err := st.Append([]string{"Alice", "Smith", "1"}); err != nil {
+			t.Fatalf("Append failed: %v", err)
+		}
+		if err := st.Close(); err != nil {
+			t.Fatalf("Close failed: %v", err)
+		}
+
+		expected := `
+			┌───────────────┬───────┐
+			│     NAME      │   N   │
+			├───────┬───────┼───────┤
+			│ Alice │ Smith │ 1     │
+			└───────┴───────┴───────┘
+		`
+		if !visualCheck(t, "StreamHeaderMergeHorizontal/basic", buf.String(), expected) {
+			t.Fail()
+		}
+	})
+
+	t.Run("with_padding", func(t *testing.T) {
+		var buf bytes.Buffer
+		st := tablewriter.NewTable(&buf,
+			tablewriter.WithConfig(tablewriter.Config{
+				Header: tw.CellConfig{
+					Merging: tw.CellMerging{Mode: tw.MergeHorizontal},
+					Padding: tw.CellPadding{
+						Global: tw.Padding{Top: " ", Bottom: " ", Left: " ", Right: " "},
+					},
+				},
+				Widths: tw.CellWidth{
+					PerColumn: tw.NewMapper[int, int]().Set(0, 7).Set(1, 7).Set(2, 7),
+				},
+			}),
+			tablewriter.WithStreaming(tw.StreamConfig{Enable: true}),
+		)
+		if err := st.Start(); err != nil {
+			t.Fatalf("Start failed: %v", err)
+		}
+		st.Header("Name", "Name", "n")
+		if err := st.Append([]string{"Alice", "Smith", "1"}); err != nil {
+			t.Fatalf("Append failed: %v", err)
+		}
+		if err := st.Close(); err != nil {
+			t.Fatalf("Close failed: %v", err)
+		}
+
+		expected := `
+			┌───────────────┬───────┐
+			│               │       │
+			│     NAME      │   N   │
+			│               │       │
+			├───────┬───────┼───────┤
+			│ Alice │ Smith │ 1     │
+			└───────┴───────┴───────┘
+		`
+		if !visualCheck(t, "StreamHeaderMergeHorizontal/with_padding", buf.String(), expected) {
+			t.Fail()
+		}
+	})
+}
+
 func TestStreamPartialPerColumnWidths(t *testing.T) {
 	t.Run("middle column fixed with header", func(t *testing.T) {
 		var buf bytes.Buffer

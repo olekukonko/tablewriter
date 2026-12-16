@@ -453,6 +453,88 @@ func TestMarkdownMixedAlignments(t *testing.T) {
 	}
 }
 
+func TestMarkdownMultiLineHeader(t *testing.T) {
+	tests := []struct {
+		name     string
+		opts     []tablewriter.Option
+		header   []string
+		expected string
+	}{
+		{
+			name:   "line break",
+			opts:   []tablewriter.Option{tablewriter.WithHeaderAutoFormat(tw.Off)},
+			header: []string{"Name", "Home\nAddress"},
+			expected: `
+| Name | Home Address |
+|:-----|:--------|
+| Ann  | Oslo    |
+`,
+		},
+		{
+			name:   "cells with different line counts",
+			opts:   []tablewriter.Option{tablewriter.WithHeaderAutoFormat(tw.Off)},
+			header: []string{"First\nName", "A\n\nB|C"},
+			expected: `
+| First Name | A B\|C |
+|:------|:-----|
+| Ann   | Oslo |
+`,
+		},
+		{
+			name: "wrapped",
+			opts: []tablewriter.Option{
+				tablewriter.WithHeaderAutoWrap(tw.WrapNormal),
+				tablewriter.WithHeaderMaxWidth(14),
+			},
+			header: []string{"Name", "Home address of the person"},
+			expected: `
+| NAME | HOME ADDRESS OF THE PERSON |
+|:-----|:-------------|
+| Ann  | Oslo         |
+`,
+		},
+		{
+			name: "streaming",
+			opts: []tablewriter.Option{
+				tablewriter.WithHeaderAutoFormat(tw.Off),
+				tablewriter.WithStreaming(tw.StreamConfig{Enable: true}),
+			},
+			header: []string{"Name", "Home\nAddress"},
+			expected: `
+|  Name  | Home Address |
+|:-------|:----------|
+| Ann    | Oslo      |
+`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			table := tablewriter.NewTable(&buf, append(tt.opts, tablewriter.WithRenderer(renderer.NewMarkdown()))...)
+			streaming := table.Config().Stream.Enable
+			if streaming {
+				if err := table.Start(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			table.Header(tt.header)
+			if err := table.Append([]string{"Ann", "Oslo"}); err != nil {
+				t.Fatal(err)
+			}
+			finish := table.Render
+			if streaming {
+				finish = table.Close
+			}
+			if err := finish(); err != nil {
+				t.Fatal(err)
+			}
+			if !visualCheck(t, "MarkdownMultiLineHeader", buf.String(), tt.expected) {
+				t.Error(table.Debug())
+			}
+		})
+	}
+}
+
 func TestMarkdownNoBorders(t *testing.T) {
 	var buf bytes.Buffer
 	table := tablewriter.NewTable(&buf,

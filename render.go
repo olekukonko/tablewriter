@@ -383,7 +383,8 @@ func (t *Table) render() error {
 		(t.caption.Spot >= tw.SpotTopLeft && t.caption.Spot <= tw.SpotBottomRight)
 
 	var tableStringBuffer *strings.Builder
-	targetWriter := t.writer // Can be the original writer or the MultiWriter.
+	finalWriter := t.writer
+	targetWriter := finalWriter
 
 	// If a caption is present, the main table content must be rendered to an
 	// in-memory buffer first to calculate its final width.
@@ -443,7 +444,7 @@ func (t *Table) render() error {
 	// Restore the output writer for the caption-handling logic.
 	// This is necessary because the caption must be written to the final
 	// destination, not the temporary buffer used for the table body.
-	t.writer = output
+	t.writer = finalWriter
 
 	if renderError {
 		return firstRenderErr
