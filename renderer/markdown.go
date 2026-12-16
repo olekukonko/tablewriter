@@ -20,7 +20,8 @@ type Markdown struct {
 	bodyAlignment   tw.Alignment // Cached body alignments
 	bodyResolved    bool         // Whether body alignment has been resolved from actual row data
 	w               io.Writer
-	// Deferred separator rendering
+	// Deferred header and separator rendering
+	pendingHeader    []string
 	pendingSeparator bool
 	pendingSepCtx    tw.Formatting
 }
@@ -49,7 +50,7 @@ func (m *Markdown) Close() error {
 	}
 
 	// If we have a deferred separator but body alignment was never resolved,
-	// fall back to header alignment so the separator still renders.
+	// fall back to header alignment so the header and separator still render.
 	if !m.bodyResolved && len(m.headerAlignment) > 0 {
 		m.bodyResolved = true
 		m.bodyAlignment = make(tw.Alignment, len(m.headerAlignment))
@@ -57,7 +58,7 @@ func (m *Markdown) Close() error {
 	}
 
 	if m.bodyResolved {
-		m.renderDeferredSeparator()
+		m.renderDeferredHeader()
 	}
 
 	return nil
@@ -74,7 +75,7 @@ func (m *Markdown) Footer(footers [][]string, ctx tw.Formatting) {
 
 	// Render deferred separator if still pending (no rows to trigger it)
 	if m.pendingSeparator && m.bodyResolved {
-		m.renderDeferredSeparator()
+		m.renderDeferredHeader()
 	}
 
 	if len(footers) == 0 || len(footers[0]) == 0 {
@@ -86,7 +87,8 @@ func (m *Markdown) Footer(footers [][]string, ctx tw.Formatting) {
 	m.renderMarkdownLine(footers[0], ctx, false)
 }
 
-// Header renders the Markdown table header. Separator is deferred until body alignment is known.
+// Header collects the Markdown table header. A Markdown header is a single line, so the
+// lines of a multi-line header are joined. Rendering is deferred until body alignment is known.
 func (m *Markdown) Header(headers [][]string, ctx tw.Formatting) {
 	m.resolveHeaderAlignment(ctx)
 	if len(headers) == 0 || len(headers[0]) == 0 {
@@ -96,15 +98,10 @@ func (m *Markdown) Header(headers [][]string, ctx tw.Formatting) {
 	m.logger.Debugf("Rendering header with %d lines, widths=%v, current=%v, next=%v",
 		len(headers), ctx.Row.Widths, ctx.Row.Current, ctx.Row.Next)
 
-	// Render header content immediately
-	m.renderMarkdownLine(headers[0], ctx, false)
-
-	// Defer separator rendering until we know the body alignment
-	if m.config.Settings.Lines.ShowHeaderLine.Enabled() {
-		m.pendingSeparator = true
-		m.pendingSepCtx = ctx
-		m.logger.Debug("Header: Deferred separator rendering until body alignment is known")
-	}
+	m.pendingHeader = joinHeaderLine(m.pendingHeader, headers[0])
+	m.pendingSeparator = true
+	m.pendingSepCtx = ctx
+	m.logger.Debug("Header: Deferred rendering until body alignment is known")
 }
 
 func (m *Markdown) Line(ctx tw.Formatting) {
@@ -126,6 +123,7 @@ func (m *Markdown) Reset() {
 	m.headerAlignment = nil
 	m.bodyAlignment = nil
 	m.bodyResolved = false
+	m.pendingHeader = nil
 	m.pendingSeparator = false
 	m.logger.Info("Reset: Cleared alignment caches")
 }
@@ -136,7 +134,7 @@ func (m *Markdown) Row(row []string, ctx tw.Formatting) {
 
 	// Render deferred separator if pending and body alignment is now known
 	if m.pendingSeparator && m.bodyResolved {
-		m.renderDeferredSeparator()
+		m.renderDeferredHeader()
 	}
 
 	m.logger.Debugf("Rendering row with data=%v, widths=%v, previous=%v, current=%v, next=%v",
@@ -229,9 +227,12 @@ func (m *Markdown) formatSeparator(width int, align tw.Align) string {
 	return result
 }
 
-// renderDeferredSeparator renders the separator line now that body alignment is known.
-func (m *Markdown) renderDeferredSeparator() {
-	m.logger.Debug("Rendering deferred separator with known body alignment: %s", m.bodyAlignment)
+// renderDeferredHeader renders the header and separator lines now that body alignment is known.
+func (m *Markdown) renderDeferredHeader() {
+	m.logger.Debug("Rendering deferred header with known body alignment: %s", m.bodyAlignment)
+
+	m.renderMarkdownLine(m.pendingHeader, m.pendingSepCtx, false)
+	m.pendingHeader = nil
 
 	sepCtx := m.pendingSepCtx
 	sepCtx.Row.Widths = m.pendingSepCtx.Row.Widths
@@ -459,6 +460,25 @@ func escapePipes(s string) string {
 		}
 	}
 	return sb.String()
+}
+
+// joinHeaderLine appends each cell of line to the same cell of header, separated by a space.
+func joinHeaderLine(header, line []string) []string {
+	if header == nil {
+		return append([]string{}, line...)
+	}
+	for i, cell := range line {
+		cell = strings.TrimSpace(cell)
+		switch {
+		case i >= len(header):
+			header = append(header, cell)
+		case strings.TrimSpace(header[i]) == tw.Empty:
+			header[i] = cell
+		case cell != tw.Empty:
+			header[i] += tw.Space + cell
+		}
+	}
+	return header
 }
 
 func markdownPadding(pad string, padWidth, width int) string {
