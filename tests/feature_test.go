@@ -442,6 +442,44 @@ func TestLinesCounter(t *testing.T) {
 	})
 }
 
+func TestLinesCounterTracksCaptionOutput(t *testing.T) {
+	tests := []struct {
+		name string
+		spot tw.Spot
+	}{
+		{"no caption", tw.SpotNone},
+		{"top caption", tw.SpotTopLeft},
+		{"bottom caption", tw.SpotBottomLeft},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var output bytes.Buffer
+			byteCounter := &ByteCounter{}
+			table := tablewriter.NewTable(&output, tablewriter.WithLineCounter(), tablewriter.WithCounters(byteCounter))
+			if test.spot != tw.SpotNone {
+				table.Caption(tw.Caption{Text: "Summary", Spot: test.spot})
+			}
+			table.Header("Status")
+			if err := table.Append("Ready"); err != nil {
+				t.Fatalf("Append: %v", err)
+			}
+			if err := table.Render(); err != nil {
+				t.Fatalf("Render: %v", err)
+			}
+			if output.Len() == 0 {
+				t.Fatal("Render wrote no output")
+			}
+			if want := strings.Count(output.String(), "\n"); table.Lines() != want {
+				t.Errorf("line counter = %d, want %d", table.Lines(), want)
+			}
+			if want := output.Len(); byteCounter.Total() != want {
+				t.Errorf("byte counter = %d, want %d", byteCounter.Total(), want)
+			}
+		})
+	}
+}
+
 func TestRendererCompatibilityOptionsApply(t *testing.T) {
 	t.Run("WithBorders", func(t *testing.T) {
 		var buf bytes.Buffer
