@@ -336,6 +336,13 @@ func Width(str string) int {
 		}
 	}
 
+	// Printable ASCII is one column per byte in every mode (see
+	// calculateWidth), so a short string needs neither the lock nor the
+	// cache. Past about 64 bytes the byte scan costs more than a cache hit.
+	if len(str) <= 64 && isPrintableASCII(str) {
+		return len(str)
+	}
+
 	mu.Lock()
 	currentOpts := globalOptions
 	cache := widthCache
