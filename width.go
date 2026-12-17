@@ -573,9 +573,15 @@ func (t *Table) updateWidths(row []string, widths tw.Mapper[int, int], padding t
 		// Split cell into lines and find maximum content width
 		lines := strings.Split(cell, tw.NewLine)
 		contentWidth := 0
+		escaper, escapes := t.renderer.(tw.ContentEscaper)
 		for _, line := range lines {
 			// Always measure the raw line width, because the renderer
 			// will receive the raw line. Do not trim before measuring.
+			// A renderer that escapes content writes the escaped line,
+			// so measure that instead.
+			if escapes {
+				line = escaper.EscapeContent(line)
+			}
 			lineWidth := twwidth.Width(line)
 			if lineWidth > contentWidth {
 				contentWidth = lineWidth
