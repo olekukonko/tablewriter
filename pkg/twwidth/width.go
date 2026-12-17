@@ -19,8 +19,10 @@ const (
 	// maxEscapeBody bounds how long a run of bytes is held as a possible escape
 	// sequence before it is given up on and kept as text. It bounds the buffer
 	// in Truncate; the filter itself only strips a sequence once its terminator
-	// arrives, so an opener with no terminator is never treated as one.
-	maxEscapeBody = 1000
+	// arrives, so an opener with no terminator is never treated as one. The
+	// limit matches the control-string cap terminals themselves use, so a
+	// sequence long enough to hit it is one a terminal would also refuse.
+	maxEscapeBody = 64 * 1024
 )
 
 // globalOptions holds the global displaywidth configuration, including East Asian width settings.
