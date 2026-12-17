@@ -33,6 +33,13 @@ type Renditioning interface {
 	Rendition(r Rendition)
 }
 
+// ContentEscaper is an optional interface for a Renderer that escapes cell
+// content before writing it, so that column widths are measured on the text
+// that is actually written. The Markdown renderer, for one, escapes "|".
+type ContentEscaper interface {
+	EscapeContent(content string) string
+}
+
 // Formatting encapsulates the complete formatting context for a table row.
 // It provides all necessary information to render a row correctly within the table structure.
 type Formatting struct {

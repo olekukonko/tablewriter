@@ -859,3 +859,24 @@ func TestMarkdownWithFooter(t *testing.T) {
 		t.Error(table.Debug())
 	}
 }
+
+func TestMarkdownEscapedPipesWidenColumn(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf,
+		tablewriter.WithRenderer(renderer.NewMarkdown()),
+	)
+	table.Header([]string{"Flag", "a|b|c"})
+	table.Append([]string{"--mode", "fast|slow|auto"})
+	table.Append([]string{"--sep", "fast-slow-auto"})
+	table.Render()
+
+	expected := `
+|  FLAG  |     A\|B\|C      |
+|:-------|:-----------------|
+| --mode | fast\|slow\|auto |
+| --sep  | fast-slow-auto   |
+`
+	if !visualCheck(t, "MarkdownEscapedPipesWidenColumn", buf.String(), expected) {
+		t.Error(table.Debug())
+	}
+}

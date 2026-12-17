@@ -69,6 +69,12 @@ func (m *Markdown) Config() tw.Rendition {
 	return m.config
 }
 
+// EscapeContent satisfies tw.ContentEscaper: it returns content as Row,
+// Header and Footer write it, with "|" escaped.
+func (m *Markdown) EscapeContent(content string) string {
+	return escapePipes(content)
+}
+
 // Footer renders the Markdown table footer.
 func (m *Markdown) Footer(footers [][]string, ctx tw.Formatting) {
 	m.resolveBodyAlignment(ctx)
