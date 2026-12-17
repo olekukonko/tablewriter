@@ -3,6 +3,7 @@ package twwidth
 import (
 	"bytes"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -15,6 +16,12 @@ import (
 
 const (
 	cacheCapacity = 8192
+
+	// maxEscapeBody bounds the body of a string-terminated escape sequence.
+	// An opener whose terminator does not arrive within this many bytes is not
+	// treated as a sequence at all, so a truncated or hostile input can never
+	// make the rest of a cell measure as zero width.
+	maxEscapeBody = 1000
 )
 
 // globalOptions holds the global displaywidth configuration, including East Asian width settings.
@@ -68,8 +75,20 @@ func Filter() *regexp.Regexp {
 	// Operating System Command (OSC): ESC] followed by arbitrary content until a terminator
 	regOSC := regexp.QuoteMeta(regESC+"]") + ".*?" + regST
 
-	// Combine CSI and OSC patterns into a single regex
-	return regexp.MustCompile("(" + regCSI + "|" + regOSC + ")")
+	// String-terminated families: DCS (ESC P), SOS (ESC X), PM (ESC ^) and
+	// APC (ESC _). Only ST closes them, and the body is bounded and may not
+	// contain another escape byte, so an unterminated opener stays text.
+	regStringTerminated := regexp.QuoteMeta(regESC) + "[PX^_]" +
+		"[^\x1b\x07]{0," + strconv.Itoa(maxEscapeBody) + "}" + regexp.QuoteMeta(regESC+"\\")
+
+	// Short escape sequences: ESC, optional intermediates (0x20-0x2f) and one
+	// final byte (0x30-0x7e) - ESC ( B, ESC # 8, ESC 7 and the like. The
+	// introducers of the longer families are excluded so that an opener is
+	// never eaten as if it were a complete two-byte sequence.
+	regShort := regexp.QuoteMeta(regESC) + "[\x20-\x2f]*[\x30-\x4f\x51-\x57\x59-\x5a\x5c\x60-\x7e]"
+
+	// Combine the patterns into a single regex
+	return regexp.MustCompile("(" + regCSI + "|" + regOSC + "|" + regStringTerminated + "|" + regShort + ")")
 }
 
 // GetCacheStats returns current cache statistics
@@ -233,6 +252,25 @@ func Truncate(s string, maxWidth int, suffix ...string) string {
 
 	dwOpts := displaywidth.Options{EastAsianWidth: currentOpts.EastAsianWidth}
 	graphemes := dwOpts.StringGraphemes(s)
+	// emitText appends text under the content budget and reports whether all of
+	// it fitted. Bytes that looked like an opener but turned out to be text go
+	// through here, so nothing is dropped and nothing overruns the budget.
+	emitText := func(text string) bool {
+		dw := displaywidth.Options{EastAsianWidth: currentOpts.EastAsianWidth}
+		rest := dw.StringGraphemes(text)
+		for rest.Next() {
+			cluster := rest.Value()
+			w := calculateWidth(cluster, currentOpts)
+			if currentContentDisplayWidth+w > targetContentForIteration {
+				return false
+			}
+			contentBuf.WriteString(cluster)
+			currentContentDisplayWidth += w
+		}
+		return true
+	}
+
+scan:
 	for graphemes.Next() {
 		cluster := graphemes.Value()
 		r, _ := utf8.DecodeRuneInString(cluster)
@@ -258,6 +296,27 @@ func Truncate(s string, maxWidth int, suffix ...string) string {
 					} else if seqLen > 1 && seqBytes[seqLen-2] == '\x1b' && r == '\\' { // Check for ST: \x1b\
 						terminated = true
 					}
+				case 'P', 'X', '^', '_':
+					// DCS, SOS, PM and APC are closed by ST only.
+					if seqLen > 2 && seqBytes[seqLen-2] == '\x1b' && r == '\\' {
+						terminated = true
+					}
+				default:
+					// A short escape sequence: ESC, optional intermediates and one
+					// final byte. Until a final byte arrives the sequence is open.
+					if r >= 0x30 && r <= 0x7E {
+						terminated = true
+					}
+				}
+			}
+			if !terminated && seqLen > maxEscapeBody {
+				// The body outran the bound, so this was never a sequence. Its bytes
+				// are text and are kept rather than dropped.
+				inAnsiSequence = false
+				text := ansiSeqBuf.String()
+				ansiSeqBuf.Reset()
+				if !emitText(text) {
+					break scan
 				}
 			}
 			if terminated {
@@ -284,6 +343,22 @@ func Truncate(s string, maxWidth int, suffix ...string) string {
 			}
 			contentBuf.WriteString(cluster)
 			currentContentDisplayWidth += runeDisplayWidth
+		}
+	}
+
+	if inAnsiSequence && ansiSeqBuf.Len() > 0 {
+		// The input ended inside an opener. A missing terminator for a
+		// string-terminated family or a short sequence means the bytes were never
+		// a sequence, so they are text and must not be dropped. A dangling CSI or
+		// OSC prefix keeps the behaviour it always had.
+		seq := ansiSeqBuf.Bytes()
+		unterminatedText := len(seq) >= 2 &&
+			(seq[1] == 'P' || seq[1] == 'X' || seq[1] == '^' || seq[1] == '_' ||
+				(seq[1] >= 0x20 && seq[1] <= 0x2F))
+		if unterminatedText {
+			emitText(ansiSeqBuf.String())
+			ansiSeqBuf.Reset()
+			inAnsiSequence = false
 		}
 	}
 
