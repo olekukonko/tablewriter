@@ -337,7 +337,7 @@ func TestSVGHorizontalMerge(t *testing.T) {
 	table.Header([]string{"A", "Merged Header", "Merged Header"})
 	table.Append([]string{"Data 1", "Data 2", "Data 2"})
 	table.Render()
-	expected := `<svg xmlns="http://www.w3.org/2000/svg" width="135" height="39" font-family="Arial" font-size="10"><style>text { stroke: none; }</style><rect x="1" y="1" width="42" height="18" fill="#DDD"/><text x="22" y="10" fill="#000" text-anchor="middle" dominant-baseline="middle">A</text><rect x="44" y="1" width="91" height="18" fill="#DDD"/><text x="89.5" y="10" fill="#000" text-anchor="middle" dominant-baseline="middle">MERGED HEADER</text><rect x="1" y="20" width="42" height="18" fill="#FFF"/><text x="4" y="29" fill="#000" text-anchor="start" dominant-baseline="middle">Data 1</text><rect x="44" y="20" width="91" height="18" fill="#FFF"/><text x="47" y="29" fill="#000" text-anchor="start" dominant-baseline="middle">Data 2</text><g class="table-borders" stroke="black" stroke-width="1" stroke-linecap="square"><line x1="0.5" y1="0.5" x2="134.5" y2="0.5"/><line x1="0.5" y1="19.5" x2="134.5" y2="19.5"/><line x1="0.5" y1="38.5" x2="134.5" y2="38.5"/><line x1="0.5" y1="0.5" x2="0.5" y2="38.5"/><line x1="43.5" y1="0.5" x2="43.5" y2="38.5"/><line x1="134.5" y1="0.5" x2="134.5" y2="38.5"/></g></svg>`
+	expected := `<svg xmlns="http://www.w3.org/2000/svg" width="136" height="39" font-family="Arial" font-size="10"><style>text { stroke: none; }</style><rect x="1" y="1" width="42" height="18" fill="#DDD"/><text x="22" y="10" fill="#000" text-anchor="middle" dominant-baseline="middle">A</text><rect x="44" y="1" width="91" height="18" fill="#DDD"/><text x="89.5" y="10" fill="#000" text-anchor="middle" dominant-baseline="middle">MERGED HEADER</text><rect x="1" y="20" width="42" height="18" fill="#FFF"/><text x="4" y="29" fill="#000" text-anchor="start" dominant-baseline="middle">Data 1</text><rect x="44" y="20" width="91" height="18" fill="#FFF"/><text x="47" y="29" fill="#000" text-anchor="start" dominant-baseline="middle">Data 2</text><g class="table-borders" stroke="black" stroke-width="1" stroke-linecap="square"><line x1="0.5" y1="0.5" x2="135.5" y2="0.5"/><line x1="0.5" y1="19.5" x2="135.5" y2="19.5"/><line x1="0.5" y1="38.5" x2="135.5" y2="38.5"/><line x1="0.5" y1="0.5" x2="0.5" y2="38.5"/><line x1="43.5" y1="0.5" x2="43.5" y2="38.5"/><line x1="135.5" y1="0.5" x2="135.5" y2="38.5"/></g></svg>`
 	if !visualCheckSVG(t, "SVGHorizontalMerge", buf.String(), expected) {
 		t.Log("--- Debug Log for SVGHorizontalMerge ---")
 		t.Log(table.Debug())
@@ -596,5 +596,50 @@ func TestSVGWithFooterAndAlignment(t *testing.T) {
 	if !visualCheckSVG(t, "SVGWithFooterAndAlignment", buf.String(), expected) {
 		t.Log("--- Debug Log for SVGWithFooterAndAlignment ---")
 		t.Log(table.Debug())
+	}
+}
+
+func TestSVGAllRowsHorizontalMerge(t *testing.T) {
+	var buf bytes.Buffer
+	svgCfg := defaultSVGConfigForTests(false)
+	table := tablewriter.NewTable(&buf,
+		tablewriter.WithRenderer(renderer.NewSVG(svgCfg)),
+		tablewriter.WithConfig(tablewriter.Config{
+			Row: tw.CellConfig{Merging: tw.CellMerging{Mode: tw.MergeHorizontal}},
+		}),
+	)
+	if err := table.Append([]string{"Left", "Left", "Right"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := table.Append([]string{"Single", "Merged", "Merged"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := table.Render(); err != nil {
+		t.Fatal(err)
+	}
+
+	var svg struct {
+		Rect []struct {
+			X     float64 `xml:"x,attr"`
+			Width float64 `xml:"width,attr"`
+		} `xml:"rect"`
+		Text []string `xml:"text"`
+	}
+	if err := xml.Unmarshal(buf.Bytes(), &svg); err != nil {
+		t.Fatalf("invalid SVG XML: %v\n%s", err, buf.String())
+	}
+
+	wantText := []string{"Left", "Right", "Single", "Merged"}
+	if !slices.Equal(svg.Text, wantText) {
+		t.Fatalf("rendered text = %q, want %q\nSVG:\n%s", svg.Text, wantText, buf.String())
+	}
+	if len(svg.Rect) != 4 {
+		t.Fatalf("got %d cell rects, want 4", len(svg.Rect))
+	}
+	// Row 1 ("Left"+"Right") and row 2 ("Single"+"Merged") should share the same right edge.
+	row1End := svg.Rect[1].X + svg.Rect[1].Width
+	row2End := svg.Rect[3].X + svg.Rect[3].Width
+	if math.Abs(row1End-row2End) > 0.01 {
+		t.Fatalf("row right edges differ: row1=%.2f, row2=%.2f", row1End, row2End)
 	}
 }
