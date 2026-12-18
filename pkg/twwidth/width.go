@@ -68,8 +68,20 @@ func Filter() *regexp.Regexp {
 	// Operating System Command (OSC): ESC] followed by arbitrary content until a terminator
 	regOSC := regexp.QuoteMeta(regESC+"]") + ".*?" + regST
 
-	// Combine CSI and OSC patterns into a single regex
-	return regexp.MustCompile("(" + regCSI + "|" + regOSC + ")")
+	// String-terminated families: DCS (ESC P), SOS (ESC X), PM (ESC ^) and
+	// APC (ESC _). Only ST closes them, and the body is bounded and may not
+	// contain another escape byte, so an unterminated opener stays text.
+	regStringTerminated := regexp.QuoteMeta(regESC) + "[PX^_]" +
+		"[^\x1b\x07]*" + regexp.QuoteMeta(regESC+"\\")
+
+	// Short escape sequences: ESC, optional intermediates (0x20-0x2f) and one
+	// final byte (0x30-0x7e) - ESC ( B, ESC # 8, ESC 7 and the like. The
+	// introducers of the longer families are excluded so that an opener is
+	// never eaten as if it were a complete two-byte sequence.
+	regShort := regexp.QuoteMeta(regESC) + "[\x20-\x2f]*[\x30-\x4f\x51-\x57\x59-\x5a\x5c\x60-\x7e]"
+
+	// Combine the patterns into a single regex
+	return regexp.MustCompile("(" + regCSI + "|" + regOSC + "|" + regStringTerminated + "|" + regShort + ")")
 }
 
 // GetCacheStats returns current cache statistics
@@ -144,6 +156,10 @@ func Truncate(s string, maxWidth int, suffix ...string) string {
 	if maxWidth < 0 {
 		return ""
 	}
+
+	// An introducer with no terminator is not a sequence and must never be
+	// emitted, so it is dropped before the cell is measured or copied.
+	s = stripDanglingOpeners(s)
 
 	suffixStr := strings.Join(suffix, "")
 	sDisplayWidth := Width(s)              // Uses global cached Width
@@ -233,6 +249,24 @@ func Truncate(s string, maxWidth int, suffix ...string) string {
 
 	dwOpts := displaywidth.Options{EastAsianWidth: currentOpts.EastAsianWidth}
 	graphemes := dwOpts.StringGraphemes(s)
+	// emitText appends text under the content budget and reports whether all of
+	// it fitted. Bytes that looked like an opener but turned out to be text go
+	// through here, so nothing is dropped and nothing overruns the budget.
+	emitText := func(text string) bool {
+		dw := displaywidth.Options{EastAsianWidth: currentOpts.EastAsianWidth}
+		rest := dw.StringGraphemes(text)
+		for rest.Next() {
+			cluster := rest.Value()
+			w := calculateWidth(cluster, currentOpts)
+			if currentContentDisplayWidth+w > targetContentForIteration {
+				return false
+			}
+			contentBuf.WriteString(cluster)
+			currentContentDisplayWidth += w
+		}
+		return true
+	}
+
 	for graphemes.Next() {
 		cluster := graphemes.Value()
 		r, _ := utf8.DecodeRuneInString(cluster)
@@ -256,6 +290,17 @@ func Truncate(s string, maxWidth int, suffix ...string) string {
 					if r == '\x07' {
 						terminated = true
 					} else if seqLen > 1 && seqBytes[seqLen-2] == '\x1b' && r == '\\' { // Check for ST: \x1b\
+						terminated = true
+					}
+				case 'P', 'X', '^', '_':
+					// DCS, SOS, PM and APC are closed by ST only.
+					if seqLen > 2 && seqBytes[seqLen-2] == '\x1b' && r == '\\' {
+						terminated = true
+					}
+				default:
+					// A short escape sequence: ESC, optional intermediates and one
+					// final byte. Until a final byte arrives the sequence is open.
+					if r >= 0x30 && r <= 0x7E {
 						terminated = true
 					}
 				}
@@ -284,6 +329,25 @@ func Truncate(s string, maxWidth int, suffix ...string) string {
 			}
 			contentBuf.WriteString(cluster)
 			currentContentDisplayWidth += runeDisplayWidth
+		}
+	}
+
+	if inAnsiSequence && ansiSeqBuf.Len() > 0 {
+		// The input ended inside an opener that never received its terminator.
+		// The introducer is not a control sequence, but a terminal that sees it
+		// still consumes what follows, so the introducer is dropped and only the
+		// bytes after it are kept as text. A dangling CSI or OSC prefix keeps the
+		// behaviour it always had.
+		seq := ansiSeqBuf.Bytes()
+		if len(seq) >= 2 && (seq[1] == 'P' || seq[1] == 'X' || seq[1] == '^' || seq[1] == '_') {
+			emitText(string(seq[2:]))
+			ansiSeqBuf.Reset()
+			inAnsiSequence = false
+		} else if len(seq) >= 1 && (len(seq) == 1 || (seq[1] >= 0x20 && seq[1] <= 0x2F)) {
+			// A bare escape byte, or one followed only by intermediates: there is no
+			// text to keep, and emitting it would leave a live introducer behind.
+			ansiSeqBuf.Reset()
+			inAnsiSequence = false
 		}
 	}
 
@@ -449,11 +513,33 @@ func oscBody(seq string) (body, term string) {
 	return strings.TrimSuffix(body, "\x1b\\"), "\x1b\\"
 }
 
+// danglingStringOpener matches a string-terminated opener (DCS, SOS, PM, APC)
+// that never receives its terminator. The introducer is not a sequence, and a
+// terminal that sees it would consume what follows, so it is removed and the
+// bytes after it stay text.
+var danglingStringOpener = regexp.MustCompile("\x1b[PX^_]([^\x1b\x07]*)$")
+
+// danglingShortOpener matches an escape byte that is followed only by
+// intermediates at the end of the input, where no final byte ever arrives.
+var danglingShortOpener = regexp.MustCompile("\x1b[\x20-\x2f]*$")
+
+// stripDanglingOpeners removes an escape introducer that never receives its
+// terminator, keeping the bytes after it. An introducer that reaches the output
+// would make a terminal consume whatever is printed next, so it is dropped in
+// both the width and the truncation path.
+func stripDanglingOpeners(s string) string {
+	if strings.IndexByte(s, '\x1b') == -1 {
+		return s
+	}
+	s = danglingStringOpener.ReplaceAllString(s, "$1")
+	return danglingShortOpener.ReplaceAllString(s, "")
+}
+
 func strip(s string) string {
 	if strings.IndexByte(s, '\x1b') == -1 {
 		return s
 	}
-	return ansi.ReplaceAllLiteralString(s, "")
+	return stripDanglingOpeners(ansi.ReplaceAllLiteralString(s, ""))
 }
 
 // Display calculates the visual width of a string using a specific runewidth.Condition.
