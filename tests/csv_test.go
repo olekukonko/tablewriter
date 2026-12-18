@@ -3,6 +3,8 @@ package tests // Use _test package to test as a user
 import (
 	"bytes"
 	"encoding/csv"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -400,5 +402,29 @@ func TestTable_Options_WithRendition_PartialUpdate(t *testing.T) {
 		}
 	} else {
 		t.Logf("Renderer is not *renderer.Blueprint, skipping detailed internal config check. Type is %T", table.Renderer())
+	}
+}
+
+func TestNewCSVUTF8BOM(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "sheet.csv")
+	if err := os.WriteFile(file, []byte("\ufeff\"Product\",\"Colour\"\nTea,Green\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	table, err := tablewriter.NewCSV(&buf, file, true)
+	if err != nil {
+		t.Fatalf("could not read exported CSV: %v", err)
+	}
+	if err := table.Render(); err != nil {
+		t.Fatal(err)
+	}
+	got := buf.String()
+	for _, want := range []string{"PRODUCT", "COLOUR", "Tea", "Green"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("rendered table does not contain %q:\n%s", want, got)
+		}
+	}
+	if strings.ContainsRune(got, '\ufeff') {
+		t.Errorf("unexpected UTF-8 signature in output: %q", got)
 	}
 }

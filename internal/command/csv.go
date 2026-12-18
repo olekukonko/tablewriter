@@ -4,6 +4,8 @@ import (
 	"encoding/csv"
 	"io"
 	"unicode/utf8"
+
+	"github.com/olekukonko/tablewriter/internal/csvinput"
 )
 
 // CSVConfig controls how CSV input is decoded and normalized.
@@ -65,7 +67,7 @@ func (d *TableData) Normalize() {
 // NewCSVReader builds a csv.Reader configured with the shared delimiter and
 // ragged-row behavior. It is used directly by the command line streaming path.
 func NewCSVReader(r io.Reader, cfg CSVConfig) *csv.Reader {
-	reader := csv.NewReader(r)
+	reader := csvinput.NewReader(r)
 	if cfg.Delimiter != "" {
 		delimiter, ok := parseDelimiter(cfg.Delimiter)
 		if !ok {

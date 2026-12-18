@@ -2,6 +2,7 @@ package command
 
 import (
 	"io"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -175,5 +176,21 @@ func TestTableDataNormalize(t *testing.T) {
 	assertTableData(t, "normalize", data, want)
 	if data.Empty() {
 		t.Fatalf("Empty()=true, want false")
+	}
+}
+
+func TestCSVUTF8BOM(t *testing.T) {
+	const input = "\ufeff\"Product\";\"Colour\"\nTea;Green\n"
+	cfg := CSVConfig{Delimiter: ";", HasHeader: true}
+	want := []string{"Product", "Colour"}
+
+	data, err := ReadCSV(strings.NewReader(input), cfg)
+	if err != nil || !slices.Equal(data.Header, want) {
+		t.Errorf("batch header = %#v %v, want %#v", data.Header, err, want)
+	}
+
+	header, err := NewCSVReader(strings.NewReader(input), cfg).Read()
+	if err != nil || !slices.Equal(header, want) {
+		t.Errorf("streaming header = %#v %v, want %#v", header, err, want)
 	}
 }
