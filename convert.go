@@ -55,6 +55,15 @@ func (t *Table) convertCellsToStrings(rowInput any, cellCfg tw.CellConfig) ([]st
 
 	var cells []string
 	var err error
+	if t.stringer != nil {
+		if res, sErr := t.convertToStringer(rowInput); sErr == nil {
+			cells = t.applyCellFilters(res, cellCfg.Filter)
+			t.logger.Call(func(l *ll.Logger) {
+				l.Debugf("convertCellsToStrings: Conversion and filtering completed, raw cells: %v", cells)
+			})
+			return cells, nil
+		}
+	}
 	switch v := rowInput.(type) {
 	case tw.Formatter:
 		t.logger.Debugf("convertCellsToStrings: Input is a single tw.Formatter. Using Format().")

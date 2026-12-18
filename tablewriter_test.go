@@ -1030,3 +1030,65 @@ func TestTwTagWrapAllModes(t *testing.T) {
 		}
 	}
 }
+
+type stringerRow struct {
+	Name string
+	Role string
+}
+
+func (r stringerRow) String() string {
+	return r.Name + ":" + r.Role
+}
+
+type formatterRow struct {
+	Name string
+	Role string
+}
+
+func (r formatterRow) Format() string {
+	return r.Name + "|" + r.Role
+}
+
+func TestWithStringerPrecedenceOverStringerAndFormatter(t *testing.T) {
+	t.Run("fmt.Stringer", func(t *testing.T) {
+		var buf bytes.Buffer
+		table := NewTable(&buf, WithStringer(func(r stringerRow) []string {
+			return []string{r.Name, r.Role}
+		}))
+		table.Header("Name", "Role")
+		if err := table.Append(stringerRow{Name: "Alice", Role: "Admin"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := table.Render(); err != nil {
+			t.Fatal(err)
+		}
+		got := buf.String()
+		if strings.Contains(got, "Alice:Admin") {
+			t.Fatalf("expected WithStringer to take precedence over fmt.Stringer, got:\n%s", got)
+		}
+		if !strings.Contains(got, "Alice") || !strings.Contains(got, "Admin") {
+			t.Fatalf("expected cells from WithStringer, got:\n%s", got)
+		}
+	})
+
+	t.Run("tw.Formatter", func(t *testing.T) {
+		var buf bytes.Buffer
+		table := NewTable(&buf, WithStringer(func(r formatterRow) []string {
+			return []string{r.Name, r.Role}
+		}))
+		table.Header("Name", "Role")
+		if err := table.Append(formatterRow{Name: "Bob", Role: "User"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := table.Render(); err != nil {
+			t.Fatal(err)
+		}
+		got := buf.String()
+		if strings.Contains(got, "Bob|User") {
+			t.Fatalf("expected WithStringer to take precedence over tw.Formatter, got:\n%s", got)
+		}
+		if !strings.Contains(got, "Bob") || !strings.Contains(got, "User") {
+			t.Fatalf("expected cells from WithStringer, got:\n%s", got)
+		}
+	})
+}
