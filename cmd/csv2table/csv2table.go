@@ -42,7 +42,7 @@ func main() {
 	}
 }
 
-func process(r io.Reader) error {
+func process(r io.Reader, outputTarget io.Writer) (err error) {
 	csvConfig := command.CSVConfig{
 		Delimiter:    *delimiter,
 		HasHeader:    *header,
@@ -59,9 +59,6 @@ func process(r io.Reader) error {
 		Debug:       *debug,
 		Warnf:       logger.Warnf,
 	})
-
-	// For CLI, os.Stdout is the writer. For HTML/SVG, their renderers handle this.
-	outputTarget := io.Writer(os.Stdout) // Default to os.Stdout
 
 	// Table Options & Creation
 	calculatedMaxWidth := 0
@@ -139,7 +136,11 @@ func process(r io.Reader) error {
 		if err := table.Start(); err != nil {
 			return fmt.Errorf("error starting streaming table: %w", err)
 		}
-		defer table.Close() // Ensure close is called
+		defer func() {
+			if closeErr := table.Close(); closeErr != nil && err == nil {
+				err = fmt.Errorf("error closing streaming table: %w", closeErr)
+			}
+		}()
 
 		if *inferColumns { // We already have normalized headerData and dataRecords
 			// Header already set if *header was true
@@ -231,7 +232,7 @@ func run() error {
 		fmt.Println()
 	}
 
-	err = process(inputReader)
+	err = process(inputReader, os.Stdout)
 	if err != nil {
 		return err
 	}

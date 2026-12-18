@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -62,6 +63,48 @@ func TestCSVErrors(t *testing.T) {
 			}
 			if strings.Contains(stdout.String(), tc.wantErr[0]) {
 				t.Fatalf("error message written to stdout: %q", stdout.String())
+			}
+		})
+	}
+}
+
+type bottomBorderErrorWriter struct {
+	seen bool
+	err  error
+}
+
+func (w *bottomBorderErrorWriter) Write(p []byte) (int, error) {
+	if bytes.Contains(p, []byte("└")) {
+		w.seen = true
+		return 0, w.err
+	}
+	return len(p), nil
+}
+
+func TestStreamingFinalizationWriteError(t *testing.T) {
+	originalStreaming, originalInfer := *streaming, *inferColumns
+	*streaming, *inferColumns = true, false
+	t.Cleanup(func() { *streaming, *inferColumns = originalStreaming, originalInfer })
+
+	writeErr := errors.New("failed to write the bottom border")
+	for _, tc := range []struct {
+		name, input, want string
+	}{
+		{"finalization fails", "Name,Age\nAlice,30\n", "error closing streaming table"},
+		{"input error takes precedence", "Name,Age\nAlice,30\nBob\n", "wrong number of fields"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dst := &bottomBorderErrorWriter{err: writeErr}
+			err := process(strings.NewReader(tc.input), dst)
+			if !dst.seen {
+				t.Fatal("stream did not attempt its final bottom border")
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("process returned %v, want %q", err, tc.want)
+			}
+			wantWriteErr := tc.name == "finalization fails"
+			if errors.Is(err, writeErr) != wantWriteErr {
+				t.Fatalf("process returned %v; contains write error want %t", err, wantWriteErr)
 			}
 		})
 	}
