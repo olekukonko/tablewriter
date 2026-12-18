@@ -179,51 +179,11 @@ func (t *Table) Start() error {
 	t.streamFooterMerges = nil  // Reset footer merge states
 	t.streamNumCols = 0         // Reset derived column count
 
-	// Calculate initial fixed widths if provided in Config.Widths
-	// These widths will be used for all subsequent rendering in streaming mode.
-	if t.config.Widths.PerColumn != nil && t.config.Widths.PerColumn.Len() > 0 {
-		// Use per-column stream widths if set
-		t.logger.Debugf("Using per-column stream widths from Config.Widths: %v", t.config.Widths.PerColumn)
-		t.streamWidths = t.config.Widths.PerColumn.Clone()
-		// Determine numCols from the highest index in PerColumn map
-		maxColIdx := -1
-		t.streamWidths.Each(func(col, width int) {
-			if col > maxColIdx {
-				maxColIdx = col
-			}
-			// Ensure configured widths are reasonable (>0 becomes >=1, <0 becomes 0)
-			if width > 0 && width < 1 {
-				t.streamWidths.Set(col, 1)
-			} else if width < 0 {
-				t.streamWidths.Set(col, 0) // Negative width means hide column
-			}
-		})
-		if maxColIdx >= 0 {
-			t.streamNumCols = maxColIdx + 1
-			t.logger.Debugf("Derived streamNumCols from PerColumn widths: %d", t.streamNumCols)
-		} else {
-			// PerColumn map exists but is empty? Or all negative widths? Assume 0 columns for now.
-			t.streamNumCols = 0
-			t.logger.Debugf("PerColumn widths map is effectively empty or contains only negative values, streamNumCols = 0.")
-		}
-
-	} else if globalLimit := t.effectiveMaxWidth(); globalLimit > 0 {
-		// Global width is set, but we don't know the number of columns yet.
-		// Defer applying global width until the first data (Header or first Row) arrives.
-		// Store a placeholder or flag indicating global width should be used.
-		// The simple way for now: Keep streamWidths empty, signal the global width preference.
-		// The width calculation function called later will need to check Config.Widths.Global
-		// if streamWidths is empty.
-		t.logger.Debugf("Global stream width %d set in config. Will derive numCols from first data.", globalLimit)
-		t.streamWidths = tw.NewMapper[int, int]() // Initialize as empty, will be populated later
-		// Note: No need to store Global width value here, it's available in t.config.Stream.Widths.Global
-
-	} else {
-		// No explicit stream widths in config. They will be calculated from the first data (Header or first Row).
-		t.logger.Debug("No explicit stream widths configured in StreamConfig. Will derive from first data.")
-		t.streamWidths = tw.NewMapper[int, int]() // Initialize as empty, will be populated later
-		t.streamNumCols = 0                       // NumCols will be determined by first data
-	}
+	// Defer width calculation until the first data (Header, Row, or Footer) arrives
+	// so partial Config.Widths.PerColumn maps can combine with derived widths for
+	// unconfigured columns and the full column count is known.
+	t.streamWidths = tw.NewMapper[int, int]()
+	t.streamNumCols = 0
 
 	// Log warnings if incompatible features are enabled in streaming config
 	// Vertical/Hierarchical merges require processing all rows together.
@@ -353,111 +313,113 @@ func (t *Table) deriveStreamWidths(sampling []string, config tw.CellConfig) {
 	paddingForWidthCalc := config.Padding
 	autoWrapForWidthCalc := config.Formatting.AutoWrap
 
-	if t.config.Widths.PerColumn != nil && t.config.Widths.PerColumn.Len() > 0 {
-		t.logger.Debug("streamCalculateWidths: Using widths from Config.Widths.PerColumn")
+	hasPerColumn := t.config.Widths.PerColumn != nil && t.config.Widths.PerColumn.Len() > 0
+	needsSample := !hasPerColumn
+	if hasPerColumn {
 		for i := 0; i < t.streamNumCols; i++ {
-			width, ok := t.config.Widths.PerColumn.OK(i)
-			if !ok {
-				width = 0
+			if _, ok := t.config.Widths.PerColumn.OK(i); !ok {
+				needsSample = true
+				break
 			}
-			if width > 0 && width < 1 {
-				width = 1
-			} else if width < 0 {
-				width = 0
-			}
-			t.streamWidths.Set(i, width)
 		}
-	} else {
-		// No PerColumn config, derive from sampling intelligently
-		t.logger.Debug("streamCalculateWidths: Intelligently deriving widths from sample data content and padding.")
-		var sampleContentDisplayWidths []int
+	}
 
-		if len(sampling) > 0 {
-			// Run sampling through prepareContent to apply AutoFormat (Title case),
-			// trims, and tabs BEFORE calculating the required space.
-			processedLines := t.prepareContent(sampling, config, nil)
+	var sampleContentDisplayWidths []int
+	if needsSample && len(sampling) > 0 {
+		// Run sampling through prepareContent to apply AutoFormat (Title case),
+		// trims, and tabs BEFORE calculating the required space.
+		processedLines := t.prepareContent(sampling, config, nil)
 
-			// Extract the true formatted display width of the content (without padding)
-			sampleContentDisplayWidths = make([]int, t.streamNumCols)
-			for i := 0; i < t.streamNumCols; i++ {
-				maxW := 0
-				for _, line := range processedLines {
-					if i < len(line) {
-						w := twwidth.Width(line[i])
-						if w > maxW {
-							maxW = w
-						}
+		// Extract the true formatted display width of the content (without padding)
+		sampleContentDisplayWidths = make([]int, t.streamNumCols)
+		for i := 0; i < t.streamNumCols; i++ {
+			maxW := 0
+			for _, line := range processedLines {
+				if i < len(line) {
+					w := twwidth.Width(line[i])
+					if w > maxW {
+						maxW = w
 					}
 				}
-				sampleContentDisplayWidths[i] = maxW
+			}
+			sampleContentDisplayWidths[i] = maxW
+		}
+	}
+
+	ellipsisWidthBuffer := 0
+	if autoWrapForWidthCalc == tw.WrapTruncate {
+		ellipsisWidthBuffer = twwidth.Width(tw.CharEllipsis)
+	}
+	varianceBuffer := 2 // Your suggested variance
+	minTotalColWidth := tw.MinimumColumnWidth
+
+	for i := 0; i < t.streamNumCols; i++ {
+		if hasPerColumn {
+			if width, ok := t.config.Widths.PerColumn.OK(i); ok {
+				if width < 0 {
+					width = 0
+				}
+				t.streamWidths.Set(i, width)
+				continue
 			}
 		}
 
-		ellipsisWidthBuffer := 0
+		colPad := resolveCellPadding(paddingForWidthCalc, i)
+		currentPadLWidth := twwidth.Width(colPad.Left)
+		currentPadRWidth := twwidth.Width(colPad.Right)
+		currentTotalPaddingWidth := currentPadLWidth + currentPadRWidth
+
+		// Extract the true formatted content width
+		sampleContentDisplayWidth := 0
+		if i < len(sampleContentDisplayWidths) {
+			sampleContentDisplayWidth = sampleContentDisplayWidths[i]
+		}
+
+		// Start with the target content width logic
+		targetContentWidth := sampleContentDisplayWidth
 		if autoWrapForWidthCalc == tw.WrapTruncate {
-			ellipsisWidthBuffer = twwidth.Width(tw.CharEllipsis)
-		}
-		varianceBuffer := 2 // Your suggested variance
-		minTotalColWidth := tw.MinimumColumnWidth
-
-		for i := 0; i < t.streamNumCols; i++ {
-			colPad := resolveCellPadding(paddingForWidthCalc, i)
-			currentPadLWidth := twwidth.Width(colPad.Left)
-			currentPadRWidth := twwidth.Width(colPad.Right)
-			currentTotalPaddingWidth := currentPadLWidth + currentPadRWidth
-
-			// Extract the true formatted content width
-			sampleContentDisplayWidth := 0
-			if i < len(sampleContentDisplayWidths) {
-				sampleContentDisplayWidth = sampleContentDisplayWidths[i]
+			// If content is short, ensure it's at least wide enough for an ellipsis
+			if targetContentWidth < ellipsisWidthBuffer {
+				targetContentWidth = ellipsisWidthBuffer
 			}
+		}
+		targetContentWidth += varianceBuffer // Add variance
 
-			// Start with the target content width logic
-			targetContentWidth := sampleContentDisplayWidth
+		// Now calculate the total cell width based on this buffered content target + padding
+		calculatedWidth := targetContentWidth + currentTotalPaddingWidth
+
+		// Apply an absolute minimum total column width
+		if calculatedWidth > 0 && calculatedWidth < minTotalColWidth {
+			t.logger.Debug("streamCalculateWidths: Col %d, InitialCalcW=%d (ContentTarget=%d + Pad=%d) is less than MinTotalW=%d. Adjusting to MinTotalW.",
+				i, calculatedWidth, targetContentWidth, currentTotalPaddingWidth, minTotalColWidth)
+			calculatedWidth = minTotalColWidth
+		} else if calculatedWidth <= 0 && sampleContentDisplayWidth > 0 { // If content exists but calc width is 0
+			// Ensure at least min width or content + padding + buffers
+			fallbackWidth := sampleContentDisplayWidth + currentTotalPaddingWidth
 			if autoWrapForWidthCalc == tw.WrapTruncate {
-				// If content is short, ensure it's at least wide enough for an ellipsis
-				if targetContentWidth < ellipsisWidthBuffer {
-					targetContentWidth = ellipsisWidthBuffer
-				}
+				fallbackWidth += ellipsisWidthBuffer
 			}
-			targetContentWidth += varianceBuffer // Add variance
-
-			// Now calculate the total cell width based on this buffered content target + padding
-			calculatedWidth := targetContentWidth + currentTotalPaddingWidth
-
-			// Apply an absolute minimum total column width
-			if calculatedWidth > 0 && calculatedWidth < minTotalColWidth {
-				t.logger.Debug("streamCalculateWidths: Col %d, InitialCalcW=%d (ContentTarget=%d + Pad=%d) is less than MinTotalW=%d. Adjusting to MinTotalW.",
-					i, calculatedWidth, targetContentWidth, currentTotalPaddingWidth, minTotalColWidth)
-				calculatedWidth = minTotalColWidth
-			} else if calculatedWidth <= 0 && sampleContentDisplayWidth > 0 { // If content exists but calc width is 0
-				// Ensure at least min width or content + padding + buffers
-				fallbackWidth := sampleContentDisplayWidth + currentTotalPaddingWidth
-				if autoWrapForWidthCalc == tw.WrapTruncate {
-					fallbackWidth += ellipsisWidthBuffer
-				}
-				fallbackWidth += varianceBuffer
-				calculatedWidth = tw.Max(minTotalColWidth, fallbackWidth)
-				if calculatedWidth <= 0 && (currentTotalPaddingWidth+1) > 0 { // last resort if all else is zero
-					calculatedWidth = currentTotalPaddingWidth + 1
-				} else if calculatedWidth <= 0 {
-					calculatedWidth = 1 // absolute last resort
-				}
-
-				t.logger.Debug("streamCalculateWidths: Col %d, CalculatedW was <=0 despite content. Adjusted to %d.", i, calculatedWidth)
-			} else if calculatedWidth <= 0 && sampleContentDisplayWidth == 0 {
-				// Column is truly empty in sample and buffers didn't make it positive, or minTotalColWidth is 0.
-				// Keep width 0 (it will be hidden by renderer if all content is empty for this col)
-				// Or, if we want empty columns to have a minimum presence (even if just padding):
-				// calculatedWidth = currentTotalPaddingWidth // This would make it just wide enough for padding
-				// For now, let truly empty sample + no min width result in 0.
-				calculatedWidth = 0 // Explicitly set to 0 if it ended up non-positive and no content
+			fallbackWidth += varianceBuffer
+			calculatedWidth = tw.Max(minTotalColWidth, fallbackWidth)
+			if calculatedWidth <= 0 && (currentTotalPaddingWidth+1) > 0 { // last resort if all else is zero
+				calculatedWidth = currentTotalPaddingWidth + 1
+			} else if calculatedWidth <= 0 {
+				calculatedWidth = 1 // absolute last resort
 			}
 
-			t.streamWidths.Set(i, calculatedWidth)
-			t.logger.Debug("streamCalculateWidths: Col %d, SampleContentW=%d, PadW=%d, EllipsisBufIfTruncate=%d, VarianceBuf=%d -> FinalTotalColW=%d",
-				i, sampleContentDisplayWidth, currentTotalPaddingWidth, ellipsisWidthBuffer, varianceBuffer, calculatedWidth)
+			t.logger.Debug("streamCalculateWidths: Col %d, CalculatedW was <=0 despite content. Adjusted to %d.", i, calculatedWidth)
+		} else if calculatedWidth <= 0 && sampleContentDisplayWidth == 0 {
+			// Column is truly empty in sample and buffers didn't make it positive, or minTotalColWidth is 0.
+			// Keep width 0 (it will be hidden by renderer if all content is empty for this col)
+			// Or, if we want empty columns to have a minimum presence (even if just padding):
+			// calculatedWidth = currentTotalPaddingWidth // This would make it just wide enough for padding
+			// For now, let truly empty sample + no min width result in 0.
+			calculatedWidth = 0 // Explicitly set to 0 if it ended up non-positive and no content
 		}
+
+		t.streamWidths.Set(i, calculatedWidth)
+		t.logger.Debug("streamCalculateWidths: Col %d, SampleContentW=%d, PadW=%d, EllipsisBufIfTruncate=%d, VarianceBuf=%d -> FinalTotalColW=%d",
+			i, sampleContentDisplayWidth, currentTotalPaddingWidth, ellipsisWidthBuffer, varianceBuffer, calculatedWidth)
 	}
 }
 
@@ -761,7 +723,7 @@ func (t *Table) streamCalculateWidths(sampling []string, config tw.CellConfig) i
 
 	t.logger.Debug("streamCalculateWidths: Calculating streaming widths. Sample data cells: %d. Using section config: %+v", len(sampling), config.Formatting)
 
-	determinedNumCols := 0
+	determinedNumCols := len(sampling)
 	if t.config.Widths.PerColumn != nil && t.config.Widths.PerColumn.Len() > 0 {
 		maxColIdx := -1
 		t.config.Widths.PerColumn.Each(func(col, width int) {
@@ -769,12 +731,11 @@ func (t *Table) streamCalculateWidths(sampling []string, config tw.CellConfig) i
 				maxColIdx = col
 			}
 		})
-		determinedNumCols = maxColIdx + 1
-		t.logger.Debug("streamCalculateWidths: Determined numCols (%d) from Config.Widths.PerColumn", determinedNumCols)
-	} else if len(sampling) > 0 {
-		determinedNumCols = len(sampling)
-		t.logger.Debug("streamCalculateWidths: Determined numCols (%d) from sample data length", determinedNumCols)
-	} else {
+		if maxColIdx+1 > determinedNumCols {
+			determinedNumCols = maxColIdx + 1
+		}
+	}
+	if determinedNumCols == 0 {
 		t.logger.Debug("streamCalculateWidths: Cannot determine numCols (no PerColumn config, no sample data)")
 		t.streamNumCols = 0
 		t.streamWidths = tw.NewMapper[int, int]()
