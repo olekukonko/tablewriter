@@ -64,19 +64,21 @@ func TestWidthIgnoresShortEscapeSequences(t *testing.T) {
 	}
 }
 
-// An opener whose terminator never arrives is not a sequence. The bytes must
-// stay visible, so a truncated or hostile input cannot make the rest of a cell
-// measure as zero width and then be dropped.
-func TestUnterminatedOpenerStaysText(t *testing.T) {
+// An opener whose terminator never arrives is not a sequence, but its bytes are
+// not text a terminal would draw either: a terminal that sees the introducer
+// consumes what follows it, including whatever is printed after the cell. The
+// introducer is therefore dropped and the bytes after it stay visible, so the
+// same rule is used by Width and by Truncate.
+func TestUnterminatedOpenerDropsItsIntroducer(t *testing.T) {
 	tests := []struct {
 		name  string
 		in    string
 		width int
 	}{
-		{"DCS without ST", "\x1bPtmux;abc", 9},
-		{"APC without ST", "\x1b_apc", 4},
-		{"PM without ST", "\x1b^private", 8},
-		{"SOS without ST", "\x1bXsos", 4},
+		{"DCS without ST", "\x1bPtmux;abc", 8},
+		{"APC without ST", "\x1b_apc", 3},
+		{"PM without ST", "\x1b^private", 7},
+		{"SOS without ST", "\x1bXsos", 3},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -110,15 +112,60 @@ func TestOversizedOpenerIsNotASequence(t *testing.T) {
 	}
 }
 
-// A bare ESC is not an opener that eats what follows it.
-func TestBareEscapeStays(t *testing.T) {
+// A bare ESC is not an opener that eats what follows it, and it is not text
+// either: left in the output it would make a terminal consume the next bytes,
+// including the reset sequence Truncate appends.
+func TestBareEscapeIsDropped(t *testing.T) {
 	if got := Width("abc\x1b"); got != 3 {
 		t.Fatalf("Width(%q) = %d, want 3", "abc\x1b", got)
 	}
-	if got := Truncate("abc\x1b", 3, "…"); got != "abc\x1b\x1b[0m" {
-		t.Fatalf("Truncate(%q) = %q", "abc\x1b", got)
+	if got := Truncate("abc\x1b", 3, "…"); got != "abc" {
+		t.Fatalf("Truncate(%q) = %q, want the escape byte dropped", "abc\x1b", got)
 	}
 	if got := Width("\x1b"); got != 0 {
 		t.Fatalf("Width(%q) = %d, want 0", "\x1b", got)
+	}
+}
+
+// A terminated control string is a sequence however long its body is. The
+// filter and the truncation scanner must agree on that: when the scanner gave
+// up on a body past 64 KiB it measured the sequence as text, so a long sequence
+// ate the whole budget and the text after it was cut, while Width - which
+// strips it - said the cell fitted.
+func TestTerminatedSequencePastTheOldBodyBound(t *testing.T) {
+	const n = 70000
+	seq := "\x1bP" + strings.Repeat("x", n) + "\x1b\\"
+	in := "abc" + seq + "def"
+	if got := Width(in); got != 6 {
+		t.Fatalf("Width = %d, want 6", got)
+	}
+	got := Truncate(in, 5, "…")
+	if !strings.Contains(got, seq) {
+		t.Fatalf("Truncate dropped a terminated %d-byte sequence: kept %d bytes", n, len(got))
+	}
+	if !strings.Contains(got, "d") {
+		t.Fatalf("Truncate over a %d-byte sequence kept %d bytes and dropped the text after it: the sequence consumed the budget", n, len(got))
+	}
+	if w := Width(strings.TrimSuffix(got, "…")); w > 4 {
+		t.Fatalf("Truncate over budget: width %d", w)
+	}
+}
+
+// Nothing that reaches the output may carry an introducer with no terminator:
+// a terminal would consume whatever follows it.
+func TestTruncateEmitsNoDanglingIntroducer(t *testing.T) {
+	for _, in := range []string{
+		"abc\x1bPtmux;abc",
+		"abc\x1b_apc",
+		"abc\x1b^private",
+		"abc\x1bXsos",
+		"abc\x1b",
+		"abc\x1b(",
+		"\x1bP" + strings.Repeat("x", 70000),
+	} {
+		out := Truncate(in, 40, "…")
+		if i := strings.IndexByte(out, '\x1b'); i >= 0 && !strings.HasPrefix(out[i:], "\x1b[0m") {
+			t.Fatalf("Truncate(%q) = %q, which carries a live introducer at byte %d", in, out, i)
+		}
 	}
 }
