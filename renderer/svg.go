@@ -372,32 +372,14 @@ func (s *SVG) calculateAllColumnWidths() {
 	tempMaxCols := 0
 	for sectionIdx := 0; sectionIdx < 3; sectionIdx++ {
 		for lineIdx, lineCtx := range s.allVisualLineCtx[sectionIdx] {
-			if lineCtx.Row.Current != nil {
-				visualColCount := 0
-				for colIdx := 0; colIdx < len(lineCtx.Row.Current); {
-					cellCtx := lineCtx.Row.Current[colIdx]
-					if cellCtx.Merge.Horizontal.Present && !cellCtx.Merge.Horizontal.Start {
-						colIdx++ // Skip non-start merged cells
-						continue
-					}
-					visualColCount++
-					span := 1
-					if cellCtx.Merge.Horizontal.Present && cellCtx.Merge.Horizontal.Start {
-						span = cellCtx.Merge.Horizontal.Span
-						if span <= 0 {
-							span = 1
-						}
-					}
-					colIdx += span
-				}
-				s.debug("Section %d, line %d: Visual columns = %d", sectionIdx, lineIdx, visualColCount)
-				if visualColCount > tempMaxCols {
-					tempMaxCols = visualColCount
-				}
-			} else if lineIdx < len(s.allVisualLineData[sectionIdx]) {
-				if rawDataLen := len(s.allVisualLineData[sectionIdx][lineIdx]); rawDataLen > tempMaxCols {
-					tempMaxCols = rawDataLen
-				}
+			fallback := 0
+			if lineIdx < len(s.allVisualLineData[sectionIdx]) {
+				fallback = len(s.allVisualLineData[sectionIdx][lineIdx])
+			}
+			colCount := columnCountFromCells(lineCtx.Row.Current, fallback)
+			s.debug("Section %d, line %d: Columns = %d", sectionIdx, lineIdx, colCount)
+			if colCount > tempMaxCols {
+				tempMaxCols = colCount
 			}
 		}
 	}
