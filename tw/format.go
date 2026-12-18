@@ -60,15 +60,29 @@ func formatHeaderCellPerRun(cellContent string, sequences []string) string {
 	locs := ansiSequenceFilter.FindAllStringIndex(cellContent, -1)
 	for _, loc := range locs {
 		if loc[0] > prev {
-			sb.WriteString(Title(joinCaseWords(SplitCamelCase(cellContent[prev:loc[0]]))))
+			sb.WriteString(formatHeaderRun(cellContent[prev:loc[0]]))
 		}
 		sb.WriteString(cellContent[loc[0]:loc[1]])
 		prev = loc[1]
 	}
 	if prev < len(cellContent) {
-		sb.WriteString(Title(joinCaseWords(SplitCamelCase(cellContent[prev:]))))
+		sb.WriteString(formatHeaderRun(cellContent[prev:]))
 	}
 	return sb.String()
+}
+
+// formatHeaderRun formats one visible run and keeps the whitespace that
+// separates it from the escape sequence beside it. Formatting a run on its own
+// trims its edges, which silently joined a styled cell to the word after it:
+// "\x1b[0m tailText" came back as "\x1b[0mTAIL TEXT", so a header read
+// "TAIL" with no space in front of it (review on #406).
+func formatHeaderRun(run string) string {
+	core := strings.TrimSpace(run)
+	if core == "" {
+		return run
+	}
+	at := strings.Index(run, core)
+	return run[:at] + Title(joinCaseWords(SplitCamelCase(core))) + run[at+len(core):]
 }
 
 // isWordRune reports whether r is a letter or a digit.
