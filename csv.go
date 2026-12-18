@@ -5,10 +5,12 @@ import (
 	"errors"
 	"io"
 	"os"
+
+	"github.com/olekukonko/tablewriter/internal/csvinput"
 )
 
 // NewCSV Start A new table by importing from a CSV file
-// Takes io.Writer and csv File name
+// Takes io.Writer and a CSV file name. An initial UTF-8 byte order mark is ignored.
 func NewCSV(writer io.Writer, fileName string, hasHeader bool, opts ...Option) (*Table, error) {
 	// Open the CSV file
 	file, err := os.Open(fileName)
@@ -19,7 +21,7 @@ func NewCSV(writer io.Writer, fileName string, hasHeader bool, opts ...Option) (
 	defer file.Close() // Ensure file is closed
 
 	// Create a CSV reader
-	csvReader := csv.NewReader(file)
+	csvReader := csvinput.NewReader(file)
 
 	// Delegate to NewCSVReader, passing through the options
 	return NewCSVReader(writer, csvReader, hasHeader, opts...)
