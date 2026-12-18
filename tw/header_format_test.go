@@ -42,9 +42,9 @@ func TestFormatHeaderCell(t *testing.T) {
 	// sequence is still formatted
 	perRun := []struct{ in, want string }{
 		{"\x1b[1mpre\uE0000\uE001post\x1b[0m", "\x1b[1mPRE\uE0000\uE001POST\x1b[0m"},
-		// the per-run path drops the space before the tail where the masking
-		// path above keeps it; pinned as it behaves today, not as it should
-		{"\uE0000\uE001camelCase\x1b[0m tailText", "\uE0000\uE001CAMEL CASE\x1b[0mTAIL TEXT"},
+		// both paths keep the space between a styled run and the word after it;
+		// the per-run path used to trim it and join the two (review on #406)
+		{"\uE0000\uE001camelCase\x1b[0m tailText", "\uE0000\uE001CAMEL CASE\x1b[0m TAIL TEXT"},
 	}
 	for _, tc := range perRun {
 		if got := FormatHeaderCell(tc.in); got != tc.want {
