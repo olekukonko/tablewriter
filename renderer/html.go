@@ -36,6 +36,9 @@ type HTML struct {
 	tfootStarted bool        // Tracks if <tfoot> tag is open
 	vMergeTrack  map[int]int // Tracks vertical merge spans by column index
 	logger       *ll.Logger
+	// Lines of the current body row, written as one <tr> once the row ends
+	pendingRow    []string
+	pendingRowCtx tw.Formatting
 }
 
 // NewHTML initializes an HTML renderer with the given w, debug setting, and optional configuration.
@@ -265,15 +268,23 @@ func (h *HTML) Reset() {
 	h.tbodyStarted = false
 	h.tfootStarted = false
 	h.vMergeTrack = make(map[int]int)
+	h.pendingRow = nil
 	h.trace = nil
 }
 
-// Row renders a <tr> element within <tbody>, supporting horizontal and vertical merges.
+// Row collects a body row. Each line of a multi-line row arrives as its own call;
+// the lines are joined per cell and written as one <tr> when the next row starts
+// or the section closes.
 func (h *HTML) Row(row []string, ctx tw.Formatting) {
 	if !h.tableStarted {
 		h.logger.Debug("WARN: Row called before Start")
 		return
 	}
+	if ctx.IsSubRow && h.pendingRow != nil {
+		h.pendingRow = joinLines(h.pendingRow, row, tw.NewLine)
+		return
+	}
+	h.flushRow()
 
 	if !h.tbodyStarted {
 		h.closePreviousSection()
@@ -285,6 +296,17 @@ func (h *HTML) Row(row []string, ctx tw.Formatting) {
 		fmt.Fprintf(h.w, "<tbody%s>\n", classAttr)
 		h.tbodyStarted = true
 	}
+	h.pendingRow = joinLines(nil, row, tw.NewLine)
+	h.pendingRowCtx = ctx
+}
+
+// flushRow writes the collected body row as a <tr>, supporting horizontal and vertical merges.
+func (h *HTML) flushRow() {
+	if h.pendingRow == nil {
+		return
+	}
+	row, ctx := h.pendingRow, h.pendingRowCtx
+	h.pendingRow = nil
 
 	h.logger.Debugf("Rendering row data: %v", row)
 	numCols := columnCountFromCells(ctx.Row.Current, len(row))
@@ -361,6 +383,7 @@ func (h *HTML) closePreviousSection() {
 		h.theadStarted = false
 	}
 	if h.tbodyStarted {
+		h.flushRow()
 		h.logger.Debug("Closing <tbody> tag")
 		fmt.Fprintln(h.w, "</tbody>")
 		h.tbodyStarted = false
