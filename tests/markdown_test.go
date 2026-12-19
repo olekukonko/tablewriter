@@ -416,9 +416,7 @@ func TestMarkdownLongValues(t *testing.T) {
 	expected := `
 | NO |   DESCRIPTION    |     NOTE     |
 |:---|:-----------------|:-------------|
-| 1  | This is a very   | Short        |
-|    | long description |              |
-|    | that should wrap |              |
+| 1  | This is a very long description that should wrap | Short        |
 | 2  | Short desc       | Another note |
 `
 	if !visualCheck(t, "MarkdownLongValues", buf.String(), expected) {
@@ -529,6 +527,80 @@ func TestMarkdownMultiLineHeader(t *testing.T) {
 				t.Fatal(err)
 			}
 			if !visualCheck(t, "MarkdownMultiLineHeader", buf.String(), tt.expected) {
+				t.Error(table.Debug())
+			}
+		})
+	}
+}
+
+// TestMarkdownMultiLineRow verifies that every line of a multi-line row is
+// written on one Markdown line, since each line would otherwise be a row.
+func TestMarkdownMultiLineRow(t *testing.T) {
+	tests := []struct {
+		name     string
+		opts     []tablewriter.Option
+		footer   []string
+		expected string
+	}{
+		{
+			name: "line break",
+			expected: `
+| NAME | NOTE |
+|:-----|:-----|
+| x\|y | one two |
+| z    | w    |
+`,
+		},
+		{
+			name:   "footer",
+			footer: []string{"Total", "2"},
+			expected: `
+| NAME  | NOTE |
+|:------|:-----|
+| x\|y  | one two |
+| z     | w    |
+| Total | 2    |
+`,
+		},
+		{
+			name: "streaming",
+			opts: []tablewriter.Option{tablewriter.WithStreaming(tw.StreamConfig{Enable: true})},
+			expected: `
+|  NAME  |  NOTE  |
+|:-------|:-------|
+| x\|y   | one two |
+| z      | w      |
+`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			table := tablewriter.NewTable(&buf, append(tt.opts, tablewriter.WithRenderer(renderer.NewMarkdown()))...)
+			streaming := table.Config().Stream.Enable
+			if streaming {
+				if err := table.Start(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			table.Header([]string{"Name", "Note"})
+			if err := table.Append([]string{"x|y", "one\ntwo"}); err != nil {
+				t.Fatal(err)
+			}
+			if err := table.Append([]string{"z", "w"}); err != nil {
+				t.Fatal(err)
+			}
+			if tt.footer != nil {
+				table.Footer(tt.footer)
+			}
+			finish := table.Render
+			if streaming {
+				finish = table.Close
+			}
+			if err := finish(); err != nil {
+				t.Fatal(err)
+			}
+			if !visualCheck(t, "MarkdownMultiLineRow", buf.String(), tt.expected) {
 				t.Error(table.Debug())
 			}
 		})

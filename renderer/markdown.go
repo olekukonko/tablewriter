@@ -24,6 +24,9 @@ type Markdown struct {
 	pendingHeader    []string
 	pendingSeparator bool
 	pendingSepCtx    tw.Formatting
+	// Lines of the current body row, written as one line once the row ends
+	pendingRow    []string
+	pendingRowCtx tw.Formatting
 }
 
 // NewMarkdown initializes a Markdown renderer with defaults tailored for Markdown.
@@ -45,6 +48,7 @@ func NewMarkdown(configs ...tw.Rendition) *Markdown {
 }
 
 func (m *Markdown) Close() error {
+	m.flushRow()
 	if !m.pendingSeparator {
 		return nil
 	}
@@ -78,6 +82,7 @@ func (m *Markdown) EscapeContent(content string) string {
 // Footer renders the Markdown table footer.
 func (m *Markdown) Footer(footers [][]string, ctx tw.Formatting) {
 	m.resolveBodyAlignment(ctx)
+	m.flushRow()
 
 	// Render deferred separator if still pending (no rows to trigger it)
 	if m.pendingSeparator && m.bodyResolved {
@@ -131,18 +136,37 @@ func (m *Markdown) Reset() {
 	m.bodyResolved = false
 	m.pendingHeader = nil
 	m.pendingSeparator = false
+	m.pendingRow = nil
 	m.logger.Info("Reset: Cleared alignment caches")
 }
 
-// Row renders a Markdown table data row. First row triggers deferred separator if pending.
+// Row collects a Markdown table data row. A Markdown row is a single line, so the lines
+// of a multi-line row are joined and written when the next row starts or the table ends.
+// First row triggers deferred separator if pending.
 func (m *Markdown) Row(row []string, ctx tw.Formatting) {
 	m.resolveBodyAlignment(ctx)
+	if ctx.IsSubRow && m.pendingRow != nil {
+		m.pendingRow = joinLines(m.pendingRow, row, tw.Space)
+		return
+	}
+	m.flushRow()
 
 	// Render deferred separator if pending and body alignment is now known
 	if m.pendingSeparator && m.bodyResolved {
 		m.renderDeferredHeader()
 	}
 
+	m.pendingRow = joinLines(nil, row, tw.Space)
+	m.pendingRowCtx = ctx
+}
+
+// flushRow writes the collected data row.
+func (m *Markdown) flushRow() {
+	if m.pendingRow == nil {
+		return
+	}
+	row, ctx := m.pendingRow, m.pendingRowCtx
+	m.pendingRow = nil
 	m.logger.Debugf("Rendering row with data=%v, widths=%v, previous=%v, current=%v, next=%v",
 		row, ctx.Row.Widths, ctx.Row.Previous, ctx.Row.Current, ctx.Row.Next)
 	m.renderMarkdownLine(row, ctx, false)
