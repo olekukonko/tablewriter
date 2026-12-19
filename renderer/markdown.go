@@ -278,6 +278,7 @@ func (m *Markdown) renderMarkdownLine(line []string, ctx tw.Formatting, isHeader
 	separator := m.config.Symbols.Column()
 	output.WriteString(prefix)
 	wroteCell := false
+	hidden := 0
 
 	colIndex := 0
 	separatorWidth := columnSeparatorWidth(m.config.Settings, m.config.Symbols)
@@ -301,6 +302,7 @@ func (m *Markdown) renderMarkdownLine(line []string, ctx tw.Formatting, isHeader
 				break
 			}
 			colIndex++
+			hidden++
 			span--
 		}
 		if span == 0 {
@@ -396,10 +398,20 @@ func (m *Markdown) renderMarkdownLine(line []string, ctx tw.Formatting, isHeader
 	if !wroteCell {
 		return
 	}
+	// After hiding columns, keep a leading delimiter so the last column
+	// still parses as a table. An empty cell needs both delimiters.
+	single := hidden > 0 && numCols-hidden == 1 && len(m.headerAlignment) > 0 && prefix == "" && suffix == ""
+	if single && strings.TrimSpace(output.String()) == "" {
+		suffix = separator
+	}
 	output.WriteString(suffix)
 	output.WriteString(tw.NewLine)
-	m.w.Write([]byte(output.String()))
-	m.logger.Debugf("renderMarkdownLine: Final line: %s", strings.TrimSuffix(output.String(), tw.NewLine))
+	text := output.String()
+	if single {
+		text = separator + text
+	}
+	m.w.Write([]byte(text))
+	m.logger.Debugf("renderMarkdownLine: Final line: %s", strings.TrimSuffix(text, tw.NewLine))
 }
 
 // resolveAlignmentRule applies the Deliberate Rules:
