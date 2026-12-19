@@ -20,6 +20,8 @@ type failingTableWriter struct {
 	short  bool
 }
 
+func (w *failingTableWriter) Total() int { return w.Len() }
+
 func (w *failingTableWriter) Write(p []byte) (int, error) {
 	w.calls++
 	if w.failAt > 0 && w.calls >= w.failAt {
@@ -91,6 +93,28 @@ func TestRenderPropagatesWriteErrors(t *testing.T) {
 					}
 				})
 			}
+		}
+	}
+}
+
+func TestRenderPropagatesCounterErrors(t *testing.T) {
+	broken := errors.New("counter failed")
+	for _, short := range []bool{false, true} {
+		counter := &failingTableWriter{failAt: 1, err: broken, short: short}
+		table := tablewriter.NewTable(io.Discard, tablewriter.WithCounters(counter))
+		table.Header("name")
+		if err := table.Append("test"); err != nil {
+			t.Fatal(err)
+		}
+		want := broken
+		if short {
+			want = io.ErrShortWrite
+		}
+		if err := table.Render(); !errors.Is(err, want) {
+			t.Errorf("Render() error=%v, want %v", err, want)
+		}
+		if counter.calls != 1 {
+			t.Errorf("counter called %d times, want stop at first failure", counter.calls)
 		}
 	}
 }
