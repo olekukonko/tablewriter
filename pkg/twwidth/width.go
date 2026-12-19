@@ -15,14 +15,6 @@ import (
 
 const (
 	cacheCapacity = 8192
-
-	// maxEscapeBody bounds how long a run of bytes is held as a possible escape
-	// sequence before it is given up on and kept as text. It bounds the buffer
-	// in Truncate; the filter itself only strips a sequence once its terminator
-	// arrives, so an opener with no terminator is never treated as one. The
-	// limit matches the control-string cap terminals themselves use, so a
-	// sequence long enough to hit it is one a terminal would also refuse.
-	maxEscapeBody = 64 * 1024
 )
 
 // globalOptions holds the global displaywidth configuration, including East Asian width settings.
@@ -165,6 +157,10 @@ func Truncate(s string, maxWidth int, suffix ...string) string {
 		return ""
 	}
 
+	// An introducer with no terminator is not a sequence and must never be
+	// emitted, so it is dropped before the cell is measured or copied.
+	s = stripDanglingOpeners(s)
+
 	suffixStr := strings.Join(suffix, "")
 	sDisplayWidth := Width(s)              // Uses global cached Width
 	suffixDisplayWidth := Width(suffixStr) // Uses global cached Width
@@ -271,7 +267,6 @@ func Truncate(s string, maxWidth int, suffix ...string) string {
 		return true
 	}
 
-scan:
 	for graphemes.Next() {
 		cluster := graphemes.Value()
 		r, _ := utf8.DecodeRuneInString(cluster)
@@ -310,16 +305,6 @@ scan:
 					}
 				}
 			}
-			if !terminated && seqLen > maxEscapeBody {
-				// The body outran the bound, so this was never a sequence. Its bytes
-				// are text and are kept rather than dropped.
-				inAnsiSequence = false
-				text := ansiSeqBuf.String()
-				ansiSeqBuf.Reset()
-				if !emitText(text) {
-					break scan
-				}
-			}
 			if terminated {
 				inAnsiSequence = false
 				if seq := ansiSeqBuf.String(); strings.HasPrefix(seq, "\x1b]8;") {
@@ -348,16 +333,19 @@ scan:
 	}
 
 	if inAnsiSequence && ansiSeqBuf.Len() > 0 {
-		// The input ended inside an opener. A missing terminator for a
-		// string-terminated family or a short sequence means the bytes were never
-		// a sequence, so they are text and must not be dropped. A dangling CSI or
-		// OSC prefix keeps the behaviour it always had.
+		// The input ended inside an opener that never received its terminator.
+		// The introducer is not a control sequence, but a terminal that sees it
+		// still consumes what follows, so the introducer is dropped and only the
+		// bytes after it are kept as text. A dangling CSI or OSC prefix keeps the
+		// behaviour it always had.
 		seq := ansiSeqBuf.Bytes()
-		unterminatedText := len(seq) >= 2 &&
-			(seq[1] == 'P' || seq[1] == 'X' || seq[1] == '^' || seq[1] == '_' ||
-				(seq[1] >= 0x20 && seq[1] <= 0x2F))
-		if unterminatedText {
-			emitText(ansiSeqBuf.String())
+		if len(seq) >= 2 && (seq[1] == 'P' || seq[1] == 'X' || seq[1] == '^' || seq[1] == '_') {
+			emitText(string(seq[2:]))
+			ansiSeqBuf.Reset()
+			inAnsiSequence = false
+		} else if len(seq) >= 1 && (len(seq) == 1 || (seq[1] >= 0x20 && seq[1] <= 0x2F)) {
+			// A bare escape byte, or one followed only by intermediates: there is no
+			// text to keep, and emitting it would leave a live introducer behind.
 			ansiSeqBuf.Reset()
 			inAnsiSequence = false
 		}
@@ -525,11 +513,33 @@ func oscBody(seq string) (body, term string) {
 	return strings.TrimSuffix(body, "\x1b\\"), "\x1b\\"
 }
 
+// danglingStringOpener matches a string-terminated opener (DCS, SOS, PM, APC)
+// that never receives its terminator. The introducer is not a sequence, and a
+// terminal that sees it would consume what follows, so it is removed and the
+// bytes after it stay text.
+var danglingStringOpener = regexp.MustCompile("\x1b[PX^_]([^\x1b\x07]*)$")
+
+// danglingShortOpener matches an escape byte that is followed only by
+// intermediates at the end of the input, where no final byte ever arrives.
+var danglingShortOpener = regexp.MustCompile("\x1b[\x20-\x2f]*$")
+
+// stripDanglingOpeners removes an escape introducer that never receives its
+// terminator, keeping the bytes after it. An introducer that reaches the output
+// would make a terminal consume whatever is printed next, so it is dropped in
+// both the width and the truncation path.
+func stripDanglingOpeners(s string) string {
+	if strings.IndexByte(s, '\x1b') == -1 {
+		return s
+	}
+	s = danglingStringOpener.ReplaceAllString(s, "$1")
+	return danglingShortOpener.ReplaceAllString(s, "")
+}
+
 func strip(s string) string {
 	if strings.IndexByte(s, '\x1b') == -1 {
 		return s
 	}
-	return ansi.ReplaceAllLiteralString(s, "")
+	return stripDanglingOpeners(ansi.ReplaceAllLiteralString(s, ""))
 }
 
 // Display calculates the visual width of a string using a specific runewidth.Condition.
