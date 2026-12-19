@@ -3,7 +3,6 @@ package twwidth
 import (
 	"bytes"
 	"regexp"
-	"strconv"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -17,10 +16,10 @@ import (
 const (
 	cacheCapacity = 8192
 
-	// maxEscapeBody bounds the body of a string-terminated escape sequence.
-	// An opener whose terminator does not arrive within this many bytes is not
-	// treated as a sequence at all, so a truncated or hostile input can never
-	// make the rest of a cell measure as zero width.
+	// maxEscapeBody bounds how long a run of bytes is held as a possible escape
+	// sequence before it is given up on and kept as text. It bounds the buffer
+	// in Truncate; the filter itself only strips a sequence once its terminator
+	// arrives, so an opener with no terminator is never treated as one.
 	maxEscapeBody = 1000
 )
 
@@ -79,7 +78,7 @@ func Filter() *regexp.Regexp {
 	// APC (ESC _). Only ST closes them, and the body is bounded and may not
 	// contain another escape byte, so an unterminated opener stays text.
 	regStringTerminated := regexp.QuoteMeta(regESC) + "[PX^_]" +
-		"[^\x1b\x07]{0," + strconv.Itoa(maxEscapeBody) + "}" + regexp.QuoteMeta(regESC+"\\")
+		"[^\x1b\x07]*" + regexp.QuoteMeta(regESC+"\\")
 
 	// Short escape sequences: ESC, optional intermediates (0x20-0x2f) and one
 	// final byte (0x30-0x7e) - ESC ( B, ESC # 8, ESC 7 and the like. The
