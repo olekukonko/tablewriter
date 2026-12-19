@@ -277,11 +277,36 @@ func (m *Markdown) renderMarkdownLine(line []string, ctx tw.Formatting, isHeader
 	}
 	separator := m.config.Symbols.Column()
 	output.WriteString(prefix)
+	wroteCell := false
 
 	colIndex := 0
 	separatorWidth := columnSeparatorWidth(m.config.Settings, m.config.Symbols)
 
 	for colIndex < numCols {
+		source := colIndex
+		span := 1
+		merge := ctx.Row.Current[colIndex].Merge.Horizontal
+		if merge.Present {
+			if !merge.Start {
+				colIndex++
+				continue
+			}
+			span = max(1, merge.Span)
+		}
+
+		// Keep the text of a merged cell, but use the first visible column's
+		// alignment and padding. Unspecified widths still use the Markdown minimum.
+		for span > 0 {
+			if width, set := ctx.NormalizedWidths.OK(colIndex); !set || width != 0 {
+				break
+			}
+			colIndex++
+			span--
+		}
+		if span == 0 {
+			continue
+		}
+
 		cellCtx, ok := ctx.Row.Current[colIndex]
 		defaultPadding := tw.Padding{Left: tw.Space, Right: tw.Space}
 		if !ok {
@@ -293,22 +318,18 @@ func (m *Markdown) renderMarkdownLine(line []string, ctx tw.Formatting, isHeader
 			cellCtx.Padding = defaultPadding
 		}
 
-		isContinuation := ok && cellCtx.Merge.Horizontal.Present && !cellCtx.Merge.Horizontal.Start
-		if colIndex > 0 && !isContinuation {
+		if wroteCell {
 			output.WriteString(separator)
 			m.logger.Debugf("renderMarkdownLine: Added separator '%s' before col %d", separator, colIndex)
 		}
+		wroteCell = true
 
-		span := 1
 		visualWidth := 0
-		isHMergeStart := ok && cellCtx.Merge.Horizontal.Present && cellCtx.Merge.Horizontal.Start
-		if isHMergeStart {
-			span = cellCtx.Merge.Horizontal.Span
+		if merge.Present {
 			visualWidth = horizontalMergeWidth(ctx.NormalizedWidths, colIndex, span, horizontalMergeWidthOptions{
-				columnLimit:             numCols,
-				separatorWidth:          separatorWidth,
-				separatorAfterZeroWidth: true,
-				clampNegative:           true,
+				columnLimit:    numCols,
+				separatorWidth: separatorWidth,
+				clampNegative:  true,
 			})
 			m.logger.Debugf("renderMarkdownLine: HMerge col %d, span %d, visualWidth %d", colIndex, span, visualWidth)
 		} else {
@@ -317,12 +338,6 @@ func (m *Markdown) renderMarkdownLine(line []string, ctx tw.Formatting, isHeader
 		}
 		if visualWidth < 0 {
 			visualWidth = 0
-		}
-
-		if isContinuation {
-			m.logger.Debugf("renderMarkdownLine: Skipping col %d (HMerge continuation)", colIndex)
-			colIndex += span
-			continue
 		}
 
 		var formattedSegment string
@@ -342,8 +357,8 @@ func (m *Markdown) renderMarkdownLine(line []string, ctx tw.Formatting, isHeader
 				colIndex, headerAlign, bodyAlign, sepAlign)
 		} else {
 			content := ""
-			if colIndex < len(line) {
-				content = escapePipes(line[colIndex])
+			if source < len(line) {
+				content = escapePipes(line[source])
 			}
 			if ctx.Row.Position == tw.Header {
 				// Header content uses its own alignment
@@ -378,6 +393,9 @@ func (m *Markdown) renderMarkdownLine(line []string, ctx tw.Formatting, isHeader
 		colIndex += span
 	}
 
+	if !wroteCell {
+		return
+	}
 	output.WriteString(suffix)
 	output.WriteString(tw.NewLine)
 	m.w.Write([]byte(output.String()))

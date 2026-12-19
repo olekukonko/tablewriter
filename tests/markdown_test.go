@@ -880,3 +880,76 @@ func TestMarkdownEscapedPipesWidenColumn(t *testing.T) {
 		t.Error(table.Debug())
 	}
 }
+
+func TestMarkdownAutoHide(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		header []string
+		row    []string
+		footer []string
+	}{
+		{"first", []string{"Note", "Name", "Qty"}, []string{"", "apple", "3"}, []string{"", "Total", "3"}},
+		{"middle", []string{"Name", "Note", "Qty"}, []string{"apple", "", "3"}, []string{"Total", "", "3"}},
+		{"last", []string{"Name", "Qty", "Note"}, []string{"apple", "3", ""}, []string{"Total", "3", ""}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			table := tablewriter.NewTable(&buf, tablewriter.WithRenderer(renderer.NewMarkdown()), tablewriter.WithAutoHide(tw.On))
+			table.Header(tt.header)
+			table.Append(tt.row)
+			table.Footer(tt.footer)
+			if err := table.Render(); err != nil {
+				t.Fatal(err)
+			}
+
+			expected := `
+| NAME  | QTY |
+|:------|:----|
+| apple | 3   |
+| Total | 3   |
+`
+			if !visualCheck(t, "MarkdownAutoHide", buf.String(), expected) {
+				t.Error(table.Debug())
+			}
+		})
+	}
+}
+
+func TestMarkdownHiddenMergeStart(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf,
+		tablewriter.WithRenderer(renderer.NewMarkdown()),
+		tablewriter.WithConfig(tablewriter.Config{
+			Header: tw.CellConfig{Merging: tw.CellMerging{Mode: tw.MergeHorizontal}},
+		}),
+		tablewriter.WithColumnWidths(tw.Mapper[int, int]{0: 0}),
+		tablewriter.WithAlignment(tw.Alignment{tw.AlignLeft, tw.AlignRight, tw.AlignLeft}),
+	)
+	table.Header("Group", "Group", "Qty")
+	table.Append("hidden", "apple", "3")
+	if err := table.Render(); err != nil {
+		t.Fatal(err)
+	}
+
+	expected := `
+| GROUP | QTY |
+|------:|:----|
+| apple | 3   |
+`
+	if !visualCheck(t, "MarkdownHiddenMergeStart", buf.String(), expected) {
+		t.Error(table.Debug())
+	}
+}
+
+func TestMarkdownAllColumnsHidden(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf, tablewriter.WithRenderer(renderer.NewMarkdown()), tablewriter.WithAutoHide(tw.On))
+	table.Header("Name", "Qty")
+	table.Append("", "")
+	if err := table.Render(); err != nil {
+		t.Fatal(err)
+	}
+	if buf.Len() != 0 {
+		t.Errorf("all columns hidden, got %q", buf.String())
+	}
+}
