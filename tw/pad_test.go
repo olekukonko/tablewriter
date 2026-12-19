@@ -41,4 +41,24 @@ func TestPadAlignment(t *testing.T) {
 	if got := twwidth.Width(wide); got != 4 {
 		t.Errorf("wide glyph padded to %d cells, want 4 (%q)", got, wide)
 	}
+
+	// the pad string is measured in display cells too: a two-cell pad
+	// glyph fills a four-cell gap with two repeats, not four, and a gap
+	// it cannot fill evenly is topped up with a space
+	padTests := []struct {
+		name string
+		got  string
+		want string
+	}{
+		{"wide pad glyph", Pad("x", "\u6f22", 5, AlignLeft), "x\u6f22\u6f22"},
+		{"wide pad glyph with odd gap", Pad("x", "\u6f22", 6, AlignLeft), "x\u6f22\u6f22 "},
+		{"multi-character pad", Pad("x", "--", 5, AlignRight), "----x"},
+		{"centred wide pad glyph", PadCenter("x", "\u6f22", 6), "\u6f22 x\u6f22"},
+		{"empty pad fills nothing", Pad("x", "", 5, AlignLeft), "x"},
+	}
+	for _, tc := range padTests {
+		if tc.got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, tc.got, tc.want)
+		}
+	}
 }

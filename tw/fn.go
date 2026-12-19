@@ -93,6 +93,18 @@ func Pad(s, padChar string, totalWidth int, alignment Align) string {
 	}
 }
 
+// repeatPad builds padding that fills exactly gap display cells. The pad
+// string may itself be wider than one cell (a wide glyph, or several
+// characters), so it is repeated gap/padWidth times and any cells it cannot
+// fill evenly are filled with spaces. A zero-width pad fills nothing.
+func repeatPad(pad string, gap int) string {
+	padWidth := twwidth.Width(pad)
+	if gap <= 0 || padWidth <= 0 {
+		return ""
+	}
+	return strings.Repeat(pad, gap/padWidth) + strings.Repeat(" ", gap%padWidth)
+}
+
 // PadCenter centers a string within a specified width using a padding character.
 // Extra padding is split between left and right, with slight preference to left if uneven.
 func PadCenter(s, pad string, width int) string {
@@ -101,7 +113,7 @@ func PadCenter(s, pad string, width int) string {
 		// Calculate left and right padding; ceil ensures left gets extra if gap is odd
 		gapLeft := int(math.Ceil(float64(gap) / 2))
 		gapRight := gap - gapLeft
-		return strings.Repeat(pad, gapLeft) + s + strings.Repeat(pad, gapRight)
+		return repeatPad(pad, gapLeft) + s + repeatPad(pad, gapRight)
 	}
 	// If no padding needed or string is too wide, return as is
 	return s
@@ -112,7 +124,7 @@ func PadLeft(s, pad string, width int) string {
 	gap := width - twwidth.Width(s)
 	if gap > 0 {
 		// Prepend padding to the left
-		return strings.Repeat(pad, gap) + s
+		return repeatPad(pad, gap) + s
 	}
 	// If no padding needed or string is too wide, return as is
 	return s
@@ -123,7 +135,7 @@ func PadRight(s, pad string, width int) string {
 	gap := width - twwidth.Width(s)
 	if gap > 0 {
 		// Append padding to the right
-		return s + strings.Repeat(pad, gap)
+		return s + repeatPad(pad, gap)
 	}
 	// If no padding needed or string is too wide, return as is
 	return s
