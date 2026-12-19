@@ -104,7 +104,7 @@ func (m *Markdown) Header(headers [][]string, ctx tw.Formatting) {
 	m.logger.Debugf("Rendering header with %d lines, widths=%v, current=%v, next=%v",
 		len(headers), ctx.Row.Widths, ctx.Row.Current, ctx.Row.Next)
 
-	m.pendingHeader = joinHeaderLine(m.pendingHeader, headers[0])
+	m.pendingHeader = joinLines(m.pendingHeader, headers[0], tw.Space)
 	m.pendingSeparator = true
 	m.pendingSepCtx = ctx
 	m.logger.Debug("Header: Deferred rendering until body alignment is known")
@@ -468,23 +468,23 @@ func escapePipes(s string) string {
 	return sb.String()
 }
 
-// joinHeaderLine appends each cell of line to the same cell of header, separated by a space.
-func joinHeaderLine(header, line []string) []string {
-	if header == nil {
+// joinLines appends each cell of line to the same cell of cells, separated by sep.
+func joinLines(cells, line []string, sep string) []string {
+	if cells == nil {
 		return append([]string{}, line...)
 	}
 	for i, cell := range line {
 		cell = strings.TrimSpace(cell)
 		switch {
-		case i >= len(header):
-			header = append(header, cell)
-		case strings.TrimSpace(header[i]) == tw.Empty:
-			header[i] = cell
+		case i >= len(cells):
+			cells = append(cells, cell)
+		case strings.TrimSpace(cells[i]) == tw.Empty:
+			cells[i] = cell
 		case cell != tw.Empty:
-			header[i] += tw.Space + cell
+			cells[i] += sep + cell
 		}
 	}
-	return header
+	return cells
 }
 
 func markdownPadding(pad string, padWidth, width int) string {
