@@ -97,9 +97,9 @@ func TestUnterminatedOpenerStaysText(t *testing.T) {
 // The body of a string-terminated family is bounded, so a huge unterminated
 // opener is text too and cannot swallow what follows it.
 func TestOversizedOpenerIsNotASequence(t *testing.T) {
-	in := "\x1bP" + strings.Repeat("x", 2000) + "abc"
+	in := "\x1bP" + strings.Repeat("x", 70000) + "abc"
 	if got := Width(in); got < 2000 {
-		t.Fatalf("Width of a 2000-byte unterminated DCS = %d, want its bytes counted", got)
+		t.Fatalf("Width of a 70000-byte unterminated DCS = %d, want its bytes counted", got)
 	}
 	got := Truncate(in, 5, "…")
 	if got == "" || got == "…" {
