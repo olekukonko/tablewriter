@@ -253,7 +253,11 @@ func TestFilter(t *testing.T) {
 		{"hello", false},
 		{"\033[m", true},
 		{"\033[1;34;40m", true},
-		{"\033invalid", false},
+		// ESC followed by a final byte is a two-byte escape sequence, so the
+		// "ESC i" in this string is one and Filter matches it.
+		{"\033invalid", true},
+		// A bare ESC is not a sequence.
+		{"\033", false},
 	}
 
 	for _, tt := range tests {
