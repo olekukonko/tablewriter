@@ -4,11 +4,10 @@ import "testing"
 
 func TestTruncateClosesHyperlink(t *testing.T) {
 	tests := []struct {
-		name   string
-		input  string
-		width  int
-		suffix string
-		want   string
+		name  string
+		input string
+		width int
+		want  string
 	}{
 		{
 			name:  "ST terminator",
@@ -23,13 +22,6 @@ func TestTruncateClosesHyperlink(t *testing.T) {
 			want:  "\x1b]8;;https://example.com\x07exam\x1b]8;;\x07\x1b[0m",
 		},
 		{
-			name:   "suffix stays outside the link",
-			input:  "\x1b]8;id=1;https://example.com\x1b\\example.com\x1b]8;;\x1b\\",
-			width:  5,
-			suffix: "…",
-			want:   "\x1b]8;id=1;https://example.com\x1b\\exam\x1b]8;;\x1b\\\x1b[0m…",
-		},
-		{
 			name:  "link closed before the cut",
 			input: "\x1b]8;;https://example.com\x1b\\ex\x1b]8;;\x1b\\ample",
 			width: 4,
@@ -38,16 +30,38 @@ func TestTruncateClosesHyperlink(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var got string
-			if tt.suffix != "" {
-				got = Truncate(tt.input, tt.width, tt.suffix)
-			} else {
-				got = Truncate(tt.input, tt.width)
-			}
+			got := Truncate(tt.input, tt.width)
 			if got != tt.want {
 				t.Fatalf("got %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestTruncateHyperlinkSuffix(t *testing.T) {
+	mu.Lock()
+	original := globalOptions
+	mu.Unlock()
+	t.Cleanup(func() { SetOptions(original) })
+
+	const open = "\x1b]8;id=1;https://example.com\x1b\\"
+	const closeLink = "\x1b]8;;\x1b\\"
+	const input = open + "example.com" + closeLink
+
+	// The ellipsis takes one column in narrow mode and two in East Asian
+	// mode. In both cases it must follow the link terminator and reset.
+	for _, tt := range []struct {
+		eastAsian bool
+		prefix    string
+	}{
+		{false, "exam"},
+		{true, "exa"},
+	} {
+		SetEastAsian(tt.eastAsian)
+		want := open + tt.prefix + closeLink + "\x1b[0m…"
+		if got := Truncate(input, 5, "…"); got != want {
+			t.Errorf("EastAsianWidth=%t: got %q, want %q", tt.eastAsian, got, want)
+		}
 	}
 }
 
