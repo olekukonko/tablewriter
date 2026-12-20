@@ -14,6 +14,7 @@ var _ tw.Renditioning = (*Markdown)(nil)
 
 // Markdown renders tables in Markdown format with customizable settings.
 type Markdown struct {
+	autoHidden      []bool
 	config          tw.Rendition // Rendering configuration
 	logger          *ll.Logger   // Debug trace messages
 	headerAlignment tw.Alignment // Cached header alignments
@@ -126,6 +127,7 @@ func (m *Markdown) Rendition(config tw.Rendition) {
 
 // Reset clears the renderer's internal state, including debug traces.
 func (m *Markdown) Reset() {
+	m.autoHidden = nil
 	m.headerAlignment = nil
 	m.bodyAlignment = nil
 	m.bodyResolved = false
@@ -149,9 +151,17 @@ func (m *Markdown) Row(row []string, ctx tw.Formatting) {
 }
 
 func (m *Markdown) Start(w io.Writer) error {
+	m.autoHidden = nil
 	m.w = w
-	m.logger.Warn("Markdown.Start() called (no-op).")
+	m.logger.Debug("Markdown.Start() called.")
 	return nil
+}
+
+// SetAutoHiddenColumns receives the batch AutoHide mask after Start.
+// Markdown reads the slice until Close. Wrappers must forward this method
+// to support AutoHide. Explicit zero widths alone do not hide columns.
+func (m *Markdown) SetAutoHiddenColumns(hidden []bool) {
+	m.autoHidden = hidden
 }
 
 // formatCell formats a Markdown cell's content with padding and alignment, ensuring at least 3 characters wide.
@@ -296,11 +306,8 @@ func (m *Markdown) renderMarkdownLine(line []string, ctx tw.Formatting, isHeader
 		}
 
 		// Keep the text of a merged cell, but use the first visible column's
-		// alignment and padding. Unspecified widths still use the Markdown minimum.
-		for span > 0 {
-			if width, set := ctx.NormalizedWidths.OK(colIndex); !set || width != 0 {
-				break
-			}
+		// alignment and padding.
+		for span > 0 && colIndex < len(m.autoHidden) && m.autoHidden[colIndex] {
 			colIndex++
 			hidden++
 			span--

@@ -922,11 +922,11 @@ func TestMarkdownHiddenMergeStart(t *testing.T) {
 		tablewriter.WithConfig(tablewriter.Config{
 			Header: tw.CellConfig{Merging: tw.CellMerging{Mode: tw.MergeHorizontal}},
 		}),
-		tablewriter.WithColumnWidths(tw.Mapper[int, int]{0: 0}),
+		tablewriter.WithAutoHide(tw.On),
 		tablewriter.WithAlignment(tw.Alignment{tw.AlignLeft, tw.AlignRight, tw.AlignLeft}),
 	)
 	table.Header("Group", "Group", "Qty")
-	table.Append("hidden", "apple", "3")
+	table.Append("", "apple", "3")
 	if err := table.Render(); err != nil {
 		t.Fatal(err)
 	}
