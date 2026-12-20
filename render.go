@@ -350,19 +350,14 @@ func (t *Table) render() error {
 		t.writer = originalWriter
 	}()
 
-	// If a counter is active, wrap the writer in a MultiWriter.
+	// Keep the entire MultiWriter inside renderOutput so failures from
+	// counters are recorded just like failures from the destination.
 	if len(t.counters) > 0 {
-		// The slice must be of type io.Writer.
-		// Start it with the original destination writer.
-		allWriters := []io.Writer{output}
-
-		// Append each counter to the slice of writers.
+		allWriters := []io.Writer{originalWriter}
 		for _, c := range t.counters {
 			allWriters = append(allWriters, c)
 		}
-
-		// Create a MultiWriter that broadcasts to the original writer AND all counters.
-		t.writer = io.MultiWriter(allWriters...)
+		output.writer = io.MultiWriter(allWriters...)
 	}
 
 	if t.config.Stream.Enable {
