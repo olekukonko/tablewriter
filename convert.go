@@ -237,6 +237,9 @@ func (t *Table) convertToString(value any) string {
 	if rv.Kind() == reflect.Ptr && rv.IsNil() {
 		return ""
 	}
+	if s, ok := t.convertSQLNull(rv); ok {
+		return s
+	}
 	switch v := value.(type) {
 	case tw.Formatter:
 		return v.Format()
@@ -332,6 +335,26 @@ func (t *Table) convertToString(value any) string {
 		t.logger.Debugf("convertToString: Falling back to fmt.Sprintf for type %T", value)
 		return fmt.Sprintf("%v", value) // Fallback for rare types
 	}
+}
+
+// convertSQLNull renders the generic sql.Null[T] like the concrete sql.Null*
+// types handled in convertToString: the wrapped value when Valid, empty
+// otherwise. Without this the struct falls through to fmt and cells show
+// e.g. "{alice true}" instead of "alice".
+func (t *Table) convertSQLNull(rv reflect.Value) (string, bool) {
+	rt := rv.Type()
+	if rt.Kind() != reflect.Struct || rt.PkgPath() != "database/sql" || !strings.HasPrefix(rt.Name(), "Null[") {
+		return "", false
+	}
+	valid := rv.FieldByName("Valid")
+	value := rv.FieldByName("V")
+	if !valid.IsValid() || valid.Kind() != reflect.Bool || !value.IsValid() {
+		return "", false
+	}
+	if !valid.Bool() {
+		return "", true
+	}
+	return t.convertToString(value.Interface()), true
 }
 
 // convertToStringer invokes the table's stringer function with optional caching.

@@ -366,6 +366,17 @@ func TestConvertToString(t *testing.T) {
 		{&sql.NullByte{Byte: 255, Valid: true}, "255"},
 		{&sql.NullByte{Valid: false}, ""},
 		{(*sql.NullByte)(nil), ""},
+		{sql.Null[string]{V: "valid", Valid: true}, "valid"},
+		{sql.Null[string]{Valid: false}, ""},
+		{sql.Null[int]{V: 42, Valid: true}, "42"},
+		{sql.Null[int]{Valid: false}, ""},
+		{sql.Null[float64]{V: 3.14, Valid: true}, "3.14"},
+		{sql.Null[bool]{V: true, Valid: true}, "true"},
+		{sql.Null[time.Time]{V: time.Unix(0, 0).UTC(), Valid: true}, "1970-01-01 00:00:00 +0000 UTC"},
+		{sql.Null[time.Time]{Valid: false}, ""},
+		{&sql.Null[string]{V: "ptr", Valid: true}, "ptr"},
+		{&sql.Null[string]{Valid: false}, ""},
+		{(*sql.Null[string])(nil), ""},
 	}
 	for _, tt := range tests {
 		result := table.convertToString(tt.input)
