@@ -227,3 +227,62 @@ func TestUnterminatedControlStringWithEmbeddedEscape(t *testing.T) {
 		}
 	}
 }
+
+// The filter and the truncation scanner have to apply one parsing rule: a
+// sequence is a sequence to both of them, so the width of a cell and the width
+// of that same cell truncated must agree, and no truncation may return more
+// columns than it was given. Each input below disagreed while the two rules
+// drifted apart - a bare ST read as text by the filter and as a sequence by the
+// scanner, an introducer left behind after another one was dropped, and the
+// unterminated bodies that hold an ESC of their own.
+func TestFilterAndTruncateAgreeOnOneParsingRule(t *testing.T) {
+	for _, in := range []string{
+		"abc\x1bPa\x1bXb",
+		"\x1b\x1bPP",
+		"a\x1b\\",
+		"abc\x1bXsos\x1besc",
+		"abc\x1bP1\x1bq",
+		"\x1bXsos\x1besc\x1b\\abc",
+		"\x1bP1;2\x1bqbody\x1b\\xyz",
+		"\x1b]8;;http://x\n\x07abc",
+		"\x1bXa\x07b\x1b\\abc",
+	} {
+		w := Width(in)
+		if got := Width(Truncate(in, 1000)); got != w {
+			t.Fatalf("Width(%q) = %d but Truncate agrees on %d: the two paths read the cell differently", in, w, got)
+		}
+		for n := 0; n <= w; n++ {
+			if got := Width(Truncate(in, n)); got > n {
+				t.Fatalf("Truncate(%q, %d) = %q, width %d over budget", in, n, Truncate(in, n), got)
+			}
+		}
+	}
+}
+
+// The same rule, checked exhaustively over every string of up to three bytes
+// from the alphabet that makes the two paths disagree, so a future change to
+// either side fails here instead of in a cell somebody is looking at.
+func TestFilterAndTruncateAgreeOverShortStrings(t *testing.T) {
+	alphabet := []string{"a", "\x1b", "\\", "[", "P", "X", "^", "_", "\x07", "1", "]", "\n"}
+	var walk func(prefix string, depth int)
+	walk = func(prefix string, depth int) {
+		if prefix != "" {
+			w := Width(prefix)
+			if got := Width(Truncate(prefix, 1000)); got != w {
+				t.Fatalf("Width(%q) = %d but Truncate agrees on %d", prefix, w, got)
+			}
+			for n := 0; n <= w; n++ {
+				if got := Width(Truncate(prefix, n)); got > n {
+					t.Fatalf("Truncate(%q, %d) = %q, width %d over budget", prefix, n, Truncate(prefix, n), got)
+				}
+			}
+		}
+		if depth == 0 {
+			return
+		}
+		for _, a := range alphabet {
+			walk(prefix+a, depth-1)
+		}
+	}
+	walk("", 3)
+}

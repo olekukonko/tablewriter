@@ -66,22 +66,28 @@ func Filter() *regexp.Regexp {
 	// Control Sequence Introducer (CSI): ESC[ followed by parameters and a final byte
 	regCSI := regexp.QuoteMeta(regESC+"[") + "[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]"
 	// Operating System Command (OSC): ESC] followed by arbitrary content until a terminator
-	regOSC := regexp.QuoteMeta(regESC+"]") + ".*?" + regST
+	regOSC := regexp.QuoteMeta(regESC+"]") + "(?s:.*?)" + regST
 
 	// String-terminated families: DCS (ESC P), SOS (ESC X), PM (ESC ^) and
-	// APC (ESC _). Only ST closes them. An escape byte inside the body is part
-	// of the body unless it starts the terminator, so the body is every byte
-	// except ESC and BEL, plus any ESC that is not followed by a backslash:
-	// excluding every ESC made an SOS carrying one invisible to this regex and
-	// the truncation scanner disagree with it about the same cell.
+	// APC (ESC _). Only ST closes them, so the body is every byte except the
+	// ESC that starts the terminator: BEL is an ordinary byte in these strings,
+	// and an embedded ESC is body unless a backslash follows it. Excluding
+	// every ESC - and excluding BEL with it - made the regex give up on a
+	// string the scanner read as one sequence, and the two paths disagreed
+	// about the same cell.
 	regStringTerminated := regexp.QuoteMeta(regESC) + "[PX^_]" +
-		"(?:[^\x1b\x07]|" + regexp.QuoteMeta(regESC) + "[^\\x5c])*" + regexp.QuoteMeta(regESC+"\\")
+		"(?:[^\x1b]|" + regexp.QuoteMeta(regESC) + "[^\\x5c])*" + regexp.QuoteMeta(regESC+"\\")
 
 	// Short escape sequences: ESC, optional intermediates (0x20-0x2f) and one
 	// final byte (0x30-0x7e) - ESC ( B, ESC # 8, ESC 7 and the like. The
 	// introducers of the longer families are excluded so that an opener is
-	// never eaten as if it were a complete two-byte sequence.
-	regShort := regexp.QuoteMeta(regESC) + "[\x20-\x2f]*[\x30-\x4f\x51-\x57\x59-\x5a\x5c\x60-\x7e]"
+	// never eaten as if it were a complete two-byte sequence. The backslash is
+	// part of the finals (ESC \ is ST on its own) and has to go through
+	// QuoteMeta: written as \x5c in a string it escapes the next byte of the
+	// class instead, which is how ESC \ came to be counted as text here while
+	// the scanner read it as a sequence.
+	regShort := regexp.QuoteMeta(regESC) + "[\x20-\x2f]*[\x30-\x4f\x51-\x57\x59-\x5a" +
+		regexp.QuoteMeta("\\") + "\x60-\x7e]"
 
 	// Combine the patterns into a single regex
 	return regexp.MustCompile("(" + regCSI + "|" + regOSC + "|" + regStringTerminated + "|" + regShort + ")")
@@ -530,8 +536,8 @@ func stripUnterminatedStringOpener(s string) string {
 				i = end
 				continue
 			}
-			b.WriteString(s[i+2:])
-			return b.String()
+			i += 2
+			continue
 		}
 		b.WriteByte(s[i])
 		i++
@@ -562,15 +568,24 @@ func stripDanglingOpeners(s string) string {
 	if strings.IndexByte(s, '\x1b') == -1 {
 		return s
 	}
-	s = stripUnterminatedStringOpener(s)
-	return danglingShortOpener.ReplaceAllString(s, "")
+	// Removing one introducer can leave another in place - "ESC ESC P P" holds
+	// two - so the rule is applied until the string stops changing.
+	for i := 0; i < 4; i++ {
+		next := danglingShortOpener.ReplaceAllString(stripUnterminatedStringOpener(s), "")
+		if next == s {
+			break
+		}
+		s = next
+	}
+	return s
 }
 
 func strip(s string) string {
 	if strings.IndexByte(s, '\x1b') == -1 {
 		return s
 	}
-	return stripDanglingOpeners(ansi.ReplaceAllLiteralString(s, ""))
+	s = stripDanglingOpeners(s)
+	return ansi.ReplaceAllLiteralString(s, "")
 }
 
 // Display calculates the visual width of a string using a specific runewidth.Condition.
