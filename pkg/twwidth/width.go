@@ -69,10 +69,13 @@ func Filter() *regexp.Regexp {
 	regOSC := regexp.QuoteMeta(regESC+"]") + ".*?" + regST
 
 	// String-terminated families: DCS (ESC P), SOS (ESC X), PM (ESC ^) and
-	// APC (ESC _). Only ST closes them, and the body is bounded and may not
-	// contain another escape byte, so an unterminated opener stays text.
+	// APC (ESC _). Only ST closes them. An escape byte inside the body is part
+	// of the body unless it starts the terminator, so the body is every byte
+	// except ESC and BEL, plus any ESC that is not followed by a backslash:
+	// excluding every ESC made an SOS carrying one invisible to this regex and
+	// the truncation scanner disagree with it about the same cell.
 	regStringTerminated := regexp.QuoteMeta(regESC) + "[PX^_]" +
-		"[^\x1b\x07]*" + regexp.QuoteMeta(regESC+"\\")
+		"(?:[^\x1b\x07]|" + regexp.QuoteMeta(regESC) + "[^\\x5c])*" + regexp.QuoteMeta(regESC+"\\")
 
 	// Short escape sequences: ESC, optional intermediates (0x20-0x2f) and one
 	// final byte (0x30-0x7e) - ESC ( B, ESC # 8, ESC 7 and the like. The
@@ -513,11 +516,39 @@ func oscBody(seq string) (body, term string) {
 	return strings.TrimSuffix(body, "\x1b\\"), "\x1b\\"
 }
 
-// danglingStringOpener matches a string-terminated opener (DCS, SOS, PM, APC)
-// that never receives its terminator. The introducer is not a sequence, and a
-// terminal that sees it would consume what follows, so it is removed and the
-// bytes after it stay text.
-var danglingStringOpener = regexp.MustCompile("\x1b[PX^_]([^\x1b\x07]*)$")
+// stripUnterminatedStringOpener drops the introducer of a control string (DCS,
+// SOS, PM, APC) that never reaches ST, keeping the bytes after it as text. The
+// introducer is not a sequence, and a terminal that sees it would consume what
+// follows, so it is removed. The body may hold escape bytes of its own; only
+// ESC \\ closes the string, so the search for the terminator skips them.
+func stripUnterminatedStringOpener(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		if s[i] == '\x1b' && i+1 < len(s) && strings.IndexByte("PX^_", s[i+1]) >= 0 {
+			if end, ok := controlStringEnd(s, i); ok {
+				b.WriteString(s[i:end])
+				i = end
+				continue
+			}
+			b.WriteString(s[i+2:])
+			return b.String()
+		}
+		b.WriteByte(s[i])
+		i++
+	}
+	return b.String()
+}
+
+// controlStringEnd reports whether the control string opened at i is closed by
+// ST, and the offset just past the terminator.
+func controlStringEnd(s string, i int) (int, bool) {
+	for j := i + 2; j < len(s); j++ {
+		if s[j] == '\x1b' && j+1 < len(s) && s[j+1] == '\\' {
+			return j + 2, true
+		}
+	}
+	return 0, false
+}
 
 // danglingShortOpener matches an escape byte that is followed only by
 // intermediates at the end of the input, where no final byte ever arrives.
@@ -531,7 +562,7 @@ func stripDanglingOpeners(s string) string {
 	if strings.IndexByte(s, '\x1b') == -1 {
 		return s
 	}
-	s = danglingStringOpener.ReplaceAllString(s, "$1")
+	s = stripUnterminatedStringOpener(s)
 	return danglingShortOpener.ReplaceAllString(s, "")
 }
 

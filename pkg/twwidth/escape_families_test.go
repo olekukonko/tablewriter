@@ -169,3 +169,61 @@ func TestTruncateEmitsNoDanglingIntroducer(t *testing.T) {
 		}
 	}
 }
+
+// The body of a control string may carry escape bytes of its own: tmux wraps a
+// whole sequence inside a passthrough, so ESC appears mid-body and is not a
+// terminator. Excluding every ESC from the body made the filter give up on the
+// sequence and measure its payload as text while the truncation scanner kept
+// treating it as one invisible sequence, so the two paths disagreed about the
+// same cell.
+func TestControlStringBodyKeepsEmbeddedEscape(t *testing.T) {
+	tests := []struct {
+		name string
+		seq  string
+	}{
+		{"SOS with an embedded ESC", "\x1bXsos\x1besc\x1b\\"},
+		{"DCS with an embedded ESC", "\x1bP1;2\x1bqbody\x1b\\"},
+		{"tmux passthrough of a colour sequence", "\x1bPtmux;\x1b\x1b[31mred\x1b\\"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			in := tt.seq + "abc"
+			if got := Width(in); got != 3 {
+				t.Fatalf("Width(%q) = %d, want 3: the sequence is not drawn", in, got)
+			}
+			if got := Truncate(in, 3, "…"); got != in+"\x1b[0m" {
+				t.Fatalf("Truncate(%q, 3, …) = %q, want the whole cell back", in, got)
+			}
+			if got := Width(Truncate(in, 3, "…")); got != 3 {
+				t.Fatalf("Width of the truncated cell = %d, want 3", got)
+			}
+		})
+	}
+}
+
+// An unterminated opener whose body holds an embedded ESC is not a sequence
+// either: the introducer goes and the bytes after it stay text, the same rule
+// as an unterminated body without one. Both paths have to apply it, or the
+// introducer reaches the terminal and eats what follows the cell.
+func TestUnterminatedControlStringWithEmbeddedEscape(t *testing.T) {
+	for _, in := range []string{
+		"abc\x1bP1\x1bq",
+		"\x1bXsos\x1besc",
+		"abc\x1b_apc\x1b",
+	} {
+		out := Truncate(in, Width(in))
+		for _, opener := range []string{"\x1bP", "\x1bX", "\x1b^", "\x1b_"} {
+			if strings.Contains(out, opener) {
+				t.Fatalf("Truncate(%q) = %q, which still carries the introducer %q", in, out, opener)
+			}
+		}
+		if got, want := Width(out), Width(in); got != want {
+			t.Fatalf("Width(Truncate(%q, %d)) = %d, want %d: the two paths disagree", in, want, got, want)
+		}
+		for n := 0; n <= Width(in)+1; n++ {
+			if got := Width(Truncate(in, n)); got > n {
+				t.Fatalf("Truncate(%q, %d) = %q, width %d over budget", in, n, Truncate(in, n), got)
+			}
+		}
+	}
+}
