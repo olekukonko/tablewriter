@@ -37,7 +37,7 @@ type HTML struct {
 	vMergeTrack  map[int]int // Tracks vertical merge spans by column index
 	logger       *ll.Logger
 	// Lines of the current body row, written as one <tr> once the row ends
-	pendingRow    []string
+	pendingRow    [][]string
 	pendingRowCtx tw.Formatting
 }
 
@@ -280,8 +280,11 @@ func (h *HTML) Row(row []string, ctx tw.Formatting) {
 		h.logger.Debug("WARN: Row called before Start")
 		return
 	}
+	if isFillerLine(ctx) {
+		return
+	}
 	if ctx.IsSubRow && h.pendingRow != nil {
-		h.pendingRow = appendRowLine(h.pendingRow, row)
+		h.pendingRow = appendRowLine(h.pendingRow, row, ctx)
 		return
 	}
 	h.flushRow()
@@ -296,24 +299,8 @@ func (h *HTML) Row(row []string, ctx tw.Formatting) {
 		fmt.Fprintf(h.w, "<tbody%s>\n", classAttr)
 		h.tbodyStarted = true
 	}
-	h.pendingRow = appendRowLine(nil, row)
+	h.pendingRow = appendRowLine([][]string{}, row, ctx)
 	h.pendingRowCtx = ctx
-}
-
-// appendRowLine adds one line of a body row to each cell, keeping blank lines.
-func appendRowLine(cells, line []string) []string {
-	if cells == nil {
-		cells = make([]string, 0, len(line))
-	}
-	for i, cell := range line {
-		cell = strings.TrimSpace(cell)
-		if i >= len(cells) {
-			cells = append(cells, cell)
-			continue
-		}
-		cells[i] += tw.NewLine + cell
-	}
-	return cells
 }
 
 // flushRow writes the collected body row as a <tr>, supporting horizontal and vertical merges.
@@ -321,12 +308,16 @@ func (h *HTML) flushRow() {
 	if h.pendingRow == nil {
 		return
 	}
-	row, ctx := h.pendingRow, h.pendingRowCtx
-	h.pendingRow = nil
-	// Shorter cells are padded with empty lines at the end; drop those
-	for i := range row {
-		row[i] = strings.TrimRight(row[i], tw.NewLine)
+	ctx := h.pendingRowCtx
+	row := make([]string, len(h.pendingRow))
+	for i, lines := range h.pendingRow {
+		row[i] = strings.Join(lines, tw.NewLine)
+		// A cell of blank lines only is empty, e.g. one merged into the cell above
+		if strings.Trim(row[i], tw.NewLine) == tw.Empty {
+			row[i] = tw.Empty
+		}
 	}
+	h.pendingRow = nil
 
 	h.logger.Debugf("Rendering row data: %v", row)
 	numCols := columnCountFromCells(ctx.Row.Current, len(row))

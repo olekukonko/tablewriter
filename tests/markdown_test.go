@@ -2,6 +2,8 @@ package tests
 
 import (
 	"bytes"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -601,6 +603,62 @@ func TestMarkdownMultiLineRow(t *testing.T) {
 				t.Fatal(err)
 			}
 			if !visualCheck(t, "MarkdownMultiLineRow", buf.String(), tt.expected) {
+				t.Error(table.Debug())
+			}
+		})
+	}
+}
+
+// TestMarkdownMultiLineBlankLines verifies that blank lines inside a body cell are kept
+// as <br>, while the empty lines that fill a shorter cell and vertical padding are not.
+func TestMarkdownMultiLineBlankLines(t *testing.T) {
+	for _, streaming := range []bool{false, true} {
+		t.Run(fmt.Sprintf("streaming=%v", streaming), func(t *testing.T) {
+			var buf bytes.Buffer
+			table := tablewriter.NewTable(&buf,
+				tablewriter.WithRenderer(renderer.NewMarkdown()),
+				tablewriter.WithTrimSpace(tw.Off),
+				tablewriter.WithTrimLine(tw.Off),
+				tablewriter.WithStreaming(tw.StreamConfig{Enable: streaming}),
+				tablewriter.WithConfig(tablewriter.Config{Row: tw.CellConfig{Padding: tw.CellPadding{
+					Global: tw.Padding{Left: tw.Space, Right: tw.Space, Top: "-", Bottom: "-"},
+				}}}),
+			)
+			if streaming {
+				if err := table.Start(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			table.Header([]string{"Name", "Note"})
+			for _, row := range [][]string{
+				{"one\n\ntwo", "x"},
+				{"\nlead", "x"},
+				{"trail\n", "x"},
+				{"tail\n", "1\n2\n3"},
+			} {
+				if err := table.Append(row); err != nil {
+					t.Fatal(err)
+				}
+			}
+			finish := table.Render
+			if streaming {
+				finish = table.Close
+			}
+			if err := finish(); err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, line := range strings.Split(strings.TrimSpace(buf.String()), "\n")[2:] {
+				got = append(got, strings.Join(strings.Fields(line), " "))
+			}
+			expected := []string{
+				"| one<br><br>two | x |",
+				"| <br>lead | x |",
+				"| trail<br> | x |",
+				"| tail<br> | 1 2 3 |",
+			}
+			if !slices.Equal(got, expected) {
+				t.Errorf("got %q, want %q", got, expected)
 				t.Error(table.Debug())
 			}
 		})

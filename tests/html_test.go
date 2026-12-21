@@ -477,7 +477,9 @@ func TestHTMLMultiLineBlankLines(t *testing.T) {
 	)
 	table.Append([]string{"one\n\ntwo", "x"})
 	table.Append([]string{"\nlead", "x"})
+	table.Append([]string{"trail\n", "x"})
 	table.Append([]string{"a\n\nb", "1\n2\n3\n4\n5"})
+	table.Append([]string{"tail\n", "1\n2\n3"})
 	table.Render()
 
 	expected := `
@@ -485,7 +487,9 @@ func TestHTMLMultiLineBlankLines(t *testing.T) {
 <tbody>
 <tr><td style="text-align: left;">one<br><br>two</td><td style="text-align: left;">x</td></tr>
 <tr><td style="text-align: left;"><br>lead</td><td style="text-align: left;">x</td></tr>
+<tr><td style="text-align: left;">trail<br></td><td style="text-align: left;">x</td></tr>
 <tr><td style="text-align: left;">a<br><br>b</td><td style="text-align: left;">1<br>2<br>3<br>4<br>5</td></tr>
+<tr><td style="text-align: left;">tail<br></td><td style="text-align: left;">1<br>2<br>3</td></tr>
 </tbody>
 </table>`
 	if !visualCheckHTML(t, "HTMLMultiLineBlankLines", buf.String(), expected) {
