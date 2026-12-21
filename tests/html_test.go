@@ -466,6 +466,33 @@ func TestHTMLMultiLine(t *testing.T) {
 	}
 }
 
+// TestHTMLMultiLineBlankLines verifies that blank lines inside a body cell are kept,
+// while the empty lines that pad a shorter cell to the row height are not.
+func TestHTMLMultiLineBlankLines(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf,
+		tablewriter.WithRenderer(renderer.NewHTML()),
+		tablewriter.WithTrimSpace(tw.Off),
+		tablewriter.WithTrimLine(tw.Off),
+	)
+	table.Append([]string{"one\n\ntwo", "x"})
+	table.Append([]string{"\nlead", "x"})
+	table.Append([]string{"a\n\nb", "1\n2\n3\n4\n5"})
+	table.Render()
+
+	expected := `
+<table>
+<tbody>
+<tr><td style="text-align: left;">one<br><br>two</td><td style="text-align: left;">x</td></tr>
+<tr><td style="text-align: left;"><br>lead</td><td style="text-align: left;">x</td></tr>
+<tr><td style="text-align: left;">a<br><br>b</td><td style="text-align: left;">1<br>2<br>3<br>4<br>5</td></tr>
+</tbody>
+</table>`
+	if !visualCheckHTML(t, "HTMLMultiLineBlankLines", buf.String(), expected) {
+		t.Error(table.Debug())
+	}
+}
+
 // TestHTMLMultiLineHeaderFooter verifies that every line of a multi-line
 // header or footer goes into a single <thead> or <tfoot>.
 func TestHTMLMultiLineHeaderFooter(t *testing.T) {

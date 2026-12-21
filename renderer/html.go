@@ -281,7 +281,7 @@ func (h *HTML) Row(row []string, ctx tw.Formatting) {
 		return
 	}
 	if ctx.IsSubRow && h.pendingRow != nil {
-		h.pendingRow = joinLines(h.pendingRow, row, tw.NewLine)
+		h.pendingRow = appendRowLine(h.pendingRow, row)
 		return
 	}
 	h.flushRow()
@@ -296,8 +296,24 @@ func (h *HTML) Row(row []string, ctx tw.Formatting) {
 		fmt.Fprintf(h.w, "<tbody%s>\n", classAttr)
 		h.tbodyStarted = true
 	}
-	h.pendingRow = joinLines(nil, row, tw.NewLine)
+	h.pendingRow = appendRowLine(nil, row)
 	h.pendingRowCtx = ctx
+}
+
+// appendRowLine adds one line of a body row to each cell, keeping blank lines.
+func appendRowLine(cells, line []string) []string {
+	if cells == nil {
+		cells = make([]string, 0, len(line))
+	}
+	for i, cell := range line {
+		cell = strings.TrimSpace(cell)
+		if i >= len(cells) {
+			cells = append(cells, cell)
+			continue
+		}
+		cells[i] += tw.NewLine + cell
+	}
+	return cells
 }
 
 // flushRow writes the collected body row as a <tr>, supporting horizontal and vertical merges.
@@ -307,6 +323,10 @@ func (h *HTML) flushRow() {
 	}
 	row, ctx := h.pendingRow, h.pendingRowCtx
 	h.pendingRow = nil
+	// Shorter cells are padded with empty lines at the end; drop those
+	for i := range row {
+		row[i] = strings.TrimRight(row[i], tw.NewLine)
+	}
 
 	h.logger.Debugf("Rendering row data: %v", row)
 	numCols := columnCountFromCells(ctx.Row.Current, len(row))
