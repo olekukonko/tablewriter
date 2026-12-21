@@ -404,6 +404,14 @@ func (t *Table) render() error {
 		return errors.Newf("renderer start failed").Wrap(err)
 	}
 
+	// A zero width can also come from WithColumnWidths. Let renderers that
+	// distinguish the two cases use the actual AutoHide decision.
+	if t.config.Behavior.AutoHide.Enabled() && len(ctx.emptyColumns) == ctx.numCols {
+		if r, ok := ctx.renderer.(interface{ SetAutoHiddenColumns([]bool) }); ok {
+			r.SetAutoHiddenColumns(ctx.emptyColumns)
+		}
+	}
+
 	renderError := false
 	var firstRenderErr error
 	renderFuncs := []func(*renderContext, *mergeContext) error{

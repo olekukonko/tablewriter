@@ -14,6 +14,7 @@ var _ tw.Renditioning = (*Markdown)(nil)
 
 // Markdown renders tables in Markdown format with customizable settings.
 type Markdown struct {
+	autoHidden      []bool
 	config          tw.Rendition // Rendering configuration
 	logger          *ll.Logger   // Debug trace messages
 	headerAlignment tw.Alignment // Cached header alignments
@@ -126,6 +127,7 @@ func (m *Markdown) Rendition(config tw.Rendition) {
 
 // Reset clears the renderer's internal state, including debug traces.
 func (m *Markdown) Reset() {
+	m.autoHidden = nil
 	m.headerAlignment = nil
 	m.bodyAlignment = nil
 	m.bodyResolved = false
@@ -149,9 +151,17 @@ func (m *Markdown) Row(row []string, ctx tw.Formatting) {
 }
 
 func (m *Markdown) Start(w io.Writer) error {
+	m.autoHidden = nil
 	m.w = w
-	m.logger.Warn("Markdown.Start() called (no-op).")
+	m.logger.Debug("Markdown.Start() called.")
 	return nil
+}
+
+// SetAutoHiddenColumns receives the batch AutoHide mask after Start.
+// Markdown reads the slice until Close. Wrappers must forward this method
+// to support AutoHide. Explicit zero widths alone do not hide columns.
+func (m *Markdown) SetAutoHiddenColumns(hidden []bool) {
+	m.autoHidden = hidden
 }
 
 // formatCell formats a Markdown cell's content with padding and alignment, ensuring at least 3 characters wide.
@@ -277,11 +287,35 @@ func (m *Markdown) renderMarkdownLine(line []string, ctx tw.Formatting, isHeader
 	}
 	separator := m.config.Symbols.Column()
 	output.WriteString(prefix)
+	wroteCell := false
+	hidden := 0
 
 	colIndex := 0
 	separatorWidth := columnSeparatorWidth(m.config.Settings, m.config.Symbols)
 
 	for colIndex < numCols {
+		source := colIndex
+		span := 1
+		merge := ctx.Row.Current[colIndex].Merge.Horizontal
+		if merge.Present {
+			if !merge.Start {
+				colIndex++
+				continue
+			}
+			span = max(1, merge.Span)
+		}
+
+		// Keep the text of a merged cell, but use the first visible column's
+		// alignment and padding.
+		for span > 0 && colIndex < len(m.autoHidden) && m.autoHidden[colIndex] {
+			colIndex++
+			hidden++
+			span--
+		}
+		if span == 0 {
+			continue
+		}
+
 		cellCtx, ok := ctx.Row.Current[colIndex]
 		defaultPadding := tw.Padding{Left: tw.Space, Right: tw.Space}
 		if !ok {
@@ -293,22 +327,18 @@ func (m *Markdown) renderMarkdownLine(line []string, ctx tw.Formatting, isHeader
 			cellCtx.Padding = defaultPadding
 		}
 
-		isContinuation := ok && cellCtx.Merge.Horizontal.Present && !cellCtx.Merge.Horizontal.Start
-		if colIndex > 0 && !isContinuation {
+		if wroteCell {
 			output.WriteString(separator)
 			m.logger.Debugf("renderMarkdownLine: Added separator '%s' before col %d", separator, colIndex)
 		}
+		wroteCell = true
 
-		span := 1
 		visualWidth := 0
-		isHMergeStart := ok && cellCtx.Merge.Horizontal.Present && cellCtx.Merge.Horizontal.Start
-		if isHMergeStart {
-			span = cellCtx.Merge.Horizontal.Span
+		if merge.Present {
 			visualWidth = horizontalMergeWidth(ctx.NormalizedWidths, colIndex, span, horizontalMergeWidthOptions{
-				columnLimit:             numCols,
-				separatorWidth:          separatorWidth,
-				separatorAfterZeroWidth: true,
-				clampNegative:           true,
+				columnLimit:    numCols,
+				separatorWidth: separatorWidth,
+				clampNegative:  true,
 			})
 			m.logger.Debugf("renderMarkdownLine: HMerge col %d, span %d, visualWidth %d", colIndex, span, visualWidth)
 		} else {
@@ -317,12 +347,6 @@ func (m *Markdown) renderMarkdownLine(line []string, ctx tw.Formatting, isHeader
 		}
 		if visualWidth < 0 {
 			visualWidth = 0
-		}
-
-		if isContinuation {
-			m.logger.Debugf("renderMarkdownLine: Skipping col %d (HMerge continuation)", colIndex)
-			colIndex += span
-			continue
 		}
 
 		var formattedSegment string
@@ -342,8 +366,8 @@ func (m *Markdown) renderMarkdownLine(line []string, ctx tw.Formatting, isHeader
 				colIndex, headerAlign, bodyAlign, sepAlign)
 		} else {
 			content := ""
-			if colIndex < len(line) {
-				content = escapePipes(line[colIndex])
+			if source < len(line) {
+				content = escapePipes(line[source])
 			}
 			if ctx.Row.Position == tw.Header {
 				// Header content uses its own alignment
@@ -378,10 +402,23 @@ func (m *Markdown) renderMarkdownLine(line []string, ctx tw.Formatting, isHeader
 		colIndex += span
 	}
 
+	if !wroteCell {
+		return
+	}
+	// After hiding columns, keep a leading delimiter so the last column
+	// still parses as a table. An empty cell needs both delimiters.
+	single := hidden > 0 && numCols-hidden == 1 && len(m.headerAlignment) > 0 && prefix == "" && suffix == ""
+	if single && strings.TrimSpace(output.String()) == "" {
+		suffix = separator
+	}
 	output.WriteString(suffix)
 	output.WriteString(tw.NewLine)
-	m.w.Write([]byte(output.String()))
-	m.logger.Debugf("renderMarkdownLine: Final line: %s", strings.TrimSuffix(output.String(), tw.NewLine))
+	text := output.String()
+	if single {
+		text = separator + text
+	}
+	m.w.Write([]byte(text))
+	m.logger.Debugf("renderMarkdownLine: Final line: %s", strings.TrimSuffix(text, tw.NewLine))
 }
 
 // resolveAlignmentRule applies the Deliberate Rules:
