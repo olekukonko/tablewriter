@@ -286,3 +286,66 @@ func TestFilterAndTruncateAgreeOverShortStrings(t *testing.T) {
 	}
 	walk("", 3)
 }
+
+// The cleanup used to run a fixed four passes, so an introducer chain longer
+// than that survived: six ESC bytes followed by P still emitted an ESC, and a
+// terminal would then eat whatever the cell printed next. Every chain length
+// has to come out clean, whatever it is.
+func TestIntroducerChainIsCleanedWithoutALimit(t *testing.T) {
+	for n := 1; n <= 12; n++ {
+		in := strings.Repeat("\x1b", n) + "P"
+		if out := stripDanglingOpeners(in); out != "" {
+			t.Fatalf("%d introducers then P: stripDanglingOpeners(%q) = %q, want it empty", n, in, out)
+		}
+		if out := Truncate(in, 1000); out != "" {
+			t.Fatalf("%d introducers then P: Truncate(%q, 1000) = %q, want it empty", n, in, out)
+		}
+		if got := Width(in); got != 0 {
+			t.Fatalf("%d introducers then P: Width(%q) = %d, want 0", n, in, got)
+		}
+	}
+}
+
+// The same chain in front of an unterminated control string whose body holds an
+// ESC of its own, so the chain rule and the unterminated-body rule are checked
+// together the way the SOS case checks them for a single introducer: the
+// introducer goes, and both paths still read the cell the same way.
+func TestUnterminatedControlStringBehindAnIntroducerChain(t *testing.T) {
+	for _, in := range []string{
+		"\x1b\x1b\x1b\x1b\x1b\x1bP1\x1bq",
+		"\x1b\x1b\x1b\x1b\x1b\x1b\x1bXsos\x1besc",
+		"\x1b\x1b\x1b\x1b\x1b\x1b\x1b\x1b_apc\x1b",
+	} {
+		out := stripDanglingOpeners(in)
+		for _, opener := range []string{"\x1bP", "\x1bX", "\x1b^", "\x1b_"} {
+			if strings.Contains(out, opener) {
+				t.Fatalf("stripDanglingOpeners(%q) = %q, which still carries the introducer %q", in, out, opener)
+			}
+		}
+		if got, want := Width(Truncate(in, 1000)), Width(in); got != want {
+			t.Fatalf("Width(%q) = %d but Truncate agrees on %d: the two paths read the cell differently", in, want, got)
+		}
+		for n := 0; n <= Width(in)+1; n++ {
+			if got := Width(Truncate(in, n)); got > n {
+				t.Fatalf("Truncate(%q, %d) = %q, width %d over budget", in, n, Truncate(in, n), got)
+			}
+		}
+	}
+}
+
+// Five introducers were the last the old four-pass cap cleaned and six was the
+// first it left behind, so this is the boundary the cap broke: the six case is
+// the one that failed before the limit went.
+func TestIntroducerChainPastTheOldFourPassLimit(t *testing.T) {
+	five := strings.Repeat("\x1b", 5) + "P"
+	six := strings.Repeat("\x1b", 6) + "P"
+	if got := stripDanglingOpeners(five); got != "" {
+		t.Fatalf("five introducers: stripDanglingOpeners(%q) = %q, want it empty", five, got)
+	}
+	if got := stripDanglingOpeners(six); got != "" {
+		t.Fatalf("six introducers: stripDanglingOpeners(%q) = %q, want it empty - one introducer was left dangling", six, got)
+	}
+	if got := Width(six); got != 0 {
+		t.Fatalf("Width(%q) = %d, want 0", six, got)
+	}
+}

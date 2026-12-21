@@ -569,8 +569,16 @@ func stripDanglingOpeners(s string) string {
 		return s
 	}
 	// Removing one introducer can leave another in place - "ESC ESC P P" holds
-	// two - so the rule is applied until the string stops changing.
-	for i := 0; i < 4; i++ {
+	// two, and six ESC bytes followed by P hold six - so the rule is applied
+	// until the string stops changing, with no fixed cap.
+	//
+	// That terminates on every input. Both steps only ever delete bytes, so a
+	// pass that changes the string makes it strictly shorter, and a shorter
+	// string has fewer passes left in it than the one before: the loop cannot run
+	// more than len(s) times and cannot cycle, since a cycle would need a pass
+	// that does not shorten. The counter below is that bound, made explicit
+	// rather than left to the reader.
+	for passes := len(s); passes > 0; passes-- {
 		next := danglingShortOpener.ReplaceAllString(stripUnterminatedStringOpener(s), "")
 		if next == s {
 			break
