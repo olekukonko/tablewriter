@@ -106,6 +106,13 @@ func (t *Table) footerBottomPaddingCells(widths tw.Mapper[int, int], merges map[
 // Parameters include cells to process and config for formatting rules.
 // Returns a slice of string slices representing processed lines.
 func (t *Table) prepareContent(cells []string, config tw.CellConfig, resolvedWidths tw.Mapper[int, int]) [][]string {
+	result, _ := t.prepareContentLines(cells, config, resolvedWidths)
+	return result
+}
+
+// prepareContentLines is prepareContent that also returns how many lines each cell has
+// before shorter cells are filled up with empty lines.
+func (t *Table) prepareContentLines(cells []string, config tw.CellConfig, resolvedWidths tw.Mapper[int, int]) ([][]string, []int) {
 	isStreaming := t.config.Stream.Enable && t.hasPrinted
 	t.logger.Call(func(l *ll.Logger) {
 		l.Debugf("prepareContent: Processing cells=%v (streaming: %v)", cells, isStreaming)
@@ -127,6 +134,7 @@ func (t *Table) prepareContent(cells []string, config tw.CellConfig, resolvedWid
 		}
 	}
 
+	lineCounts := make([]int, effectiveNumCols)
 	for i := 0; i < effectiveNumCols; i++ {
 		cellContent := ""
 		if i < len(cells) {
@@ -160,11 +168,12 @@ func (t *Table) prepareContent(cells []string, config tw.CellConfig, resolvedWid
 
 		finalLinesForCell := t.wrapCellLines(cellContent, config, effectiveContentMaxWidth)
 
+		lineCounts[i] = len(finalLinesForCell)
 		result = t.appendPreparedCell(result, finalLinesForCell, i, effectiveNumCols)
 	}
 
 	t.logger.Debugf("prepareContent: Content prepared, result %d lines.", len(result))
-	return result
+	return result, lineCounts
 }
 
 // prepareContexts initializes rendering and merge contexts.
@@ -189,8 +198,9 @@ func (t *Table) prepareContexts() (*renderContext, *mergeContext, error) {
 
 	// Process raw rows into visual, multi-line rows (First Pass without final constraints)
 	processedRowLines := make([][][]string, len(t.rows))
+	ctx.rowLineCounts = make([][]int, len(t.rows))
 	for i, rawRow := range t.rows {
-		processedRowLines[i] = t.prepareContent(rawRow, t.config.Row, nil)
+		processedRowLines[i], ctx.rowLineCounts[i] = t.prepareContentLines(rawRow, t.config.Row, nil)
 	}
 	ctx.rowLines = processedRowLines
 
@@ -243,7 +253,8 @@ func (t *Table) prepareContexts() (*renderContext, *mergeContext, error) {
 			if mctx.rowMerges[i] == nil {
 				mctx.rowMerges[i] = make(map[int]tw.MergeState)
 			}
-			reWrappedRow := t.prepareContent(rawRow, t.config.Row, ctx.widths[tw.Row])
+			reWrappedRow, lineCounts := t.prepareContentLines(rawRow, t.config.Row, ctx.widths[tw.Row])
+			ctx.rowLineCounts[i] = lineCounts
 			processedRowLinesWithMerges[i], mctx.rowMerges[i] = t.prepareWithMerges(reWrappedRow, t.config.Row, tw.Row)
 		}
 		ctx.rowLines = processedRowLinesWithMerges
@@ -985,6 +996,7 @@ func (t *Table) renderLine(ctx *renderContext, mctx *mergeContext, hctx *helperC
 		if hctx.rowIdx >= 0 && hctx.rowIdx < len(ctx.rowLines) {
 			isPaddingLine = (hctx.lineIdx == -1 && sectionConfig.Padding.Global.Top != tw.Empty) ||
 				(hctx.lineIdx == len(ctx.rowLines[hctx.rowIdx]) && sectionConfig.Padding.Global.Bottom != tw.Empty)
+			markFillerCells(resp.cells, ctx.rowLineCounts[hctx.rowIdx], hctx.lineIdx)
 		}
 	}
 

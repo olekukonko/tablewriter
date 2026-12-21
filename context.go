@@ -17,6 +17,7 @@ type renderContext struct {
 	numCols        int                                         // Total number of columns
 	headerLines    [][]string                                  // Processed header lines
 	rowLines       [][][]string                                // Processed row lines
+	rowLineCounts  [][]int                                     // Lines each cell of a row has before it is filled up to the row height
 	footerLines    [][]string                                  // Processed footer lines
 	widths         tw.Mapper[tw.Position, tw.Mapper[int, int]] // Widths per section
 	footerPrepared bool                                        // Tracks if footer is prepared
@@ -264,6 +265,15 @@ func (t *Table) buildCoreCellContexts(line []string, merges map[int]tw.MergeStat
 	}
 	t.logger.Debugf("buildCoreCellContexts: Built cell contexts for %d columns", numCols)
 	return cells
+}
+
+// markFillerCells flags the cells of a body line that hold no line of their own.
+// A lineIdx of -1 marks a vertical padding line, where that is every cell.
+func markFillerCells(cells map[int]tw.CellContext, lineCounts []int, lineIdx int) {
+	for j, cell := range cells {
+		cell.Filler = lineIdx < 0 || j >= len(lineCounts) || lineIdx >= lineCounts[j]
+		cells[j] = cell
+	}
 }
 
 // buildPaddingLineContents constructs a padding line for a given section, respecting column widths and horizontal merges.
