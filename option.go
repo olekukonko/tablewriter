@@ -48,7 +48,8 @@ func WithBehavior(behavior tw.Behavior) Option {
 	}
 }
 
-// WithColumnMax sets a global maximum column width for the table in streaming mode.
+// WithColumnMax caps the total table width, not each column, by setting Config.Widths.Global.
+// It takes precedence over WithMaxWidth; use WithColumnWidths to fix the width of a column.
 // Negative values are ignored, and the change is logged if debugging is enabled.
 func WithColumnMax(width int) Option {
 	return func(target *Table) {
