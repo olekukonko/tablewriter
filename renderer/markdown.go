@@ -205,8 +205,10 @@ func (m *Markdown) formatCell(content string, width int, align tw.Align, padding
 		m.logger.Debugf("Markdown formatCell Corrected: target_w=%d, result='%s', new_w=%d", targetWidth, result, twwidth.Width(result))
 	}
 
-	m.logger.Debugf("Markdown formatCell: content='%s', width=%d, align=%s, paddingL='%s', paddingR='%s' -> '%s' (target %d)",
-		content, width, align, padding.Left, padding.Right, result, targetWidth)
+	m.logger.Call(func(l *ll.Logger) {
+		l.Debugf("Markdown formatCell: content='%s', width=%d, align=%s, paddingL='%s', paddingR='%s' -> '%s' (target %d)",
+			content, width, align, padding.Left, padding.Right, result, targetWidth)
+	})
 	return result
 }
 
@@ -329,7 +331,9 @@ func (m *Markdown) renderMarkdownLine(line []string, ctx tw.Formatting, isHeader
 
 		if wroteCell {
 			output.WriteString(separator)
-			m.logger.Debugf("renderMarkdownLine: Added separator '%s' before col %d", separator, colIndex)
+			m.logger.Call(func(l *ll.Logger) {
+				l.Debugf("renderMarkdownLine: Added separator '%s' before col %d", separator, colIndex)
+			})
 		}
 		wroteCell = true
 
@@ -392,13 +396,17 @@ func (m *Markdown) renderMarkdownLine(line []string, ctx tw.Formatting, isHeader
 				}
 				rowAlign := m.resolveAlignmentRule(headerAlign, bodyAlign)
 				formattedSegment = m.formatCell(content, visualWidth, rowAlign, cellCtx.Padding)
-				m.logger.Debugf("renderMarkdownLine: Row col %d - headerAlign=%s, bodyAlign=%s, final=%s",
-					colIndex, headerAlign, bodyAlign, rowAlign)
+				m.logger.Call(func(l *ll.Logger) {
+					l.Debugf("renderMarkdownLine: Row col %d - headerAlign=%s, bodyAlign=%s, final=%s",
+						colIndex, headerAlign, bodyAlign, rowAlign)
+				})
 			}
 		}
 		output.WriteString(formattedSegment)
-		m.logger.Debugf("renderMarkdownLine: Wrote col %d (span %d, width %d): '%s'",
-			colIndex, span, visualWidth, formattedSegment)
+		m.logger.Call(func(l *ll.Logger) {
+			l.Debugf("renderMarkdownLine: Wrote col %d (span %d, width %d): '%s'",
+				colIndex, span, visualWidth, formattedSegment)
+		})
 		colIndex += span
 	}
 

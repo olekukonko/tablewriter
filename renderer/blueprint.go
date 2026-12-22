@@ -252,8 +252,10 @@ func (f *Blueprint) formatCell(content string, width int, padding tw.Padding, al
 		return tw.Empty
 	}
 
-	f.logger.Debugf("Formatting cell: content='%s', width=%d, align=%s, padding={L:'%s' R:'%s'}",
-		content, width, align, padding.Left, padding.Right)
+	f.logger.Call(func(l *ll.Logger) {
+		l.Debugf("Formatting cell: content='%s', width=%d, align=%s, padding={L:'%s' R:'%s'}",
+			content, width, align, padding.Left, padding.Right)
+	})
 
 	parts := formatCellParts(content, width, padding, align, cellFormatOptions{
 		mergePaddingIntoFill: true,

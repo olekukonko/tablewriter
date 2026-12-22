@@ -129,7 +129,9 @@ func renderContentLine(w io.Writer, opts contentLineOptions) {
 			output.WriteString(opts.separator)
 			totalLineWidth += opts.separatorWidth
 			if logger != nil {
-				logger.Debugf("%s: Added separator '%s' before col %d (f.width %d)", logPrefix, opts.separator, colIdx, opts.separatorWidth)
+				logger.Call(func(l *ll.Logger) {
+					l.Debugf("%s: Added separator '%s' before col %d (f.width %d)", logPrefix, opts.separator, colIdx, opts.separatorWidth)
+				})
 			}
 		} else if colIdx > 0 && logger != nil {
 			logger.Debugf("%s: Skipped separator before col %d due to no visible col before it or HMerge continuation", logPrefix, colIdx)
