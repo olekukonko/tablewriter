@@ -664,4 +664,34 @@ func TestHTMLAutoHideEmptyColumns(t *testing.T) {
 			t.Error(table.Debug())
 		}
 	})
+	t.Run("colspan of a merged footer excludes hidden columns", func(t *testing.T) {
+		var buf bytes.Buffer
+		table := tablewriter.NewTable(&buf,
+			tablewriter.WithRenderer(renderer.NewHTML()),
+			tablewriter.WithAutoHide(tw.On),
+			tablewriter.WithFooterMergeMode(tw.MergeHorizontal),
+		)
+		table.Header([]string{"A", "A", "N", "B"})
+		table.Append([]string{"x", "x", "", "x"})
+		table.Footer([]string{"", "", "", "Total"})
+		if err := table.Render(); err != nil {
+			t.Fatal(err)
+		}
+
+		expected := `
+<table>
+<thead>
+<tr><th style="text-align: center;">A</th><th style="text-align: center;">A</th><th style="text-align: center;">B</th></tr>
+</thead>
+<tbody>
+<tr><td style="text-align: left;">x</td><td style="text-align: left;">x</td><td style="text-align: left;">x</td></tr>
+</tbody>
+<tfoot>
+<tr><td colspan="3" style="text-align: right;">Total</td></tr>
+</tfoot>
+</table>`
+		if !visualCheckHTML(t, "HTMLAutoHideFooterColspan", buf.String(), expected) {
+			t.Error(table.Debug())
+		}
+	})
 }
