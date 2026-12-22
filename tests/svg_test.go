@@ -665,6 +665,46 @@ func TestSVGAutoHideHorizontalMerge(t *testing.T) {
 	}
 }
 
+func TestSVGAutoHideZeroColumnWidth(t *testing.T) {
+	render := func(autoHide tw.State, opts ...tablewriter.Option) string {
+		var buf bytes.Buffer
+		opts = append(opts,
+			tablewriter.WithRenderer(renderer.NewSVG(defaultSVGConfigForTests(false))),
+			tablewriter.WithAutoHide(autoHide),
+		)
+		table := tablewriter.NewTable(&buf, opts...)
+		table.Append([]string{"A", "label", "2"})
+		if err := table.Render(); err != nil {
+			t.Fatal(err)
+		}
+		return buf.String()
+	}
+
+	// An explicit zero width does not hide a column that has content.
+	for _, autoHide := range []tw.State{tw.On, tw.Off} {
+		got := render(autoHide, tablewriter.WithColumnWidths(tw.Mapper[int, int]{1: 0}))
+		if want := render(autoHide); got != want {
+			t.Errorf("AutoHide %v: zero column width changed the output:\ngot:\n%s\nwant:\n%s", autoHide, got, want)
+		}
+	}
+}
+
+func TestSVGAutoHideAllColumns(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf,
+		tablewriter.WithRenderer(renderer.NewSVG(defaultSVGConfigForTests(false))),
+		tablewriter.WithAutoHide(tw.On),
+	)
+	table.Header([]string{"SKU", "QTY"})
+	if err := table.Render(); err != nil {
+		t.Fatal(err)
+	}
+	want := `<svg xmlns="http://www.w3.org/2000/svg" width="2.00" height="2.00"></svg>`
+	if got := buf.String(); got != want {
+		t.Errorf("all columns hidden:\ngot:\n%s\nwant:\n%s", got, want)
+	}
+}
+
 func TestSVGAllRowsHorizontalMerge(t *testing.T) {
 	var buf bytes.Buffer
 	svgCfg := defaultSVGConfigForTests(false)
