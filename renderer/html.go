@@ -148,7 +148,8 @@ func (h *HTML) Footer(footers [][]string, ctx tw.Formatting) {
 
 	renderedCols := 0
 	for colIdx := 0; renderedCols < numCols && colIdx < numCols; {
-		if h.isAutoHidden(colIdx) {
+		alignCol := h.firstVisibleColumn(colIdx, ctx.Row.Current[colIdx].Merge.Horizontal)
+		if alignCol < 0 {
 			colIdx++
 			continue
 		}
@@ -166,6 +167,9 @@ func (h *HTML) Footer(footers [][]string, ctx tw.Formatting) {
 		cellCtx, ok := ctx.Row.Current[colIdx]
 		if !ok {
 			cellCtx = tw.CellContext{Align: tw.AlignRight}
+		}
+		if alignCol != colIdx {
+			cellCtx.Align = ctx.Row.Current[alignCol].Align
 		}
 		originalContent := tw.Empty
 		if colIdx < len(footerRow) {
@@ -220,7 +224,8 @@ func (h *HTML) Header(headers [][]string, ctx tw.Formatting) {
 
 	renderedCols := 0
 	for colIdx := 0; renderedCols < numCols && colIdx < numCols; {
-		if h.isAutoHidden(colIdx) {
+		alignCol := h.firstVisibleColumn(colIdx, ctx.Row.Current[colIdx].Merge.Horizontal)
+		if alignCol < 0 {
 			colIdx++
 			continue
 		}
@@ -239,6 +244,9 @@ func (h *HTML) Header(headers [][]string, ctx tw.Formatting) {
 		cellCtx, ok := ctx.Row.Current[colIdx]
 		if !ok {
 			cellCtx = tw.CellContext{Align: tw.AlignCenter}
+		}
+		if alignCol != colIdx {
+			cellCtx.Align = ctx.Row.Current[alignCol].Align
 		}
 		originalContent := tw.Empty
 		if colIdx < len(headerRow) {
@@ -289,6 +297,22 @@ func (h *HTML) isAutoHidden(colIdx int) bool {
 	return colIdx >= 0 && colIdx < len(h.autoHidden) && h.autoHidden[colIdx]
 }
 
+// firstVisibleColumn returns the first column of the cell starting at colIdx that
+// is not auto-hidden, or -1 if all of them are. A merged cell that starts in a
+// hidden column is still rendered when it spans a visible one.
+func (h *HTML) firstVisibleColumn(colIdx int, merge tw.MergeStateOption) int {
+	span := 1
+	if merge.Present && merge.Start {
+		span = max(1, merge.Span)
+	}
+	for k := 0; k < span; k++ {
+		if !h.isAutoHidden(colIdx + k) {
+			return colIdx + k
+		}
+	}
+	return -1
+}
+
 // Row renders a <tr> element within <tbody>, supporting horizontal and vertical merges.
 func (h *HTML) Row(row []string, ctx tw.Formatting) {
 	if !h.tableStarted {
@@ -319,7 +343,8 @@ func (h *HTML) Row(row []string, ctx tw.Formatting) {
 
 	renderedCols := 0
 	for colIdx := 0; renderedCols < numCols && colIdx < numCols; {
-		if h.isAutoHidden(colIdx) {
+		alignCol := h.firstVisibleColumn(colIdx, ctx.Row.Current[colIdx].Merge.Horizontal)
+		if alignCol < 0 {
 			colIdx++
 			continue
 		}
@@ -338,6 +363,9 @@ func (h *HTML) Row(row []string, ctx tw.Formatting) {
 		cellCtx, ok := ctx.Row.Current[colIdx]
 		if !ok {
 			cellCtx = tw.CellContext{Align: tw.AlignLeft}
+		}
+		if alignCol != colIdx {
+			cellCtx.Align = ctx.Row.Current[alignCol].Align
 		}
 		originalContent := tw.Empty
 		if colIdx < len(row) {

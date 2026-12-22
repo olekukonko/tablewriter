@@ -694,4 +694,60 @@ func TestHTMLAutoHideEmptyColumns(t *testing.T) {
 			t.Error(table.Debug())
 		}
 	})
+	t.Run("merged footer starting in a hidden column keeps its text", func(t *testing.T) {
+		var buf bytes.Buffer
+		table := tablewriter.NewTable(&buf,
+			tablewriter.WithRenderer(renderer.NewHTML()),
+			tablewriter.WithAutoHide(tw.On),
+			tablewriter.WithFooterMergeMode(tw.MergeHorizontal),
+		)
+		table.Header([]string{"N", "A", "B"})
+		table.Append([]string{"", "a", "b"})
+		table.Footer([]string{"", "", "Total"})
+		if err := table.Render(); err != nil {
+			t.Fatal(err)
+		}
+
+		expected := `
+<table>
+<thead>
+<tr><th style="text-align: center;">A</th><th style="text-align: center;">B</th></tr>
+</thead>
+<tbody>
+<tr><td style="text-align: left;">a</td><td style="text-align: left;">b</td></tr>
+</tbody>
+<tfoot>
+<tr><td colspan="2" style="text-align: right;">Total</td></tr>
+</tfoot>
+</table>`
+		if !visualCheckHTML(t, "HTMLAutoHideFooterMergeStartHidden", buf.String(), expected) {
+			t.Error(table.Debug())
+		}
+	})
+	t.Run("merged header starting in a hidden column keeps its text", func(t *testing.T) {
+		var buf bytes.Buffer
+		table := tablewriter.NewTable(&buf,
+			tablewriter.WithRenderer(renderer.NewHTML()),
+			tablewriter.WithAutoHide(tw.On),
+			tablewriter.WithHeaderMergeMode(tw.MergeHorizontal),
+		)
+		table.Header([]string{"X", "X", "B"})
+		table.Append([]string{"", "a", "b"})
+		if err := table.Render(); err != nil {
+			t.Fatal(err)
+		}
+
+		expected := `
+<table>
+<thead>
+<tr><th style="text-align: center;">X</th><th style="text-align: center;">B</th></tr>
+</thead>
+<tbody>
+<tr><td style="text-align: left;">a</td><td style="text-align: left;">b</td></tr>
+</tbody>
+</table>`
+		if !visualCheckHTML(t, "HTMLAutoHideHeaderMergeStartHidden", buf.String(), expected) {
+			t.Error(table.Debug())
+		}
+	})
 }
