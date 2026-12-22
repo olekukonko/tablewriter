@@ -167,6 +167,14 @@ func TestSplitCase(t *testing.T) {
 			expected: []string{"snake", "Case", "Pascal", "Case", "camel", "Case", "123"},
 		},
 		{
+			input:    "snake__case",
+			expected: []string{"snake", "case"},
+		},
+		{
+			input:    "__snake_case__",
+			expected: []string{"snake", "case"},
+		},
+		{
 			input:    "ㅤ",
 			expected: []string{"ㅤ"},
 		},

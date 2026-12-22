@@ -183,7 +183,7 @@ func SplitCamelCase(src string) (entries []string) {
 	// Convert rune groups to strings, excluding empty, underscore or whitespace-only groups
 	for _, s := range runes {
 		str := string(s)
-		if len(s) > 0 && strings.TrimSpace(str) != "" && str != "_" {
+		if len(s) > 0 && strings.TrimSpace(str) != "" && strings.Trim(str, "_") != "" {
 			entries = append(entries, str)
 		}
 	}
