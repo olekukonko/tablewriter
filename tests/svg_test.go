@@ -599,6 +599,72 @@ func TestSVGWithFooterAndAlignment(t *testing.T) {
 	}
 }
 
+func TestSVGAutoHide(t *testing.T) {
+	render := func(t *testing.T, header, row, footer []string, autoHide tw.State) string {
+		t.Helper()
+		var buf bytes.Buffer
+		table := tablewriter.NewTable(&buf,
+			tablewriter.WithRenderer(renderer.NewSVG(defaultSVGConfigForTests(false))),
+			tablewriter.WithAutoHide(autoHide),
+		)
+		table.Header(header)
+		table.Append(row)
+		table.Footer(footer)
+		if err := table.Render(); err != nil {
+			t.Fatal(err)
+		}
+		return buf.String()
+	}
+
+	for _, tt := range []struct {
+		name                            string
+		header, row, footer             []string
+		wantHeader, wantRow, wantFooter []string
+		hidden                          string
+	}{
+		{"first", []string{"Note", "Name", "Qty"}, []string{"", "apple", "3"}, []string{"", "Total", "3"}, []string{"Name", "Qty"}, []string{"apple", "3"}, []string{"Total", "3"}, "NOTE"},
+		{"middle", []string{"Name", "Note", "Qty"}, []string{"apple", "", "3"}, []string{"Total", "", "3"}, []string{"Name", "Qty"}, []string{"apple", "3"}, []string{"Total", "3"}, "NOTE"},
+		{"last", []string{"Name", "Qty", "Note"}, []string{"apple", "3", ""}, []string{"Total", "3", ""}, []string{"Name", "Qty"}, []string{"apple", "3"}, []string{"Total", "3"}, "NOTE"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got := render(t, tt.header, tt.row, tt.footer, tw.On)
+			if strings.Contains(got, ">"+tt.hidden+"<") {
+				t.Errorf("hidden column %s still rendered:\n%s", tt.hidden, got)
+			}
+			if want := render(t, tt.wantHeader, tt.wantRow, tt.wantFooter, tw.On); got != want {
+				t.Errorf("AutoHide output differs from table without hidden column:\ngot:\n%s\nwant:\n%s", got, want)
+			}
+			if disabled := render(t, tt.header, tt.row, tt.footer, tw.Off); !strings.Contains(disabled, ">"+tt.hidden+"<") {
+				t.Errorf("AutoHide disabled should keep hidden column:\n%s", disabled)
+			}
+		})
+	}
+}
+
+func TestSVGAutoHideHorizontalMerge(t *testing.T) {
+	render := func(header, row []string) string {
+		var buf bytes.Buffer
+		table := tablewriter.NewTable(&buf,
+			tablewriter.WithRenderer(renderer.NewSVG(defaultSVGConfigForTests(false))),
+			tablewriter.WithAutoHide(tw.On),
+			tablewriter.WithHeaderMergeMode(tw.MergeHorizontal),
+		)
+		table.Header(header)
+		table.Append(row)
+		if err := table.Render(); err != nil {
+			t.Fatal(err)
+		}
+		return buf.String()
+	}
+
+	// The header merge starts on the hidden column.
+	got := render([]string{"Name", "Info", "Info"}, []string{"apple", "", "3"})
+	want := render([]string{"Name", "Info"}, []string{"apple", "3"})
+	if got != want {
+		t.Errorf("AutoHide output differs from table without hidden column:\ngot:\n%s\nwant:\n%s", got, want)
+	}
+}
+
 func TestSVGAllRowsHorizontalMerge(t *testing.T) {
 	var buf bytes.Buffer
 	svgCfg := defaultSVGConfigForTests(false)
