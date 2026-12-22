@@ -750,4 +750,59 @@ func TestHTMLAutoHideEmptyColumns(t *testing.T) {
 			t.Error(table.Debug())
 		}
 	})
+	t.Run("merged cell starting in a hidden column takes the first visible alignment", func(t *testing.T) {
+		var buf bytes.Buffer
+		align := tw.CellAlignment{PerColumn: []tw.Align{tw.AlignLeft, tw.AlignCenter, tw.AlignRight}}
+		table := tablewriter.NewTable(&buf,
+			tablewriter.WithRenderer(renderer.NewHTML()),
+			tablewriter.WithAutoHide(tw.On),
+			tablewriter.WithHeaderMergeMode(tw.MergeHorizontal),
+			tablewriter.WithFooterMergeMode(tw.MergeHorizontal),
+			tablewriter.WithHeaderAlignmentConfig(align),
+			tablewriter.WithFooterAlignmentConfig(align),
+		)
+		table.Header([]string{"X", "X", "B"})
+		table.Append([]string{"", "a", "b"})
+		table.Footer([]string{"", "", "Total"})
+		if err := table.Render(); err != nil {
+			t.Fatal(err)
+		}
+
+		expected := `
+<table>
+<thead>
+<tr><th style="text-align: center;">X</th><th style="text-align: right;">B</th></tr>
+</thead>
+<tbody>
+<tr><td style="text-align: left;">a</td><td style="text-align: left;">b</td></tr>
+</tbody>
+<tfoot>
+<tr><td colspan="2" style="text-align: center;">Total</td></tr>
+</tfoot>
+</table>`
+		if !visualCheckHTML(t, "HTMLAutoHideMergeStartHiddenAlignment", buf.String(), expected) {
+			t.Error(table.Debug())
+		}
+	})
+	t.Run("hiding every column leaves an empty header row", func(t *testing.T) {
+		var buf bytes.Buffer
+		table := tablewriter.NewTable(&buf,
+			tablewriter.WithRenderer(renderer.NewHTML()),
+			tablewriter.WithAutoHide(tw.On),
+		)
+		table.Header([]string{"A", "B"})
+		if err := table.Render(); err != nil {
+			t.Fatal(err)
+		}
+
+		expected := `
+<table>
+<thead>
+<tr></tr>
+</thead>
+</table>`
+		if !visualCheckHTML(t, "HTMLAutoHideAllColumnsHidden", buf.String(), expected) {
+			t.Error(table.Debug())
+		}
+	})
 }
