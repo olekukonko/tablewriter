@@ -531,70 +531,129 @@ func oscBody(seq string) (body, term string) {
 	return strings.TrimSuffix(body, "\x1b\\"), "\x1b\\"
 }
 
-// stripUnterminatedStringOpener drops the introducer of a control string (DCS,
-// SOS, PM, APC) that never reaches ST, keeping the bytes after it as text. The
-// introducer is not a sequence, and a terminal that sees it would consume what
-// follows, so it is removed. The body may hold escape bytes of its own; only
-// ESC \\ closes the string, so the search for the terminator skips them.
-func stripUnterminatedStringOpener(s string) string {
-	var b strings.Builder
-	for i := 0; i < len(s); {
-		if s[i] == '\x1b' && i+1 < len(s) && strings.IndexByte("PX^_", s[i+1]) >= 0 {
-			if end, ok := controlStringEnd(s, i); ok {
-				b.WriteString(s[i:end])
-				i = end
-				continue
-			}
-			i += 2
+// nextStringTerminator returns, for every offset, the offset of the next string
+// terminator (ESC \) at or after it, or len(s) when there is none. The scan
+// below then answers "does this introducer ever close?" with one lookup instead
+// of a forward scan per introducer, which is what keeps a long run of
+// unterminated introducers linear.
+func nextStringTerminator(s string) []int {
+	next := make([]int, len(s)+1)
+	next[len(s)] = len(s)
+	for i := len(s) - 1; i >= 0; i-- {
+		if i+1 < len(s) && s[i] == '\x1b' && s[i+1] == '\\' {
+			next[i] = i
 			continue
 		}
-		b.WriteByte(s[i])
-		i++
+		next[i] = next[i+1]
 	}
-	return b.String()
+	return next
 }
 
-// controlStringEnd reports whether the control string opened at i is closed by
-// ST, and the offset just past the terminator.
-func controlStringEnd(s string, i int) (int, bool) {
-	for j := i + 2; j < len(s); j++ {
-		if s[j] == '\x1b' && j+1 < len(s) && s[j+1] == '\\' {
-			return j + 2, true
-		}
+// controlStringEndAt reports whether the control string opened at the introducer
+// byte at i is closed by ST, and the offset just past the terminator. The ESC of
+// the introducer is the byte before i, which is why the terminator is looked for
+// from i+1.
+func controlStringEndAt(s string, i int, next []int) (int, bool) {
+	if i+1 > len(s) {
+		return 0, false
 	}
-	return 0, false
+	j := next[i+1]
+	if j >= len(s) {
+		return 0, false
+	}
+	return j + 2, true
 }
-
-// danglingShortOpener matches an escape byte that is followed only by
-// intermediates at the end of the input, where no final byte ever arrives.
-var danglingShortOpener = regexp.MustCompile("\x1b[\x20-\x2f]*$")
 
 // stripDanglingOpeners removes an escape introducer that never receives its
 // terminator, keeping the bytes after it. An introducer that reaches the output
 // would make a terminal consume whatever is printed next, so it is dropped in
 // both the width and the truncation path.
+//
+// It is one pass over the input. An introducer whose string never closes is
+// dropped where it stands and the scan carries on through its body, so a chain
+// of them unwinds as it is read instead of exposing the next one to a fresh
+// scan. Each byte is appended at most once and removed at most once, and the
+// terminator lookup is precomputed, so a run of ESC bytes costs one step per
+// byte rather than one rescan of an almost identical string per byte.
 func stripDanglingOpeners(s string) string {
 	if strings.IndexByte(s, '\x1b') == -1 {
 		return s
 	}
-	// Removing one introducer can leave another in place - "ESC ESC P P" holds
-	// two, and six ESC bytes followed by P hold six - so the rule is applied
-	// until the string stops changing, with no fixed cap.
-	//
-	// That terminates on every input. Both steps only ever delete bytes, so a
-	// pass that changes the string makes it strictly shorter, and a shorter
-	// string has fewer passes left in it than the one before: the loop cannot run
-	// more than len(s) times and cannot cycle, since a cycle would need a pass
-	// that does not shorten. The counter below is that bound, made explicit
-	// rather than left to the reader.
-	for passes := len(s); passes > 0; passes-- {
-		next := danglingShortOpener.ReplaceAllString(stripUnterminatedStringOpener(s), "")
-		if next == s {
+	next := nextStringTerminator(s)
+	out := make([]byte, 0, len(s))
+	for i := 0; i < len(s); {
+		if s[i] != '\x1b' {
+			out = append(out, s[i])
+			i++
+			continue
+		}
+		// A control string closed by ST is a sequence and is kept whole, an
+		// embedded ESC included.
+		if i+1 < len(s) && strings.IndexByte("PX^_", s[i+1]) >= 0 {
+			if end, ok := controlStringEndAt(s, i+1, next); ok {
+				out = append(out, s[i:end]...)
+				i = end
+				continue
+			}
+			// Unterminated: the introducer goes, and its body is read as text -
+			// which is where the next introducer of a chain is met and dropped
+			// in the same pass.
+			i += 2
+			i = unwindExposedIntroducer(s, i, next, &out)
+			continue
+		}
+		// An introducer followed by intermediates is dangling only when no
+		// final byte follows them. When one does, ESC and the intermediates
+		// are kept and the final byte is copied on the next turn.
+		j := i + 1
+		for j < len(s) && s[j] >= 0x20 && s[j] <= 0x2f {
+			j++
+		}
+		if j == len(s) {
 			break
 		}
-		s = next
+		out = append(out, s[i:j]...)
+		i = j
 	}
-	return s
+	return trimTrailingOpeners(out)
+}
+
+// unwindExposedIntroducer handles the seam a removal leaves behind: when the
+// kept bytes end with the ESC of a new introducer and the next unread byte is
+// its introducer byte, the pair is a fresh introducer. It is a sequence when ST
+// closes it, and otherwise it goes too - which is how a chain such as
+// "ESC ESC P P" reduces to nothing. Each turn pops one kept byte and consumes
+// one input byte, so the whole unwind stays linear.
+func unwindExposedIntroducer(s string, i int, next []int, out *[]byte) int {
+	for i < len(s) && len(*out) > 0 && (*out)[len(*out)-1] == '\x1b' && strings.IndexByte("PX^_", s[i]) >= 0 {
+		if end, ok := controlStringEndAt(s, i, next); ok {
+			*out = append(*out, s[i:end]...)
+			return end
+		}
+		*out = (*out)[:len(*out)-1]
+		i++
+	}
+	return i
+}
+
+// trimTrailingOpeners drops the introducers that a removal left at the end of
+// the input: an ESC with only intermediates after it never receives a final
+// byte, and removing it can expose the one before it. Walking back from the end
+// keeps that linear, where re-running the removal over the whole string was not.
+func trimTrailingOpeners(out []byte) string {
+	end := len(out)
+	for end > 0 {
+		k := end
+		for k > 0 && out[k-1] >= 0x20 && out[k-1] <= 0x2f {
+			k--
+		}
+		if k > 0 && out[k-1] == '\x1b' {
+			end = k - 1
+			continue
+		}
+		break
+	}
+	return string(out[:end])
 }
 
 func strip(s string) string {

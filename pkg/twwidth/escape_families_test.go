@@ -3,6 +3,7 @@ package twwidth
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 // The families below are all non-printing, and only CSI and OSC used to be
@@ -390,5 +391,27 @@ func TestIntroducerWithoutIntermediateStillOpensItsFamily(t *testing.T) {
 		if body := in + "abc"; Width(body) != 3 {
 			t.Fatalf("Width(%q) = %d, want 3: the body is text", body, Width(body))
 		}
+	}
+}
+
+// A run of introducers has to be cleaned in one pass. The loop this replaced
+// rescanned and rebuilt the string once per removed byte, which is quadratic on
+// a long run: 200000 ESC bytes took minutes. A single pass finishes it at once,
+// and the bound below is loose enough that only a rescanning cleanup misses it.
+func TestDanglingOpenersAreCleanedInOnePass(t *testing.T) {
+	const n = 200000
+	in := strings.Repeat("\x1b", n)
+	done := make(chan string, 1)
+	go func() { done <- stripDanglingOpeners(in) }()
+	select {
+	case out := <-done:
+		if out != "" {
+			t.Fatalf("stripDanglingOpeners of %d ESC bytes = %q, want it empty", n, out)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatalf("stripDanglingOpeners did not finish %d ESC bytes in 5s: the cleanup is rescanning the input", n)
+	}
+	if got := Width(in); got != 0 {
+		t.Fatalf("Width of %d ESC bytes = %d, want 0", n, got)
 	}
 }
