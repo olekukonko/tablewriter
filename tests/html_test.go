@@ -601,3 +601,67 @@ func TestHTMLWithFooterAndAlignment(t *testing.T) {
 		t.Error(table.Debug())
 	}
 }
+
+// TestHTMLAutoHideEmptyColumns verifies that WithAutoHide(tw.On) omits empty columns
+// from Header, Row, and Footer in HTML output, while preserving non-empty columns
+// even when given an explicit zero width.
+func TestHTMLAutoHideEmptyColumns(t *testing.T) {
+	t.Run("hides empty column in header, body, and footer", func(t *testing.T) {
+		var buf bytes.Buffer
+		table := tablewriter.NewTable(&buf,
+			tablewriter.WithRenderer(renderer.NewHTML()),
+			tablewriter.WithAutoHide(tw.On),
+		)
+		table.Header([]string{"Item", "Notes", "Price"})
+		table.Append([]string{"Apple", "", "1.20"})
+		table.Append([]string{"Banana", "", "0.35"})
+		table.Footer([]string{"Total", "", "1.55"})
+		if err := table.Render(); err != nil {
+			t.Fatal(err)
+		}
+
+		expected := `
+<table>
+<thead>
+<tr><th style="text-align: center;">ITEM</th><th style="text-align: center;">PRICE</th></tr>
+</thead>
+<tbody>
+<tr><td style="text-align: left;">Apple</td><td style="text-align: left;">1.20</td></tr>
+<tr><td style="text-align: left;">Banana</td><td style="text-align: left;">0.35</td></tr>
+</tbody>
+<tfoot>
+<tr><td style="text-align: right;">Total</td><td style="text-align: right;">1.55</td></tr>
+</tfoot>
+</table>`
+		if !visualCheckHTML(t, "HTMLAutoHideEmptyColumns", buf.String(), expected) {
+			t.Error(table.Debug())
+		}
+	})
+
+	t.Run("explicit zero width does not hide non-empty column", func(t *testing.T) {
+		var buf bytes.Buffer
+		table := tablewriter.NewTable(&buf,
+			tablewriter.WithRenderer(renderer.NewHTML()),
+			tablewriter.WithAutoHide(tw.On),
+			tablewriter.WithColumnWidths(tw.Mapper[int, int]{1: 0}),
+		)
+		table.Header([]string{"SKU", "Tag", "Notes"})
+		table.Append([]string{"A12", "label", ""})
+		if err := table.Render(); err != nil {
+			t.Fatal(err)
+		}
+
+		expected := `
+<table>
+<thead>
+<tr><th style="text-align: center;">SKU</th><th style="text-align: center;">TAG</th></tr>
+</thead>
+<tbody>
+<tr><td style="text-align: left;">A12</td><td style="text-align: left;">label</td></tr>
+</tbody>
+</table>`
+		if !visualCheckHTML(t, "HTMLAutoHideExplicitZeroWidth", buf.String(), expected) {
+			t.Error(table.Debug())
+		}
+	})
+}

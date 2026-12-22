@@ -35,6 +35,7 @@ type HTML struct {
 	tbodyStarted bool        // Tracks if <tbody> tag is open
 	tfootStarted bool        // Tracks if <tfoot> tag is open
 	vMergeTrack  map[int]int // Tracks vertical merge spans by column index
+	autoHidden   []bool      // Auto-hidden columns mask from batch AutoHide
 	logger       *ll.Logger
 }
 
@@ -83,6 +84,7 @@ func (h *HTML) Close() error {
 		h.tbodyStarted = false
 		h.tfootStarted = false
 		h.vMergeTrack = make(map[int]int)
+		h.autoHidden = nil
 		return err
 	}
 	h.logger.Debug("HTML.Close() called, but table was not started (no-op).")
@@ -146,6 +148,10 @@ func (h *HTML) Footer(footers [][]string, ctx tw.Formatting) {
 
 	renderedCols := 0
 	for colIdx := 0; renderedCols < numCols && colIdx < numCols; {
+		if h.isAutoHidden(colIdx) {
+			colIdx++
+			continue
+		}
 		// Skip columns consumed by vertical merges
 		if remainingSpan, merging := h.vMergeTrack[colIdx]; merging && remainingSpan > 1 {
 			h.logger.Debugf("Footer: Skipping col %d due to vmerge", colIdx)
@@ -214,6 +220,10 @@ func (h *HTML) Header(headers [][]string, ctx tw.Formatting) {
 
 	renderedCols := 0
 	for colIdx := 0; renderedCols < numCols && colIdx < numCols; {
+		if h.isAutoHidden(colIdx) {
+			colIdx++
+			continue
+		}
 		// Skip columns consumed by vertical merges
 		if remainingSpan, merging := h.vMergeTrack[colIdx]; merging && remainingSpan > 1 {
 			h.logger.Debugf("Header: Skipping col %d due to vmerge", colIdx)
@@ -265,7 +275,18 @@ func (h *HTML) Reset() {
 	h.tbodyStarted = false
 	h.tfootStarted = false
 	h.vMergeTrack = make(map[int]int)
+	h.autoHidden = nil
 	h.trace = nil
+}
+
+// SetAutoHiddenColumns receives the batch AutoHide mask after Start.
+// HTML reads the slice until Close.
+func (h *HTML) SetAutoHiddenColumns(hidden []bool) {
+	h.autoHidden = hidden
+}
+
+func (h *HTML) isAutoHidden(colIdx int) bool {
+	return colIdx >= 0 && colIdx < len(h.autoHidden) && h.autoHidden[colIdx]
 }
 
 // Row renders a <tr> element within <tbody>, supporting horizontal and vertical merges.
@@ -298,6 +319,10 @@ func (h *HTML) Row(row []string, ctx tw.Formatting) {
 
 	renderedCols := 0
 	for colIdx := 0; renderedCols < numCols && colIdx < numCols; {
+		if h.isAutoHidden(colIdx) {
+			colIdx++
+			continue
+		}
 		// Skip columns consumed by vertical merges
 		if remainingSpan, merging := h.vMergeTrack[colIdx]; merging && remainingSpan > 1 {
 			h.logger.Debugf("Row: Skipping render for col %d due to vertical merge (remaining %d)", colIdx, remainingSpan-1)
@@ -405,7 +430,15 @@ func (h *HTML) renderRowCell(originalContent string, cellCtx tw.CellContext, isH
 	merge := cellCtx.Merge
 
 	if merge.Horizontal.Present && merge.Horizontal.Start && merge.Horizontal.Span > 1 {
-		fmt.Fprintf(&attrBuilder, ` colspan="%d"`, merge.Horizontal.Span)
+		visibleSpan := 0
+		for k := 0; k < merge.Horizontal.Span; k++ {
+			if !h.isAutoHidden(colIdx + k) {
+				visibleSpan++
+			}
+		}
+		if visibleSpan > 1 {
+			fmt.Fprintf(&attrBuilder, ` colspan="%d"`, visibleSpan)
+		}
 	}
 
 	vSpan := 0
