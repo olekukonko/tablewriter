@@ -263,7 +263,7 @@ func TestFilterAndTruncateAgreeOnOneParsingRule(t *testing.T) {
 // from the alphabet that makes the two paths disagree, so a future change to
 // either side fails here instead of in a cell somebody is looking at.
 func TestFilterAndTruncateAgreeOverShortStrings(t *testing.T) {
-	alphabet := []string{"a", "\x1b", "\\", "[", "P", "X", "^", "_", "\x07", "1", "]", "\n"}
+	alphabet := []string{"a", "\x1b", "\\", "[", "P", "X", "^", "_", "\x07", "1", "]", "\n", " "}
 	var walk func(prefix string, depth int)
 	walk = func(prefix string, depth int) {
 		if prefix != "" {
@@ -347,5 +347,48 @@ func TestIntroducerChainPastTheOldFourPassLimit(t *testing.T) {
 	}
 	if got := Width(six); got != 0 {
 		t.Fatalf("Width(%q) = %d, want 0", six, got)
+	}
+}
+
+// A short escape sequence may carry intermediates before its final byte, and
+// when it does every final byte is legal - P, X, ^ and _ introduce their
+// families only when they follow ESC with no intermediate in between. The
+// final-byte class excluded them unconditionally, so "ESC SP P" was one
+// sequence to the scanner and text to the filter, and the two paths disagreed
+// about the same cell.
+func TestShortEscapeWithIntermediateBeforeAnIntroducerFinal(t *testing.T) {
+	for _, final := range []string{"P", "X", "^", "_", "[", "]", "A", "7"} {
+		in := "\x1b " + final + "abc"
+		if got, want := Filter().ReplaceAllString(in, ""), "abc"; got != want {
+			t.Fatalf("Filter(%q) = %q, want %q: the sequence was read as text", in, got, want)
+		}
+		if got, want := Width(in), 3; got != want {
+			t.Fatalf("Width(%q) = %d, want %d", in, got, want)
+		}
+		if got, want := Width(Truncate(in, 1000)), Width(in); got != want {
+			t.Fatalf("Width(%q) = %d but Truncate agrees on %d: the two paths read the cell differently", in, want, got)
+		}
+		for n := 0; n <= Width(in); n++ {
+			if got := Width(Truncate(in, n)); got > n {
+				t.Fatalf("Truncate(%q, %d) = %q, width %d over budget", in, n, Truncate(in, n), got)
+			}
+		}
+	}
+}
+
+// The introducer rule is unchanged: with no intermediate, P, X, ^ and _ still
+// open their family, so "ESC P" with no ST stays an unterminated control
+// string whose body is text, not a complete two-byte sequence.
+func TestIntroducerWithoutIntermediateStillOpensItsFamily(t *testing.T) {
+	for _, in := range []string{"\x1bP", "\x1bX", "\x1b^", "\x1b_"} {
+		if got := strip(in); got != "" {
+			t.Fatalf("strip(%q) = %q, want it dropped as an unterminated introducer", in, got)
+		}
+		if got := Width(in); got != 0 {
+			t.Fatalf("Width(%q) = %d, want 0", in, got)
+		}
+		if body := in + "abc"; Width(body) != 3 {
+			t.Fatalf("Width(%q) = %d, want 3: the body is text", body, Width(body))
+		}
 	}
 }

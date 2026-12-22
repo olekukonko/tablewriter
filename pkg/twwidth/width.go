@@ -79,15 +79,24 @@ func Filter() *regexp.Regexp {
 		"(?:[^\x1b]|" + regexp.QuoteMeta(regESC) + "[^\\x5c])*" + regexp.QuoteMeta(regESC+"\\")
 
 	// Short escape sequences: ESC, optional intermediates (0x20-0x2f) and one
-	// final byte (0x30-0x7e) - ESC ( B, ESC # 8, ESC 7 and the like. The
-	// introducers of the longer families are excluded so that an opener is
-	// never eaten as if it were a complete two-byte sequence. The backslash is
-	// part of the finals (ESC \ is ST on its own) and has to go through
-	// QuoteMeta: written as \x5c in a string it escapes the next byte of the
-	// class instead, which is how ESC \ came to be counted as text here while
-	// the scanner read it as a sequence.
-	regShort := regexp.QuoteMeta(regESC) + "[\x20-\x2f]*[\x30-\x4f\x51-\x57\x59-\x5a" +
-		regexp.QuoteMeta("\\") + "\x60-\x7e]"
+	// final byte (0x30-0x7e) - ESC ( B, ESC # 8, ESC 7 and the like. The two
+	// shapes are different rules, so they are two alternatives:
+	//
+	//   - With at least one intermediate, every byte from 0x30 to 0x7e is a
+	//     final. "ESC SP P" is a complete three-byte sequence, not a DCS: the
+	//     introducers only introduce their family when the byte after ESC is
+	//     the introducer itself, with no intermediate in between. Excluding
+	//     P, X, ^ and _ here unconditionally made Filter read "ESC SP P" as
+	//     text while the scanner read it as one sequence.
+	//   - With no intermediate, the introducers of the longer families are
+	//     excluded so that an opener is never eaten as if it were a complete
+	//     two-byte sequence. The backslash is part of the finals (ESC \ is ST
+	//     on its own) and has to go through QuoteMeta: written as \x5c in a
+	//     string it escapes the next byte of the class instead, which is how
+	//     ESC \ came to be counted as text here while the scanner read it as
+	//     a sequence.
+	regShort := regexp.QuoteMeta(regESC) + "(?:[\x20-\x2f]+[\x30-\x7e]|[\x30-\x4f\x51-\x57\x59-\x5a" +
+		regexp.QuoteMeta("\\") + "\x60-\x7e])"
 
 	// Combine the patterns into a single regex
 	return regexp.MustCompile("(" + regCSI + "|" + regOSC + "|" + regStringTerminated + "|" + regShort + ")")
