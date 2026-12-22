@@ -66,10 +66,40 @@ func Filter() *regexp.Regexp {
 	// Control Sequence Introducer (CSI): ESC[ followed by parameters and a final byte
 	regCSI := regexp.QuoteMeta(regESC+"[") + "[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]"
 	// Operating System Command (OSC): ESC] followed by arbitrary content until a terminator
-	regOSC := regexp.QuoteMeta(regESC+"]") + ".*?" + regST
+	regOSC := regexp.QuoteMeta(regESC+"]") + "(?s:.*?)" + regST
 
-	// Combine CSI and OSC patterns into a single regex
-	return regexp.MustCompile("(" + regCSI + "|" + regOSC + ")")
+	// String-terminated families: DCS (ESC P), SOS (ESC X), PM (ESC ^) and
+	// APC (ESC _). Only ST closes them, so the body is every byte except the
+	// ESC that starts the terminator: BEL is an ordinary byte in these strings,
+	// and an embedded ESC is body unless a backslash follows it. Excluding
+	// every ESC - and excluding BEL with it - made the regex give up on a
+	// string the scanner read as one sequence, and the two paths disagreed
+	// about the same cell.
+	regStringTerminated := regexp.QuoteMeta(regESC) + "[PX^_]" +
+		"(?:[^\x1b]|" + regexp.QuoteMeta(regESC) + "[^\\x5c])*" + regexp.QuoteMeta(regESC+"\\")
+
+	// Short escape sequences: ESC, optional intermediates (0x20-0x2f) and one
+	// final byte (0x30-0x7e) - ESC ( B, ESC # 8, ESC 7 and the like. The two
+	// shapes are different rules, so they are two alternatives:
+	//
+	//   - With at least one intermediate, every byte from 0x30 to 0x7e is a
+	//     final. "ESC SP P" is a complete three-byte sequence, not a DCS: the
+	//     introducers only introduce their family when the byte after ESC is
+	//     the introducer itself, with no intermediate in between. Excluding
+	//     P, X, ^ and _ here unconditionally made Filter read "ESC SP P" as
+	//     text while the scanner read it as one sequence.
+	//   - With no intermediate, the introducers of the longer families are
+	//     excluded so that an opener is never eaten as if it were a complete
+	//     two-byte sequence. The backslash is part of the finals (ESC \ is ST
+	//     on its own) and has to go through QuoteMeta: written as \x5c in a
+	//     string it escapes the next byte of the class instead, which is how
+	//     ESC \ came to be counted as text here while the scanner read it as
+	//     a sequence.
+	regShort := regexp.QuoteMeta(regESC) + "(?:[\x20-\x2f]+[\x30-\x7e]|[\x30-\x4f\x51-\x57\x59-\x5a" +
+		regexp.QuoteMeta("\\") + "\x60-\x7e])"
+
+	// Combine the patterns into a single regex
+	return regexp.MustCompile("(" + regCSI + "|" + regOSC + "|" + regStringTerminated + "|" + regShort + ")")
 }
 
 // GetCacheStats returns current cache statistics
@@ -144,6 +174,10 @@ func Truncate(s string, maxWidth int, suffix ...string) string {
 	if maxWidth < 0 {
 		return ""
 	}
+
+	// An introducer with no terminator is not a sequence and must never be
+	// emitted, so it is dropped before the cell is measured or copied.
+	s = stripDanglingOpeners(s)
 
 	suffixStr := strings.Join(suffix, "")
 	sDisplayWidth := Width(s)              // Uses global cached Width
@@ -233,6 +267,24 @@ func Truncate(s string, maxWidth int, suffix ...string) string {
 
 	dwOpts := displaywidth.Options{EastAsianWidth: currentOpts.EastAsianWidth}
 	graphemes := dwOpts.StringGraphemes(s)
+	// emitText appends text under the content budget and reports whether all of
+	// it fitted. Bytes that looked like an opener but turned out to be text go
+	// through here, so nothing is dropped and nothing overruns the budget.
+	emitText := func(text string) bool {
+		dw := displaywidth.Options{EastAsianWidth: currentOpts.EastAsianWidth}
+		rest := dw.StringGraphemes(text)
+		for rest.Next() {
+			cluster := rest.Value()
+			w := calculateWidth(cluster, currentOpts)
+			if currentContentDisplayWidth+w > targetContentForIteration {
+				return false
+			}
+			contentBuf.WriteString(cluster)
+			currentContentDisplayWidth += w
+		}
+		return true
+	}
+
 	for graphemes.Next() {
 		cluster := graphemes.Value()
 		r, _ := utf8.DecodeRuneInString(cluster)
@@ -256,6 +308,17 @@ func Truncate(s string, maxWidth int, suffix ...string) string {
 					if r == '\x07' {
 						terminated = true
 					} else if seqLen > 1 && seqBytes[seqLen-2] == '\x1b' && r == '\\' { // Check for ST: \x1b\
+						terminated = true
+					}
+				case 'P', 'X', '^', '_':
+					// DCS, SOS, PM and APC are closed by ST only.
+					if seqLen > 2 && seqBytes[seqLen-2] == '\x1b' && r == '\\' {
+						terminated = true
+					}
+				default:
+					// A short escape sequence: ESC, optional intermediates and one
+					// final byte. Until a final byte arrives the sequence is open.
+					if r >= 0x30 && r <= 0x7E {
 						terminated = true
 					}
 				}
@@ -284,6 +347,25 @@ func Truncate(s string, maxWidth int, suffix ...string) string {
 			}
 			contentBuf.WriteString(cluster)
 			currentContentDisplayWidth += runeDisplayWidth
+		}
+	}
+
+	if inAnsiSequence && ansiSeqBuf.Len() > 0 {
+		// The input ended inside an opener that never received its terminator.
+		// The introducer is not a control sequence, but a terminal that sees it
+		// still consumes what follows, so the introducer is dropped and only the
+		// bytes after it are kept as text. A dangling CSI or OSC prefix keeps the
+		// behaviour it always had.
+		seq := ansiSeqBuf.Bytes()
+		if len(seq) >= 2 && (seq[1] == 'P' || seq[1] == 'X' || seq[1] == '^' || seq[1] == '_') {
+			emitText(string(seq[2:]))
+			ansiSeqBuf.Reset()
+			inAnsiSequence = false
+		} else if len(seq) >= 1 && (len(seq) == 1 || (seq[1] >= 0x20 && seq[1] <= 0x2F)) {
+			// A bare escape byte, or one followed only by intermediates: there is no
+			// text to keep, and emitting it would leave a live introducer behind.
+			ansiSeqBuf.Reset()
+			inAnsiSequence = false
 		}
 	}
 
@@ -449,10 +531,136 @@ func oscBody(seq string) (body, term string) {
 	return strings.TrimSuffix(body, "\x1b\\"), "\x1b\\"
 }
 
+// nextStringTerminator returns, for every offset, the offset of the next string
+// terminator (ESC \) at or after it, or len(s) when there is none. The scan
+// below then answers "does this introducer ever close?" with one lookup instead
+// of a forward scan per introducer, which is what keeps a long run of
+// unterminated introducers linear.
+func nextStringTerminator(s string) []int {
+	next := make([]int, len(s)+1)
+	next[len(s)] = len(s)
+	for i := len(s) - 1; i >= 0; i-- {
+		if i+1 < len(s) && s[i] == '\x1b' && s[i+1] == '\\' {
+			next[i] = i
+			continue
+		}
+		next[i] = next[i+1]
+	}
+	return next
+}
+
+// controlStringEndAt reports whether the control string opened at the introducer
+// byte at i is closed by ST, and the offset just past the terminator. The ESC of
+// the introducer is the byte before i, which is why the terminator is looked for
+// from i+1.
+func controlStringEndAt(s string, i int, next []int) (int, bool) {
+	if i+1 > len(s) {
+		return 0, false
+	}
+	j := next[i+1]
+	if j >= len(s) {
+		return 0, false
+	}
+	return j + 2, true
+}
+
+// stripDanglingOpeners removes an escape introducer that never receives its
+// terminator, keeping the bytes after it. An introducer that reaches the output
+// would make a terminal consume whatever is printed next, so it is dropped in
+// both the width and the truncation path.
+//
+// It is one pass over the input. An introducer whose string never closes is
+// dropped where it stands and the scan carries on through its body, so a chain
+// of them unwinds as it is read instead of exposing the next one to a fresh
+// scan. Each byte is appended at most once and removed at most once, and the
+// terminator lookup is precomputed, so a run of ESC bytes costs one step per
+// byte rather than one rescan of an almost identical string per byte.
+func stripDanglingOpeners(s string) string {
+	if strings.IndexByte(s, '\x1b') == -1 {
+		return s
+	}
+	next := nextStringTerminator(s)
+	out := make([]byte, 0, len(s))
+	for i := 0; i < len(s); {
+		if s[i] != '\x1b' {
+			out = append(out, s[i])
+			i++
+			continue
+		}
+		// A control string closed by ST is a sequence and is kept whole, an
+		// embedded ESC included.
+		if i+1 < len(s) && strings.IndexByte("PX^_", s[i+1]) >= 0 {
+			if end, ok := controlStringEndAt(s, i+1, next); ok {
+				out = append(out, s[i:end]...)
+				i = end
+				continue
+			}
+			// Unterminated: the introducer goes, and its body is read as text -
+			// which is where the next introducer of a chain is met and dropped
+			// in the same pass.
+			i += 2
+			i = unwindExposedIntroducer(s, i, next, &out)
+			continue
+		}
+		// An introducer followed by intermediates is dangling only when no
+		// final byte follows them. When one does, ESC and the intermediates
+		// are kept and the final byte is copied on the next turn.
+		j := i + 1
+		for j < len(s) && s[j] >= 0x20 && s[j] <= 0x2f {
+			j++
+		}
+		if j == len(s) {
+			break
+		}
+		out = append(out, s[i:j]...)
+		i = j
+	}
+	return trimTrailingOpeners(out)
+}
+
+// unwindExposedIntroducer handles the seam a removal leaves behind: when the
+// kept bytes end with the ESC of a new introducer and the next unread byte is
+// its introducer byte, the pair is a fresh introducer. It is a sequence when ST
+// closes it, and otherwise it goes too - which is how a chain such as
+// "ESC ESC P P" reduces to nothing. Each turn pops one kept byte and consumes
+// one input byte, so the whole unwind stays linear.
+func unwindExposedIntroducer(s string, i int, next []int, out *[]byte) int {
+	for i < len(s) && len(*out) > 0 && (*out)[len(*out)-1] == '\x1b' && strings.IndexByte("PX^_", s[i]) >= 0 {
+		if end, ok := controlStringEndAt(s, i, next); ok {
+			*out = append(*out, s[i:end]...)
+			return end
+		}
+		*out = (*out)[:len(*out)-1]
+		i++
+	}
+	return i
+}
+
+// trimTrailingOpeners drops the introducers that a removal left at the end of
+// the input: an ESC with only intermediates after it never receives a final
+// byte, and removing it can expose the one before it. Walking back from the end
+// keeps that linear, where re-running the removal over the whole string was not.
+func trimTrailingOpeners(out []byte) string {
+	end := len(out)
+	for end > 0 {
+		k := end
+		for k > 0 && out[k-1] >= 0x20 && out[k-1] <= 0x2f {
+			k--
+		}
+		if k > 0 && out[k-1] == '\x1b' {
+			end = k - 1
+			continue
+		}
+		break
+	}
+	return string(out[:end])
+}
+
 func strip(s string) string {
 	if strings.IndexByte(s, '\x1b') == -1 {
 		return s
 	}
+	s = stripDanglingOpeners(s)
 	return ansi.ReplaceAllLiteralString(s, "")
 }
 
