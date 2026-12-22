@@ -145,7 +145,7 @@ func TestOceanTableStreaming_HorizontalMerge(t *testing.T) {
 	// For "Total 3 items",  Value 1 (width 17) + Value 2 (width 7) + Sep (1) = 25
 	expected := `
         ┌──────────┬─────────────────┬───────┐
-        │ CATEGORY │     VALUE 1     │ VAL…  │
+        │ CATEGORY │     VALUE 1     │ VALU… │
         ├──────────┼─────────────────┼───────┤
         │ Fruit    │ Apple           │ Red   │
         │ Color    │ Blue (spans     │       │
@@ -401,7 +401,7 @@ func TestOceanTableStreaming_VaryingWidthsFromConfig(t *testing.T) {
 
 	expected := `
         ┌───────┬───────────────┬──────────────────────┐
-        │ SHORT │ MEDIUM HEADER │ THIS IS A VERY LON…  │
+        │ SHORT │ MEDIUM HEADER │ THIS IS A VERY LONG… │
         ├───────┼───────────────┼──────────────────────┤
         │ A     │ Med Data      │ Long Data Cell       │
         │       │               │ Content              │

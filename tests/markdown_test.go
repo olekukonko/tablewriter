@@ -383,10 +383,10 @@ func TestMarkdownLongHeaders(t *testing.T) {
 	table.Render()
 
 	expected := `
-| NAME  | AGE | VERY LONG HEADER… |
-|:------|:----|:------------------|
-| Alice | 25  | New York          |
-| Bob   | 30  | Boston            |
+| NAME  | AGE | VERY LONG HEADER … |
+|:------|:----|:-------------------|
+| Alice | 25  | New York           |
+| Bob   | 30  | Boston             |
 `
 	if !visualCheck(t, "MarkdownLongHeaders", buf.String(), expected) {
 		t.Error(table.Debug())
