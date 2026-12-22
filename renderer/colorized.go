@@ -330,8 +330,10 @@ func (c *Colorized) Start(w io.Writer) error {
 
 // formatCell formats a cell's content with color, width, padding, and alignment, handling whitespace trimming and truncation.
 func (c *Colorized) formatCell(content string, width int, padding tw.Padding, align tw.Align, tint Tint) string {
-	c.logger.Debugf("Formatting cell: content='%s', width=%d, align=%s, paddingL='%s', paddingR='%s', tintFG=%v, tintBG=%v",
-		content, width, align, padding.Left, padding.Right, tint.FG, tint.BG)
+	c.logger.Call(func(l *ll.Logger) {
+		l.Debugf("Formatting cell: content='%s', width=%d, align=%s, paddingL='%s', paddingR='%s', tintFG=%v, tintBG=%v",
+			content, width, align, padding.Left, padding.Right, tint.FG, tint.BG)
+	})
 
 	if width <= 0 {
 		c.logger.Debugf("formatCell: width %d <= 0, returning empty string", width)
@@ -399,7 +401,9 @@ func (c *Colorized) formatCell(content string, width int, padding tw.Padding, al
 		c.logger.Debugf("formatCell Post-Correction: Target %d, New Visual width %d. Output: '%s'", width, twwidth.Width(output), output)
 	}
 
-	c.logger.Debugf("Formatted cell final result: '%s' (target width %d, display width %d)", output, width, twwidth.Width(output))
+	c.logger.Call(func(l *ll.Logger) {
+		l.Debugf("Formatted cell final result: '%s' (target width %d, display width %d)", output, width, twwidth.Width(output))
+	})
 	return output
 }
 

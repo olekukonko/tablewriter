@@ -875,6 +875,7 @@ func TestDebugTraceKeepsCellLogs(t *testing.T) {
 		"Updated width from",
 		"buildCellContexts: Building contexts",
 		"Rendering row 0 line 0",
+		"Formatting cell: content=",
 		"Applied right padding",
 		"Formatted cell final result",
 		"renderLine: Prefix=",
