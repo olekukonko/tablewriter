@@ -35,6 +35,7 @@ type HTML struct {
 	tbodyStarted bool        // Tracks if <tbody> tag is open
 	tfootStarted bool        // Tracks if <tfoot> tag is open
 	vMergeTrack  map[int]int // Tracks vertical merge spans by column index
+	autoHidden   []bool      // Columns hidden by the batch renderer
 	logger       *ll.Logger
 }
 
@@ -144,8 +145,7 @@ func (h *HTML) Footer(footers [][]string, ctx tw.Formatting) {
 	}
 	fmt.Fprintf(h.w, "%s<tr%s>", indent, rowClassAttr)
 
-	renderedCols := 0
-	for colIdx := 0; renderedCols < numCols && colIdx < numCols; {
+	for colIdx := 0; colIdx < numCols; {
 		// Skip columns consumed by vertical merges
 		if remainingSpan, merging := h.vMergeTrack[colIdx]; merging && remainingSpan > 1 {
 			h.logger.Debugf("Footer: Skipping col %d due to vmerge", colIdx)
@@ -166,16 +166,7 @@ func (h *HTML) Footer(footers [][]string, ctx tw.Formatting) {
 			originalContent = footerRow[colIdx]
 		}
 
-		tag, attributes, processedContent := h.renderRowCell(originalContent, cellCtx, false, colIdx)
-		fmt.Fprintf(h.w, "<%s%s>%s</%s>", tag, attributes, processedContent, tag)
-		renderedCols++
-
-		hSpan := 1
-		if cellCtx.Merge.Horizontal.Present && cellCtx.Merge.Horizontal.Start {
-			hSpan = cellCtx.Merge.Horizontal.Span
-			renderedCols += (hSpan - 1)
-		}
-		colIdx += hSpan
+		colIdx += h.renderRowCell(originalContent, cellCtx, false, colIdx)
 	}
 	fmt.Fprintf(h.w, "</tr>\n")
 }
@@ -212,8 +203,7 @@ func (h *HTML) Header(headers [][]string, ctx tw.Formatting) {
 	}
 	fmt.Fprintf(h.w, "%s<tr%s>", indent, rowClassAttr)
 
-	renderedCols := 0
-	for colIdx := 0; renderedCols < numCols && colIdx < numCols; {
+	for colIdx := 0; colIdx < numCols; {
 		// Skip columns consumed by vertical merges
 		if remainingSpan, merging := h.vMergeTrack[colIdx]; merging && remainingSpan > 1 {
 			h.logger.Debugf("Header: Skipping col %d due to vmerge", colIdx)
@@ -235,17 +225,7 @@ func (h *HTML) Header(headers [][]string, ctx tw.Formatting) {
 			originalContent = headerRow[colIdx]
 		}
 
-		tag, attributes, processedContent := h.renderRowCell(originalContent, cellCtx, true, colIdx)
-		fmt.Fprintf(h.w, "<%s%s>%s</%s>", tag, attributes, processedContent, tag)
-		renderedCols++
-
-		// Handle horizontal merges
-		hSpan := 1
-		if cellCtx.Merge.Horizontal.Present && cellCtx.Merge.Horizontal.Start {
-			hSpan = cellCtx.Merge.Horizontal.Span
-			renderedCols += (hSpan - 1)
-		}
-		colIdx += hSpan
+		colIdx += h.renderRowCell(originalContent, cellCtx, true, colIdx)
 	}
 	fmt.Fprintf(h.w, "</tr>\n")
 }
@@ -265,7 +245,14 @@ func (h *HTML) Reset() {
 	h.tbodyStarted = false
 	h.tfootStarted = false
 	h.vMergeTrack = make(map[int]int)
+	h.autoHidden = nil
 	h.trace = nil
+}
+
+// SetAutoHiddenColumns receives the batch AutoHide mask after Start.
+// An explicit zero width alone does not hide an HTML column.
+func (h *HTML) SetAutoHiddenColumns(hidden []bool) {
+	h.autoHidden = hidden
 }
 
 // Row renders a <tr> element within <tbody>, supporting horizontal and vertical merges.
@@ -296,8 +283,7 @@ func (h *HTML) Row(row []string, ctx tw.Formatting) {
 	}
 	fmt.Fprintf(h.w, "%s<tr%s>", indent, rowClassAttr)
 
-	renderedCols := 0
-	for colIdx := 0; renderedCols < numCols && colIdx < numCols; {
+	for colIdx := 0; colIdx < numCols; {
 		// Skip columns consumed by vertical merges
 		if remainingSpan, merging := h.vMergeTrack[colIdx]; merging && remainingSpan > 1 {
 			h.logger.Debugf("Row: Skipping render for col %d due to vertical merge (remaining %d)", colIdx, remainingSpan-1)
@@ -319,17 +305,7 @@ func (h *HTML) Row(row []string, ctx tw.Formatting) {
 			originalContent = row[colIdx]
 		}
 
-		tag, attributes, processedContent := h.renderRowCell(originalContent, cellCtx, false, colIdx)
-		fmt.Fprintf(h.w, "<%s%s>%s</%s>", tag, attributes, processedContent, tag)
-		renderedCols++
-
-		// Handle horizontal merges
-		hSpan := 1
-		if cellCtx.Merge.Horizontal.Present && cellCtx.Merge.Horizontal.Start {
-			hSpan = cellCtx.Merge.Horizontal.Span
-			renderedCols += (hSpan - 1)
-		}
-		colIdx += hSpan
+		colIdx += h.renderRowCell(originalContent, cellCtx, false, colIdx)
 	}
 	fmt.Fprintf(h.w, "</tr>\n")
 }
@@ -372,15 +348,32 @@ func (h *HTML) closePreviousSection() {
 	}
 }
 
-// renderRowCell generates HTML for a single cell, handling content escaping, merges, and alignment.
-func (h *HTML) renderRowCell(originalContent string, cellCtx tw.CellContext, isHeader bool, colIdx int) (tag, attributes, processedContent string) {
-	tag = "td"
+// renderRowCell writes a visible cell and returns the number of source columns it covers.
+func (h *HTML) renderRowCell(originalContent string, cellCtx tw.CellContext, isHeader bool, colIdx int) int {
+	merge := cellCtx.Merge
+	hSpan := 1
+	if merge.Horizontal.Present && merge.Horizontal.Start {
+		hSpan = max(1, merge.Horizontal.Span)
+	}
+	// Navigation and rowspan tracking use original column indexes. Only the
+	// HTML colspan shrinks when a merged cell covers hidden columns.
+	visible := hSpan
+	for col := colIdx; col < colIdx+hSpan && col < len(h.autoHidden); col++ {
+		if h.autoHidden[col] {
+			visible--
+		}
+	}
+	if visible == 0 {
+		return hSpan
+	}
+
+	tag := "td"
 	if isHeader {
 		tag = "th"
 	}
 
 	// Process content
-	processedContent = originalContent
+	processedContent := originalContent
 	containsNewline := strings.Contains(originalContent, "\n")
 
 	if h.config.EscapeContent {
@@ -402,10 +395,8 @@ func (h *HTML) renderRowCell(originalContent string, cellCtx tw.CellContext, isH
 
 	// Build attributes
 	var attrBuilder strings.Builder
-	merge := cellCtx.Merge
-
-	if merge.Horizontal.Present && merge.Horizontal.Start && merge.Horizontal.Span > 1 {
-		fmt.Fprintf(&attrBuilder, ` colspan="%d"`, merge.Horizontal.Span)
+	if visible > 1 {
+		fmt.Fprintf(&attrBuilder, ` colspan="%d"`, visible)
 	}
 
 	vSpan := 0
@@ -418,10 +409,6 @@ func (h *HTML) renderRowCell(originalContent string, cellCtx tw.CellContext, isH
 		if vSpan > 1 {
 			fmt.Fprintf(&attrBuilder, ` rowspan="%d"`, vSpan)
 			// The rows below skip every column the cell covers, not just the first.
-			hSpan := 1
-			if merge.Horizontal.Present && merge.Horizontal.Start && merge.Horizontal.Span > 1 {
-				hSpan = merge.Horizontal.Span
-			}
 			for k := 0; k < hSpan; k++ {
 				h.vMergeTrack[colIdx+k] = vSpan
 			}
@@ -432,8 +419,8 @@ func (h *HTML) renderRowCell(originalContent string, cellCtx tw.CellContext, isH
 	if style := getHTMLStyle(cellCtx.Align); style != tw.Empty {
 		attrBuilder.WriteString(style)
 	}
-	attributes = attrBuilder.String()
-	return
+	fmt.Fprintf(h.w, "<%s%s>%s</%s>", tag, attrBuilder.String(), processedContent, tag)
+	return hSpan
 }
 
 func getHTMLStyle(align tw.Align) string {
