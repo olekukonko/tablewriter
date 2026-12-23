@@ -1,6 +1,8 @@
 package renderer
 
 import (
+	"strings"
+
 	"github.com/fatih/color"
 
 	"github.com/olekukonko/tablewriter/tw"
@@ -181,4 +183,29 @@ func mergeSettings(defaults, overrides tw.Settings) tw.Settings {
 	//}
 
 	return defaults
+}
+
+// appendRowLine adds one line of a body row to the lines of each cell, leaving out
+// filler, so that the blank lines that remain are part of the cell content.
+func appendRowLine(cells [][]string, line []string, ctx tw.Formatting) [][]string {
+	for i, cell := range line {
+		if i >= len(cells) {
+			cells = append(cells, nil)
+		}
+		if !ctx.Row.Current[i].Filler {
+			cells[i] = append(cells[i], strings.TrimSpace(cell))
+		}
+	}
+	return cells
+}
+
+// isFillerLine reports whether no cell of a body line has content of its own,
+// which is the case for vertical padding.
+func isFillerLine(ctx tw.Formatting) bool {
+	for _, cell := range ctx.Row.Current {
+		if !cell.Filler {
+			return false
+		}
+	}
+	return len(ctx.Row.Current) > 0
 }

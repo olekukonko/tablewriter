@@ -399,9 +399,9 @@ func TestHTMLMergeBothBlockWins(t *testing.T) {
 	visualCheckHTML(t, "HTMLMergeBothBlockWins-below", below, expectedBelow)
 }
 
-// TestHTMLMultiLine tests HTML table rendering with multiline cell content, noting that newlines create separate rows.
+// TestHTMLMultiLine tests HTML table rendering with multiline cell content, which stays in one row.
 func TestHTMLMultiLine(t *testing.T) {
-	// Test case 1: Default behavior (newlines split into separate rows)
+	// Test case 1: Default behavior (lines joined with <br>)
 	var buf bytes.Buffer
 	table := tablewriter.NewTable(&buf,
 		tablewriter.WithRenderer(renderer.NewHTML()),
@@ -412,8 +412,7 @@ func TestHTMLMultiLine(t *testing.T) {
 	expected := `
 <table>
 <tbody>
-<tr><td style="text-align: left;">Line 1</td><td style="text-align: left;">Single Line</td></tr>
-<tr><td style="text-align: left;">Line 2</td><td style="text-align: left;"></td></tr>
+<tr><td style="text-align: left;">Line 1<br>Line 2</td><td style="text-align: left;">Single Line</td></tr>
 </tbody>
 </table>`
 	if !visualCheckHTML(t, "HTMLMultiLine_Default", buf.String(), expected) {
@@ -421,7 +420,7 @@ func TestHTMLMultiLine(t *testing.T) {
 		t.Error(table.Debug())
 	}
 
-	// Test case 2: With AddLinesTag (no effect due to newline pre-splitting)
+	// Test case 2: With AddLinesTag
 	buf.Reset()
 	tableLinesTag := tablewriter.NewTable(&buf,
 		tablewriter.WithRenderer(renderer.NewHTML(renderer.HTMLConfig{AddLinesTag: true})),
@@ -432,13 +431,69 @@ func TestHTMLMultiLine(t *testing.T) {
 	expectedLinesTag := `
 <table>
 <tbody>
-<tr><td style="text-align: left;">Line 1</td><td style="text-align: left;">Single Line</td></tr>
-<tr><td style="text-align: left;">Line 2</td><td style="text-align: left;"></td></tr>
+<tr><td style="text-align: left;"><lines>Line 1<br>Line 2</lines></td><td style="text-align: left;">Single Line</td></tr>
 </tbody>
 </table>`
 	if !visualCheckHTML(t, "HTMLMultiLine_LinesTag", buf.String(), expectedLinesTag) {
 		t.Logf("MultiLine LinesTag Output: %s", buf.String())
 		t.Log(table.Debug())
+	}
+
+	// Test case 3: rowspan counts rows, not lines
+	buf.Reset()
+	tableMerge := tablewriter.NewTable(&buf,
+		tablewriter.WithRenderer(renderer.NewHTML()),
+		tablewriter.WithConfig(tablewriter.Config{
+			Row: tw.CellConfig{Merging: tw.CellMerging{Mode: tw.MergeVertical}},
+		}),
+	)
+	tableMerge.Append([]string{"A", "one\ntwo"})
+	tableMerge.Append([]string{"A", "three"})
+	tableMerge.Append([]string{"B", "four"})
+	tableMerge.Render()
+
+	expectedMerge := `
+<table>
+<tbody>
+<tr><td rowspan="2" style="text-align: left;">A</td><td style="text-align: left;">one<br>two</td></tr>
+<tr><td style="text-align: left;">three</td></tr>
+<tr><td style="text-align: left;">B</td><td style="text-align: left;">four</td></tr>
+</tbody>
+</table>`
+	if !visualCheckHTML(t, "HTMLMultiLine_VerticalMerge", buf.String(), expectedMerge) {
+		t.Logf("MultiLine VerticalMerge Output: %s", buf.String())
+		t.Error(tableMerge.Debug())
+	}
+}
+
+// TestHTMLMultiLineBlankLines verifies that blank lines inside a body cell are kept,
+// while the empty lines that pad a shorter cell to the row height are not.
+func TestHTMLMultiLineBlankLines(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf,
+		tablewriter.WithRenderer(renderer.NewHTML()),
+		tablewriter.WithTrimSpace(tw.Off),
+		tablewriter.WithTrimLine(tw.Off),
+	)
+	table.Append([]string{"one\n\ntwo", "x"})
+	table.Append([]string{"\nlead", "x"})
+	table.Append([]string{"trail\n", "x"})
+	table.Append([]string{"a\n\nb", "1\n2\n3\n4\n5"})
+	table.Append([]string{"tail\n", "1\n2\n3"})
+	table.Render()
+
+	expected := `
+<table>
+<tbody>
+<tr><td style="text-align: left;">one<br><br>two</td><td style="text-align: left;">x</td></tr>
+<tr><td style="text-align: left;"><br>lead</td><td style="text-align: left;">x</td></tr>
+<tr><td style="text-align: left;">trail<br></td><td style="text-align: left;">x</td></tr>
+<tr><td style="text-align: left;">a<br><br>b</td><td style="text-align: left;">1<br>2<br>3<br>4<br>5</td></tr>
+<tr><td style="text-align: left;">tail<br></td><td style="text-align: left;">1<br>2<br>3</td></tr>
+</tbody>
+</table>`
+	if !visualCheckHTML(t, "HTMLMultiLineBlankLines", buf.String(), expected) {
+		t.Error(table.Debug())
 	}
 }
 
