@@ -1208,7 +1208,7 @@ func (t *Table) wrapCellLines(cellContent string, config tw.CellConfig, effectiv
 				if twwidth.Width(line) > effectiveContentMaxWidth {
 					ellipsisWidth := twwidth.Width(tw.CharEllipsis)
 					if effectiveContentMaxWidth >= ellipsisWidth {
-						finalLinesForCell = append(finalLinesForCell, twwidth.Truncate(line, effectiveContentMaxWidth-ellipsisWidth, tw.CharEllipsis))
+						finalLinesForCell = append(finalLinesForCell, twwidth.Truncate(line, effectiveContentMaxWidth, tw.CharEllipsis))
 					} else {
 						finalLinesForCell = append(finalLinesForCell, twwidth.Truncate(line, effectiveContentMaxWidth, ""))
 					}

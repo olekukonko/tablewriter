@@ -299,11 +299,11 @@ func TestAutoHeaderScenarios(t *testing.T) {
 			data:   []TWPerColumnMaxWidth{{"LongTextHere", "LongTextHere", "LongTextHere"}},
 			enable: true,
 			expected: `
-			┌────────┬───────────┬──────────────┐
-			│ NARROW │  MEDIUM   │     WIDE     │
-			├────────┼───────────┼──────────────┤
-			│ Long…  │ LongText… │ LongTextHere │
-			└────────┴───────────┴──────────────┘
+			┌────────┬────────────┬──────────────┐
+			│ NARROW │   MEDIUM   │     WIDE     │
+			├────────┼────────────┼──────────────┤
+			│ LongT… │ LongTextH… │ LongTextHere │
+			└────────┴────────────┴──────────────┘
 `,
 		},
 		{

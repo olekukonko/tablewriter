@@ -409,3 +409,26 @@ func TestWrapNormalSplitsWordsWiderThanColumn(t *testing.T) {
 		})
 	}
 }
+
+// Regression Test
+// twwidth.Truncate counts the suffix in its width budget, so WrapTruncate
+// must not take the ellipsis off the budget a second time: a truncated cell
+// has to fill the column's max width instead of leaving a cell empty.
+func TestWrapTruncateFillsColumnMaxWidth(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf,
+		tablewriter.WithRowAutoWrap(tw.WrapTruncate),
+		tablewriter.WithRowMaxWidth(10),
+	)
+	table.Append([]string{"abcdefghijklmnop", "x"})
+	if err := table.Render(); err != nil {
+		t.Fatalf("Render failed: %v", err)
+	}
+
+	expected := `
+	┌──────────┬───┐
+	│ abcdefg… │ x │
+	└──────────┴───┘
+`
+	visualCheck(t, "WrapTruncateFillsColumnMaxWidth", buf.String(), expected)
+}
