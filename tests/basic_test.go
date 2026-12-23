@@ -331,12 +331,12 @@ func TestLongHeaders(t *testing.T) {
 		table.Render()
 
 		expected := `
-            ┌───────┬─────┬─────────────────────────────┐
-            │ NAME  │ AGE │ THIS IS A VERY LONG HEADER… │
-            ├───────┼─────┼─────────────────────────────┤
-            │ Alice │ 25  │ New York                    │
-            │ Bob   │ 30  │ Boston                      │
-            └───────┴─────┴─────────────────────────────┘
+            ┌───────┬─────┬──────────────────────────────┐
+            │ NAME  │ AGE │ THIS IS A VERY LONG HEADER,… │
+            ├───────┼─────┼──────────────────────────────┤
+            │ Alice │ 25  │ New York                     │
+            │ Bob   │ 30  │ Boston                       │
+            └───────┴─────┴──────────────────────────────┘
 `
 		if !visualCheck(t, "TestLongHeaders", buf.String(), expected) {
 			t.Log(table.Debug())

@@ -54,6 +54,7 @@ type SVG struct {
 	allVisualLineData [][][]string      // [section][line][cell]
 	allVisualLineCtx  [][]tw.Formatting // [section][line]Formatting
 
+	autoHidden          []bool
 	maxCols             int
 	calculatedColWidths []float64
 	svgElements         strings.Builder
@@ -164,13 +165,16 @@ func (s *SVG) Close() error {
 	s.debug("Finalizing SVG output")
 	s.calculateAllColumnWidths()
 	s.renderBufferedData()
-	if s.numVisualRowsDrawn == 0 && s.maxCols == 0 {
+	if (s.numVisualRowsDrawn == 0 && s.maxCols == 0) || (s.maxCols > 0 && s.visibleColumnCount() == 0) {
 		fmt.Fprintf(s.w, `<svg xmlns="http://www.w3.org/2000/svg" width="%.2f" height="%.2f"></svg>`, s.config.StrokeWidth*2, s.config.StrokeWidth*2)
 		return nil
 	}
 	totalWidth := s.config.StrokeWidth
 	if len(s.calculatedColWidths) > 0 {
-		for _, cw := range s.calculatedColWidths {
+		for i, cw := range s.calculatedColWidths {
+			if s.isAutoHidden(i) {
+				continue
+			}
 			colWidth := cw
 			if colWidth <= 0 {
 				colWidth = s.config.MinColWidth
@@ -210,22 +214,31 @@ func (s *SVG) Close() error {
 		if borderRowsToDraw == 0 && s.maxCols > 0 {
 			borderRowsToDraw = 1
 		}
-		colX := make([]float64, len(s.calculatedColWidths)+1)
-		colX[0] = s.config.StrokeWidth / 2.0
+		var visibleOrig []int
+		var visibleWidths []float64
 		for i, width := range s.calculatedColWidths {
+			if s.isAutoHidden(i) {
+				continue
+			}
+			visibleOrig = append(visibleOrig, i)
+			visibleWidths = append(visibleWidths, width)
+		}
+		colX := make([]float64, len(visibleWidths)+1)
+		colX[0] = s.config.StrokeWidth / 2.0
+		for i, width := range visibleWidths {
 			colX[i+1] = colX[i] + width + s.config.StrokeWidth
 		}
 		for i := 0; i <= borderRowsToDraw; i++ {
 			// Leave out the segments that would cross a vertically merged cell.
 			// The outer border is always drawn in full.
 			outer := i == 0 || i == borderRowsToDraw
-			for start := 0; start < len(s.calculatedColWidths); {
-				if !outer && s.hGaps[[2]int{i, start}] {
+			for start := 0; start < len(visibleWidths); {
+				if !outer && s.hGaps[[2]int{i, visibleOrig[start]}] {
 					start++
 					continue
 				}
 				end := start
-				for end < len(s.calculatedColWidths) && (outer || !s.hGaps[[2]int{i, end}]) {
+				for end < len(visibleWidths) && (outer || !s.hGaps[[2]int{i, visibleOrig[end]}]) {
 					end++
 				}
 				fmt.Fprintf(s.w, `    <line x1="%.2f" y1="%.2f" x2="%.2f" y2="%.2f" />%s`,
@@ -240,16 +253,16 @@ func (s *SVG) Close() error {
 		borderLineStartY := s.config.StrokeWidth / 2.0
 		borderLineEndY := totalHeight - (s.config.StrokeWidth / 2.0)
 		rowStep := singleVisualRowHeight + s.config.StrokeWidth
-		for visualColIdx := 0; visualColIdx <= s.maxCols; visualColIdx++ {
+		for visualColIdx := 0; visualColIdx <= len(visibleWidths); visualColIdx++ {
 			// Leave out the segments that would cross a horizontally merged cell.
-			outer := visualColIdx == 0 || visualColIdx == s.maxCols
+			outer := visualColIdx == 0 || visualColIdx == len(visibleWidths)
 			for start := 0; start < borderRowsToDraw; {
-				if !outer && s.vGaps[[2]int{visualColIdx, start}] {
+				if !outer && s.vGaps[[2]int{visibleOrig[visualColIdx], start}] {
 					start++
 					continue
 				}
 				end := start
-				for end < borderRowsToDraw && (outer || !s.vGaps[[2]int{visualColIdx, end}]) {
+				for end < borderRowsToDraw && (outer || !s.vGaps[[2]int{visibleOrig[visualColIdx], end}]) {
 					end++
 				}
 				y1 := borderLineStartY + float64(start)*rowStep
@@ -261,12 +274,8 @@ func (s *SVG) Close() error {
 					xPos, y1, xPos, y2, "\n")
 				start = end
 			}
-			if visualColIdx < s.maxCols {
-				colWidth := s.config.MinColWidth
-				if visualColIdx < len(s.calculatedColWidths) && s.calculatedColWidths[visualColIdx] > 0 {
-					colWidth = s.calculatedColWidths[visualColIdx]
-				}
-				xPos += colWidth + s.config.StrokeWidth
+			if visualColIdx < len(visibleWidths) {
+				xPos += visibleWidths[visualColIdx] + s.config.StrokeWidth
 			}
 		}
 		fmt.Fprintln(s.w, "  </g>")
@@ -338,6 +347,7 @@ func (s *SVG) Reset() {
 		s.allVisualLineData[i] = s.allVisualLineData[i][:0]
 		s.allVisualLineCtx[i] = s.allVisualLineCtx[i][:0]
 	}
+	s.autoHidden = nil
 	s.maxCols = 0
 	s.calculatedColWidths = nil
 	s.svgElements.Reset()
@@ -363,6 +373,27 @@ func (s *SVG) Start(w io.Writer) error {
 	s.debug("Starting SVG rendering")
 	s.Reset()
 	return nil
+}
+
+// SetAutoHiddenColumns receives the batch AutoHide mask after Start.
+// Hidden columns are not drawn. Wrappers must forward this method to support
+// AutoHide. Explicit zero widths alone do not hide columns.
+func (s *SVG) SetAutoHiddenColumns(hidden []bool) {
+	s.autoHidden = append([]bool(nil), hidden...)
+}
+
+func (s *SVG) isAutoHidden(col int) bool {
+	return col >= 0 && col < len(s.autoHidden) && s.autoHidden[col]
+}
+
+func (s *SVG) visibleColumnCount() int {
+	count := 0
+	for i := 0; i < s.maxCols; i++ {
+		if !s.isAutoHidden(i) {
+			count++
+		}
+	}
+	return count
 }
 
 // calculateAllColumnWidths computes column widths based on content and merges.
@@ -391,7 +422,21 @@ func (s *SVG) calculateAllColumnWidths() {
 	}
 	s.calculatedColWidths = make([]float64, s.maxCols)
 	for i := range s.calculatedColWidths {
-		s.calculatedColWidths[i] = s.config.MinColWidth
+		if s.isAutoHidden(i) {
+			s.calculatedColWidths[i] = 0
+		} else {
+			s.calculatedColWidths[i] = s.config.MinColWidth
+		}
+	}
+
+	visibleCountInSpan := func(start, span int) int {
+		count := 0
+		for i := start; i < start+span && i < len(s.calculatedColWidths); i++ {
+			if !s.isAutoHidden(i) {
+				count++
+			}
+		}
+		return count
 	}
 
 	// Structure to track max width for each merge group
@@ -433,13 +478,13 @@ func (s *SVG) calculateAllColumnWidths() {
 				textPixelWidth := s.estimateTextWidth(cellContent)
 				contentAndPaddingWidth := textPixelWidth + (2 * s.config.Padding)
 				if hSpan == 1 {
-					if currentTableCol < len(s.calculatedColWidths) && contentAndPaddingWidth > s.calculatedColWidths[currentTableCol] {
+					if !s.isAutoHidden(currentTableCol) && currentTableCol < len(s.calculatedColWidths) && contentAndPaddingWidth > s.calculatedColWidths[currentTableCol] {
 						s.calculatedColWidths[currentTableCol] = contentAndPaddingWidth
 					}
-				} else {
-					totalMergedWidth := contentAndPaddingWidth + (float64(hSpan-1) * s.config.Padding * 2)
-					if totalMergedWidth < s.config.MinColWidth*float64(hSpan) {
-						totalMergedWidth = s.config.MinColWidth * float64(hSpan)
+				} else if visibleCount := visibleCountInSpan(currentTableCol, hSpan); visibleCount > 0 {
+					totalMergedWidth := contentAndPaddingWidth + (float64(visibleCount-1) * s.config.Padding * 2)
+					if totalMergedWidth < s.config.MinColWidth*float64(visibleCount) {
+						totalMergedWidth = s.config.MinColWidth * float64(visibleCount)
 					}
 					if currentTableCol < len(s.calculatedColWidths) {
 						key := mergeKey{currentTableCol, hSpan}
@@ -481,13 +526,20 @@ func (s *SVG) calculateAllColumnWidths() {
 		need := maxMergeWidths[key]
 		end := min(key.startCol+key.span, len(s.calculatedColWidths))
 		spannedSum := 0.0
+		visibleCount := 0
 		for i := key.startCol; i < end; i++ {
+			if s.isAutoHidden(i) {
+				continue
+			}
+			visibleCount++
 			spannedSum += s.calculatedColWidths[i]
 		}
-		if need > spannedSum {
-			extra := (need - spannedSum) / float64(end-key.startCol)
+		if visibleCount > 0 && need > spannedSum {
+			extra := (need - spannedSum) / float64(visibleCount)
 			for i := key.startCol; i < end; i++ {
-				s.calculatedColWidths[i] += extra
+				if !s.isAutoHidden(i) {
+					s.calculatedColWidths[i] += extra
+				}
 			}
 		}
 	}
@@ -617,7 +669,10 @@ func (s *SVG) renderVisualLine(visualLineData []string, ctx tw.Formatting, posit
 			if s.vMergeTrack[tableColIdx] <= 1 {
 				delete(s.vMergeTrack, tableColIdx)
 			}
-			currentX += s.calculatedColWidths[tableColIdx] + s.config.StrokeWidth
+			currentX += s.calculatedColWidths[tableColIdx]
+			if !s.isAutoHidden(tableColIdx) {
+				currentX += s.config.StrokeWidth
+			}
 			tableColIdx++
 			continue
 		}
@@ -649,7 +704,10 @@ func (s *SVG) renderVisualLine(visualLineData []string, ctx tw.Formatting, posit
 					hSpan = 1
 				}
 			} else {
-				currentX += s.calculatedColWidths[tableColIdx] + s.config.StrokeWidth
+				currentX += s.calculatedColWidths[tableColIdx]
+				if !s.isAutoHidden(tableColIdx) {
+					currentX += s.config.StrokeWidth
+				}
 				tableColIdx++
 				continue
 			}
@@ -667,15 +725,20 @@ func (s *SVG) renderVisualLine(visualLineData []string, ctx tw.Formatting, posit
 			vSpan = 1
 		}
 		rectWidth := 0.0
+		visibleCount := 0
 		for hs := 0; hs < hSpan && (tableColIdx+hs) < s.maxCols; hs++ {
+			if s.isAutoHidden(tableColIdx + hs) {
+				continue
+			}
 			if (tableColIdx + hs) < len(s.calculatedColWidths) {
 				rectWidth += s.calculatedColWidths[tableColIdx+hs]
 			} else {
 				rectWidth += s.config.MinColWidth
 			}
+			visibleCount++
 		}
-		if hSpan > 1 {
-			rectWidth += float64(hSpan-1) * s.config.StrokeWidth
+		if visibleCount > 1 {
+			rectWidth += float64(visibleCount-1) * s.config.StrokeWidth
 		}
 		if rectWidth <= 0 {
 			tableColIdx += hSpan
@@ -690,13 +753,17 @@ func (s *SVG) renderVisualLine(visualLineData []string, ctx tw.Formatting, posit
 			rowSpan = vSpan
 		}
 		for r := 0; r < rowSpan; r++ {
+			// Only a boundary with a visible column of this cell on its left is
+			// interior. A merge starting on a hidden column keeps its left border.
+			visibleBefore := false
 			for hs := 0; hs < hSpan; hs++ {
 				if r > 0 {
 					s.hGaps[[2]int{row + r, tableColIdx + hs}] = true
 				}
-				if hs > 0 {
+				if visibleBefore {
 					s.vGaps[[2]int{tableColIdx + hs, row + r}] = true
 				}
+				visibleBefore = visibleBefore || !s.isAutoHidden(tableColIdx+hs)
 			}
 		}
 		rectHeight := singleVisualRowHeight

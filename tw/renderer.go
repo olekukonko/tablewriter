@@ -57,6 +57,7 @@ type CellContext struct {
 	Padding Padding    // Padding characters surrounding the cell content
 	Width   int        // Suggested width (often overridden by Row.Widths)
 	Merge   MergeState // Details about cell spanning across rows or columns
+	Filler  bool       // True on body lines past the end of the cell's content or added as vertical padding
 }
 
 // MergeState captures how a cell merges across different directions.

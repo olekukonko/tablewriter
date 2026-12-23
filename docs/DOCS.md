@@ -560,7 +560,7 @@ footer variants share the same suffixes:
 | `WithLogger(logger *ll.Logger)` | Custom logger |
 | `WithMaxWidth(width int)` | Total table width cap |
 | `WithTableMax(width int)` | Same cap, table-level |
-| `WithColumnMax(width int)` | Per-column max width |
+| `WithColumnMax(width int)` | Total table width cap (`Widths.Global`, takes precedence over `MaxWidth`) |
 | `WithColumnWidths(widths tw.Mapper[int, int])` | Fixed column widths |
 | `WithWidths(width tw.CellWidth)` | `CellWidth` for the table |
 | `WithPadding(padding tw.Padding)` | Global cell padding |
@@ -1457,28 +1457,18 @@ table := tablewriter.NewTable(os.Stdout,
 ```
 
 When the cap binds, columns shrink and long cells wrap or truncate
-according to their `AutoWrap` mode. `Config.Widths` (set with
-`WithWidths`) fixes widths table-wide instead of capping the total:
-
-```go
-table := tablewriter.NewTable(os.Stdout,
-	tablewriter.WithConfig(tablewriter.Config{
-		Widths: tw.CellWidth{
-			PerColumn: tw.NewMapper[int, int](),
-		},
-	}),
-)
-```
+according to their `AutoWrap` mode. `Config.Widths.Global` (set with
+`WithColumnMax`) is the same kind of cap on the whole table, not a width
+for each column, and takes precedence over `MaxWidth` when both are set.
 
 ### Per-column widths
 
 `WithColumnWidths` takes a `tw.Mapper[int, int]` of column index to width,
-and `WithColumnMax` sets one maximum for every column:
+padding included:
 
 ```go
 table := tablewriter.NewTable(os.Stdout,
 	tablewriter.WithColumnWidths(tw.NewMapper[int, int]().Set(0, 20).Set(2, 12)),
-	tablewriter.WithColumnMax(30),
 )
 ```
 
@@ -1772,7 +1762,7 @@ widths := tw.NewMapper[int, int]()
 widths.Set(0, 20)
 widths.Set(2, 12)
 
-if w, ok := widths.Get(0); ok {
+if w, ok := widths.OK(0); ok {
 	fmt.Println("column 0 width:", w)
 }
 fmt.Println("columns:", widths.Keys())

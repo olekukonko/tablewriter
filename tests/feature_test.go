@@ -126,8 +126,8 @@ func TestBatchPerColumnWidths(t *testing.T) {
 	┌────────┬──────────┬───────────────┐
 	│  NAME  │   AGE    │     CITY      │
 	├────────┼──────────┼───────────────┤
-	│ Alic…  │ 25       │ New York City │
-	│ Bob …  │ 30       │ Boston        │
+	│ Alice… │ 25       │ New York City │
+	│ Bob J… │ 30       │ Boston        │
 	└────────┴──────────┴───────────────┘
 
 `
@@ -175,7 +175,7 @@ func TestBatchWidthsWithHorizontalMerge(t *testing.T) {
         ├──────────┼────────┴────────┤
         │ Alice    │ Active          │
         ├──────────┼────────┬────────┤
-        │ Bob      │ Inac…  │ Pend…  │
+        │ Bob      │ Inact… │ Pendi… │
         └──────────┴────────┴────────┘
 `
 	if !visualCheck(t, "BatchWidthsWithHorizontalMerge", buf.String(), expected) {

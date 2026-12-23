@@ -457,7 +457,7 @@ func TestStreamCustomPadding(t *testing.T) {
 
 	expected := `
 		┌───────┬───────┐
-		│>>H…<<<│>>H…<<<│
+		│>>HE…<<│>>HE…<<│
 		├───────┼───────┤
 		│>>R1C<<│>>R1C<<│
 		│>>1<<<<│>>2<<<<│
@@ -1249,9 +1249,9 @@ func TestStreamTruncation(t *testing.T) {
         ┌────┬───────────────┬────────┐
         │ ID │  DESCRIPTION  │ STATUS │
         ├────┼───────────────┼────────┤
-        │ 1  │ This descri…  │ OK     │
+        │ 1  │ This descrip… │ OK     │
         │ 2  │ Short desc    │ DONE   │
-        │ 3  │ Another lon…  │ ERR    │
+        │ 3  │ Another long… │ ERR    │
         └────┴───────────────┴────────┘
 `
 	if !visualCheck(t, "StreamTruncation", buf.String(), expected) {
@@ -1461,7 +1461,7 @@ func TestStreamPartialPerColumnWidths(t *testing.T) {
 			rows:   [][]string{{"1", "alpha", "OK"}},
 			expected: `
 				┌──────┬─────┬─────┐
-				│  ID  │ D…  │ S…  │
+				│  ID  │ DE… │ ST… │
 				├──────┼─────┼─────┤
 				│ 1    │ alp │ OK  │
 				│      │ ha  │     │
