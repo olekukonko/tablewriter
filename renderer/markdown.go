@@ -25,6 +25,9 @@ type Markdown struct {
 	pendingHeader    []string
 	pendingSeparator bool
 	pendingSepCtx    tw.Formatting
+	// Lines of the current body row, written as one line once the row ends
+	pendingRow    [][]string
+	pendingRowCtx tw.Formatting
 }
 
 // NewMarkdown initializes a Markdown renderer with defaults tailored for Markdown.
@@ -46,6 +49,7 @@ func NewMarkdown(configs ...tw.Rendition) *Markdown {
 }
 
 func (m *Markdown) Close() error {
+	m.flushRow()
 	if !m.pendingSeparator {
 		return nil
 	}
@@ -79,6 +83,7 @@ func (m *Markdown) EscapeContent(content string) string {
 // Footer renders the Markdown table footer.
 func (m *Markdown) Footer(footers [][]string, ctx tw.Formatting) {
 	m.resolveBodyAlignment(ctx)
+	m.flushRow()
 
 	// Render deferred separator if still pending (no rows to trigger it)
 	if m.pendingSeparator && m.bodyResolved {
@@ -133,18 +138,44 @@ func (m *Markdown) Reset() {
 	m.bodyResolved = false
 	m.pendingHeader = nil
 	m.pendingSeparator = false
+	m.pendingRow = nil
 	m.logger.Info("Reset: Cleared alignment caches")
 }
 
-// Row renders a Markdown table data row. First row triggers deferred separator if pending.
+// Row collects a Markdown table data row. A Markdown row is a single line, so the lines
+// of a multi-line row are joined and written when the next row starts or the table ends.
+// First row triggers deferred separator if pending.
 func (m *Markdown) Row(row []string, ctx tw.Formatting) {
 	m.resolveBodyAlignment(ctx)
+	if isFillerLine(ctx) {
+		return
+	}
+	if ctx.IsSubRow && m.pendingRow != nil {
+		m.pendingRow = appendRowLine(m.pendingRow, row, ctx)
+		return
+	}
+	m.flushRow()
 
 	// Render deferred separator if pending and body alignment is now known
 	if m.pendingSeparator && m.bodyResolved {
 		m.renderDeferredHeader()
 	}
 
+	m.pendingRow = appendRowLine([][]string{}, row, ctx)
+	m.pendingRowCtx = ctx
+}
+
+// flushRow writes the collected data row.
+func (m *Markdown) flushRow() {
+	if m.pendingRow == nil {
+		return
+	}
+	ctx := m.pendingRowCtx
+	row := make([]string, len(m.pendingRow))
+	for i, lines := range m.pendingRow {
+		row[i] = joinRowLines(lines)
+	}
+	m.pendingRow = nil
 	m.logger.Debugf("Rendering row with data=%v, widths=%v, previous=%v, current=%v, next=%v",
 		row, ctx.Row.Widths, ctx.Row.Previous, ctx.Row.Current, ctx.Row.Next)
 	m.renderMarkdownLine(row, ctx, false)
@@ -530,6 +561,35 @@ func joinHeaderLine(header, line []string) []string {
 		}
 	}
 	return header
+}
+
+// joinRowLines joins the lines of a body cell with a space. Blank lines are kept as <br>,
+// the only line break a Markdown table cell can hold.
+func joinRowLines(lines []string) string {
+	const lineBreak = "<br>"
+	var sb strings.Builder
+	blanks := 0
+	for _, line := range lines {
+		if line == tw.Empty {
+			blanks++
+			continue
+		}
+		switch {
+		case sb.Len() == 0:
+			sb.WriteString(strings.Repeat(lineBreak, blanks))
+		case blanks > 0:
+			sb.WriteString(strings.Repeat(lineBreak, blanks+1))
+		default:
+			sb.WriteString(tw.Space)
+		}
+		sb.WriteString(line)
+		blanks = 0
+	}
+	// A cell of blank lines only is empty, e.g. one merged into the cell above
+	if sb.Len() > 0 {
+		sb.WriteString(strings.Repeat(lineBreak, blanks))
+	}
+	return sb.String()
 }
 
 func markdownPadding(pad string, padWidth, width int) string {

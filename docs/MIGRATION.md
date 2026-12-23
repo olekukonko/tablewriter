@@ -249,7 +249,7 @@ The `defaultConfig()` function (`config.go:defaultConfig`) establishes baseline 
 | Global        | `Behavior.Compact`       | `tw.Compact{Merge: tw.Off}`       | No compact width optimization for merged cells.                             |
 | Global        | `Debug`                  | `false`                           | Disables debug logging.                                                     |
 | Global        | `Stream.Enable`          | `false`                           | Disables streaming mode by default.                                         |
-| Global        | `Widths.Global`          | `0` (unlimited)                   | No fixed column width unless specified.                                     |
+| Global        | `Widths.Global`          | `0` (unlimited)                   | No cap on the total table width unless specified.                           |
 | Global        | `Widths.PerColumn`       | `tw.NewMapper[int, int]()`        | Empty map; no per-column fixed widths unless specified.                     |
 
 **Notes**:
@@ -300,7 +300,7 @@ func main() {
 **Output**:
   ```
   ╭───────┬────────╮
-  │ Name  │ Status │
+  │ NAME  │ STATUS │
   ├───────┼────────┤
   │ Node1 │ Ready  │
   ╰───────┴────────╯
@@ -351,8 +351,9 @@ func (r *BasicHTMLRenderer) Header(headers [][]string, ctx tw.Formatting) {
 	if r.err != nil { return }
 	_, r.err = r.writer.Write([]byte("  <tr>\n"))
 	if r.err != nil { return }
-	// Iterate over cells from the context for the current line
-	for _, cellCtx := range ctx.Row.Current {
+	// Go through the cells of the current line in column order (ctx.Row.Current is a map)
+	for i := 0; i < len(ctx.Row.Current); i++ {
+		cellCtx := ctx.Row.Current[i]
 		content := fmt.Sprintf("    <th>%s</th>\n", cellCtx.Data)
 		_, r.err = r.writer.Write([]byte(content))
 		if r.err != nil { return }
@@ -365,7 +366,8 @@ func (r *BasicHTMLRenderer) Row(row []string, ctx tw.Formatting) { // row param 
 	if r.err != nil { return }
 	_, r.err = r.writer.Write([]byte("  <tr>\n"))
 	if r.err != nil { return }
-	for _, cellCtx := range ctx.Row.Current {
+	for i := 0; i < len(ctx.Row.Current); i++ {
+		cellCtx := ctx.Row.Current[i]
 		content := fmt.Sprintf("    <td>%s</td>\n", cellCtx.Data)
 		_, r.err = r.writer.Write([]byte(content))
 		if r.err != nil { return }
@@ -763,7 +765,6 @@ func main() {
 			TrimSpace: tw.On,  // Trim cell spaces
 		},
 		Widths: tw.CellWidth{
-			Global:    20,                                  // Default fixed column width
 			PerColumn: tw.NewMapper[int, int]().Set(0, 15), // Column 0 fixed at 15
 		},
 	}
@@ -1165,15 +1166,14 @@ func main() {
 		tablewriter.WithConfig(tablewriter.Config{
 			Stream: tw.StreamConfig{Enable: true},
 			Widths: tw.CellWidth{
-				Global:    12,                                  // Fixed column width for streaming
-				PerColumn: tw.NewMapper[int, int]().Set(0, 15), // Column 0 at 15
+				PerColumn: tw.NewMapper[int, int]().Set(0, 15).Set(1, 12), // Column 0 at 15, column 1 at 12
 			},
 		}),
 	)
 	// Alternative: Using WithStreaming Option
 	// tableStream := tablewriter.NewTable(os.Stdout,
 	//     tablewriter.WithStreaming(tw.StreamConfig{Enable: true}),
-	//     tablewriter.WithColumnMax(12), // Sets Config.Widths.Global
+	//     tablewriter.WithColumnWidths(tw.NewMapper[int, int]().Set(0, 15).Set(1, 12)), // Sets Config.Widths.PerColumn
 	// )
 
 	if err := tableStream.Start(); err != nil {
@@ -1428,14 +1428,14 @@ func main() {
 	config := tablewriter.NewConfigBuilder().
 		Header().
 		Padding().
-		WithGlobal(tw.PaddingNone). // No header padding
+		WithGlobal(tw.Padding{Right: "  "}). // Two spaces between columns
 		Build().
 		Alignment().
 		WithGlobal(tw.AlignLeft). // Left-align header
 		Build().
 		Row().
 		Padding().
-		WithGlobal(tw.PaddingNone). // No row padding
+		WithGlobal(tw.Padding{Right: "  "}). // Two spaces between columns
 		Build().
 		Alignment().
 		WithGlobal(tw.AlignLeft). // Left-align rows
@@ -1474,7 +1474,7 @@ func main() {
 **Output (Standard Bordered):**
 ```
 ┌───────┬────────┐
-│ Name  │ Status │
+│ NAME  │ STATUS │
 ├───────┼────────┤
 │ Node1 │ Ready  │
 └───────┴────────┘
@@ -1482,8 +1482,8 @@ func main() {
 
 **Output (Borderless):**
 ```
-NAME  STATUS
-Node1 Ready 
+NAME   STATUS  
+Node1  Ready   
 ```
 
 **Key Changes**:
@@ -1759,17 +1759,16 @@ func main() {
 }
 ```
 
-**Output (tableOpt):**
+**Output (table):**
 ```
-┌──────────────┬────────┐
-│ LONG HEADER… │ STATUS │
-├──────────────┼────────┤
-│ This is a    │ Ready  │
-│ very long    │        │
-│ cell content │        │
-├──────────────┼────────┤
-│      Summary │ Active │
-└──────────────┴────────┘
+┌───────────────────┬────────┐
+│ LONG HEADER TEXT  │ STATUS │
+├───────────────────┼────────┤
+│ This is a very    │ Ready  │
+│ long cell content │        │
+├───────────────────┼────────┤
+│           Summary │ Active │
+└───────────────────┴────────┘
 ```
 *(Second table output will vary based on content and width)*
 
@@ -1932,8 +1931,7 @@ func main() {
 	// Direct Config for Width Control
 	cfg := tablewriter.Config{
 		Widths: tw.CellWidth{ // Fixed total column widths (content + padding)
-			Global:    20,                                  // Default fixed width for all columns
-			PerColumn: tw.NewMapper[int, int]().Set(0, 15), // Column 0 fixed at 15
+			PerColumn: tw.NewMapper[int, int]().Set(0, 15).Set(1, 20), // Column 0 fixed at 15, column 1 at 20
 		},
 		Header: tw.CellConfig{
 			ColMaxWidths: tw.CellWidth{ // Max content width (excluding padding) for header cells
@@ -1955,9 +1953,8 @@ func main() {
 
 	// Option Functions for Width Settings
 	tableWithOpts := tablewriter.NewTable(os.Stdout,
-		tablewriter.WithColumnMax(20),                                     // Sets Config.Widths.Global (fixed total col width)
-		tablewriter.WithColumnWidths(tw.NewMapper[int, int]().Set(0, 15)), // Sets Config.Widths.PerColumn for col 0
-		tablewriter.WithMaxWidth(80),                                      // Sets Config.MaxWidth
+		tablewriter.WithColumnWidths(tw.NewMapper[int, int]().Set(0, 15).Set(1, 20)), // Sets Config.Widths.PerColumn
+		tablewriter.WithMaxWidth(80), // Sets Config.MaxWidth
 		// For max content width per section, you'd use WithHeaderConfig, WithRowConfig, etc.
 		// e.g., tablewriter.WithRowMaxWidth(18) // Sets Config.Row.ColMaxWidths.Global
 	)
@@ -1967,22 +1964,28 @@ func main() {
 }
 ```
 
-**Output (tableWithCfg - illustrative, exact wrapping depends on content and full config):**
+**Output (tableWithCfg, then tableWithOpts):**
 ```
-┌───────────┬──────────────────┐
-│ VERY LONG │ STATUS INFORMAT… │
-│ HEADER NA…│                  │
-├───────────┼──────────────────┤
-│ Some long │ Ready            │
-│ content f…│                  │
-└───────────┴──────────────────┘
+┌───────────────┬────────────────────┐
+│ VERY LONG H…  │ STATUS INFORMATION │
+├───────────────┼────────────────────┤
+│ Some long     │ Ready              │
+│ content for   │                    │
+│ the first     │                    │
+│ column        │                    │
+└───────────────┴────────────────────┘
+┌───────────────┬────────────────────┐
+│  LONG HEADER  │       STATUS       │
+├───────────────┼────────────────────┤
+│ Long Content  │ Ready              │
+└───────────────┴────────────────────┘
 ```
 
 **Key Changes**:
 - **Enhanced Width System**: v1.0.x introduces three levels of width control, replacing `SetColMinWidth` (`config.go`):
-    - **Config.Widths**: Sets fixed total widths (content + padding) for columns, applied globally or per-column (`tw.CellWidth`).
-        - `Global`: Default fixed width for all columns.
-        - `PerColumn`: `tw.Mapper[int, int]` for specific column widths.
+    - **Config.Widths**: Sets fixed column widths or a cap for the whole table (`tw.CellWidth`).
+        - `Global`: Cap on the total table width; takes precedence over `Config.MaxWidth`.
+        - `PerColumn`: `tw.Mapper[int, int]` of fixed widths (content + padding) for specific columns.
     - **Config.<Section>.ColMaxWidths**: Sets maximum content widths (excluding padding) for a section (Header, Row, Footer) (`tw.CellWidth`).
         - `Global`: Max content width for all cells in the section.
         - `PerColumn`: `tw.Mapper[int, int]` for specific columns in the section.
@@ -1993,14 +1996,14 @@ func main() {
 
 **Migration Tips**:
 - Replace `SetColMinWidth(col, w)` with `WithColumnWidths(tw.NewMapper[int, int]().Set(col, w))` for fixed column widths or `Config.<Section>.ColMaxWidths.PerColumn` for content width limits (`config.go`).
-- Use `Config.Widths.Global` or `WithColumnMax(w)` to set a default fixed width for all columns, ensuring consistency (`tablewriter.go`).
+- `Config.Widths.Global` or `WithColumnMax(w)` caps the total table width, not each column; set every column in `WithColumnWidths` if all of them need a fixed width (`option.go`).
 - Apply `Config.MaxWidth` to constrain total table width, especially for wide datasets (`config.go`).
 - Use `ConfigBuilder.ForColumn(idx).WithMaxWidth(w)` to set per-column content width limits across sections (`config.go`). *(Note: This sets it for Header, Row, and Footer)*
 - In streaming mode, set `Config.Widths` before `Start()` to fix widths, avoiding content-based sizing (`stream.go`).
 - Test width settings with varied content to ensure wrapping and truncation behave as expected (`zoo.go`).
 
 **Potential Pitfalls**:
-- **Width Precedence**: `Config.Widths.PerColumn` overrides `Widths.Global`; `ColMaxWidths` applies *within* those fixed total widths for content wrapping/truncation (`zoo.go`).
+- **Width Precedence**: `Widths.Global` still caps the table when `Config.Widths.PerColumn` is set, so columns shrink if their widths add up to more; `ColMaxWidths` applies *within* those fixed total widths for content wrapping/truncation (`zoo.go`).
 - **Streaming Width Fixing**: Widths are locked after `Start()` in streaming; inconsistent data may cause truncation (`stream.go`).
 - **Padding Impact**: Padding adds to total width when considering `Config.Widths`; account for `tw.CellPadding` when setting fixed column widths (`zoo.go`).
 - **MaxWidth Shrinkage**: `Config.MaxWidth` may shrink columns unevenly; test with `MaxWidth` to avoid cramped layouts (`zoo.go`).
@@ -2113,12 +2116,12 @@ func main() {
 
 **Output (Text Approximation, Colors Not Shown):**
 ```
-┌──────┬────────┐
-│ Name │ Status │
-├──────┼────────┤
-│Node1 │ Ready  │
-│Node2 │ Error  │
-└──────┴────────┘
+┌───────┬────────┐
+│ Name  │ Status │
+├───────┼────────┤
+│ Node1 │ Ready  │
+│ Node2 │ Error  │
+└───────┴────────┘
 
 --- Table with Formatter for Colors ---
 ┌───────┬──────────┐
@@ -2129,14 +2132,12 @@ func main() {
 └───────┴──────────┘
 
 --- Table with CellFilter for Colors ---
-┌───────┬────────────┐
-│ ITEM  │ AVAILABILI │
-│       │     TY     │
-├───────┼────────────┤
-│ ItemA │ Ready      │
-│ ItemB │ Unavailabl │
-│       │ e          │
-└───────┴────────────┘
+┌───────┬──────────────┐
+│ ITEM  │ AVAILABILITY │
+├───────┼──────────────┤
+│ ItemA │ Ready        │
+│ ItemB │ Unavailable  │
+└───────┴──────────────┘
 ```
 
 **Key Changes**:
@@ -2251,23 +2252,20 @@ func main() {
 +-------+------------+
 | Alice | Read       |
 |       | Write      |
-+-------+------------+
 | Bob   | Read       |
 +-------+------------+
 ```
 
 **Output (Hierarchical):**
 ```
-+---------+----------+------+
-|  GROUP  | SUBGROUP | ITEM |
-+---------+----------+------+
-| Tech    | CPU      | i7   |
-|         |          | i9   |
-|         +----------+------+
-|         | RAM      | 16GB |
-+---------+----------+------+
-| Office  | CPU      | i5   |
-+---------+----------+------+
++--------+-----------+------+
+| GROUP  | SUB GROUP | ITEM |
++--------+-----------+------+
+| Tech   | CPU       | i7   |
+|        |           | i9   |
+|        | RAM       | 16GB |
+| Office | CPU       | i5   |
++--------+-----------+------+
 ```
 
 **Key Changes**:
@@ -2340,15 +2338,15 @@ func main() {
 
 **Output:**
 ```
- System Status Overview - A Very 
-Long Caption Example To Demonst… 
-┌─────────────────────┬──────────┐
-│        NAME         │  STATUS  │
-├─────────────────────┼──────────┤
-│ Node1               │ Ready    │
-│ SuperLongNodeNameHe │ ActiveNo │
-│ re                  │ w        │
-└─────────────────────┴──────────┘
+  System Status Overview - A  
+ Very Long Caption Example To 
+ Demonstrate Wrapping Behavior
+┌───────────────────────┬───────────┐
+│         NAME          │  STATUS   │
+├───────────────────────┼───────────┤
+│ Node1                 │ Ready     │
+│ SuperLongNodeNameHere │ ActiveNow │
+└───────────────────────┴───────────┘
 ```
 
 **Key Changes**:
@@ -2683,7 +2681,7 @@ import (
 func main() {
 	table := tablewriter.NewTable(os.Stdout,
 		tablewriter.WithStreaming(tw.StreamConfig{Enable: true}),
-		tablewriter.WithColumnMax(10), // Sets Config.Widths.Global
+		tablewriter.WithColumnWidths(tw.NewMapper[int, int]().Set(0, 10).Set(1, 10)), // Sets Config.Widths.PerColumn
 	)
 	if err := table.Start(); err != nil {
 		log.Fatalf("Start failed: %v", err)
@@ -2712,7 +2710,7 @@ func main() {
 ```
 
 **Notes**:
-- Streaming requires `Start()` and `Close()`; `Config.Widths` (here set via `WithColumnMax`) fixes widths (`stream.go`).
+- Streaming requires `Start()` and `Close()`; `Config.Widths` (here set via `WithColumnWidths`) fixes widths (`stream.go`).
 - Replaces v0.0.5’s batch rendering for real-time use cases.
 - Ensure error handling for `Start()`, `Append()`, and `Close()`.
 
@@ -2736,7 +2734,7 @@ func main() {
 		tablewriter.WithRenderer(renderer.NewBlueprint()), // Use Blueprint
 		tablewriter.WithRendition(tw.Rendition{
 			Symbols: tw.NewSymbols(tw.StyleMarkdown),
-			Borders: tw.Border{Left: tw.On, Right: tw.On}, // Markdown needs left/right borders
+			Borders: tw.Border{Left: tw.On, Right: tw.On, Top: tw.Off, Bottom: tw.Off}, // Markdown needs left/right borders only
 		}),
 		tablewriter.WithRowAlignment(tw.AlignLeft), // Common for Markdown
 		tablewriter.WithHeaderAlignment(tw.AlignCenter), // Center align headers
@@ -2746,36 +2744,40 @@ func main() {
 	tableBlueprintMarkdown.Append("Node2", "NotReady")
 	tableBlueprintMarkdown.Render()
 
-	fmt.Println("\n--- Using dedicated Markdown Renderer (if one exists or is built) ---")
-	// Example 2: Assuming a dedicated Markdown renderer (hypothetical example)
-	// If a `renderer.NewMarkdown()` existed that directly outputs GitHub Flavored Markdown table syntax:
-	/*
-	   tableDedicatedMarkdown := tablewriter.NewTable(os.Stdout,
-	       tablewriter.WithRenderer(renderer.NewMarkdown()), // Hypothetical Markdown renderer
-	   )
-	   tableDedicatedMarkdown.Header("Name", "Status")
-	   tableDedicatedMarkdown.Append("Node1", "Ready")
-	   tableDedicatedMarkdown.Append("Node2", "NotReady")
-	   tableDedicatedMarkdown.Render()
-	*/
-	// Since `renderer.NewMarkdown()` isn't shown in the provided code,
-	// the first example (Blueprint with StyleMarkdown) is the current viable way.
+	fmt.Println()
+
+	// Example 2: Using the dedicated Markdown renderer, which also writes the alignment markers
+	tableDedicatedMarkdown := tablewriter.NewTable(os.Stdout,
+		tablewriter.WithRenderer(renderer.NewMarkdown()),
+	)
+	tableDedicatedMarkdown.Header("Name", "Status")
+	tableDedicatedMarkdown.Append("Node1", "Ready")
+	tableDedicatedMarkdown.Append("Node2", "NotReady")
+	tableDedicatedMarkdown.Render()
 }
 ```
 
 **Output (Blueprint with StyleMarkdown):**
 ```
-|  NAME  |  STATUS  |
-|--------|----------|
-| Node1  | Ready    |
-| Node2  | NotReady |
+| NAME  |  STATUS  |
+|-------|----------|
+| Node1 | Ready    |
+| Node2 | NotReady |
+```
+
+**Output (dedicated Markdown renderer):**
+```
+| NAME  |  STATUS  |
+|:------|:---------|
+| Node1 | Ready    |
+| Node2 | NotReady |
 ```
 
 **Notes**:
 - `StyleMarkdown` ensures compatibility with Markdown parsers (`tw/symbols.go`).
 - Left alignment for rows and center for headers is common for Markdown readability (`config.go`).
 - Ideal for GitHub READMEs or documentation.
-- A dedicated Markdown renderer (like the commented-out example) would typically handle alignment syntax (e.g., `|:---:|:---|`). With `Blueprint` and `StyleMarkdown`, alignment is visual within the text rather than Markdown syntax.
+- `renderer.NewMarkdown()` writes the alignment syntax (e.g., `|:---:|:---|`). With `Blueprint` and `StyleMarkdown`, alignment is visual within the text rather than Markdown syntax.
 
 ### Example: ASCII-Style Table
 Uses `StyleASCII` for maximum terminal compatibility.
@@ -2807,9 +2809,9 @@ func main() {
 **Output**:
 ```
 +----+-------+
-│ ID │ VALUE │
+| ID | VALUE |
 +----+-------+
-│ 1  │ Test  │
+| 1  | Test  |
 +----+-------+
 ```
 
@@ -2853,10 +2855,11 @@ func main() {
 		tablewriter.WithConfig(tablewriter.Config{
 			Header: tw.CellConfig{
 				Formatting: tw.CellFormatting{Alignment: tw.AlignLeft},
+				Padding:    tw.CellPadding{Global: tw.Padding{Right: "  "}},
 			},
 			Row: tw.CellConfig{
 				Formatting: tw.CellFormatting{Alignment: tw.AlignLeft},
-				Padding:    tw.CellPadding{Global: tw.PaddingNone},
+				Padding:    tw.CellPadding{Global: tw.Padding{Right: "  "}},
 			},
 		}),
 	)
@@ -2868,10 +2871,11 @@ func main() {
 
 **Output:**
 ```
-NAME               STATUS    ROLE      VERSION  
-node1.example.com  Ready     compute   1.21.3   
-node2.example.com  Ready     infra     1.21.3   
-node3.example.com  NotReady  compute   1.20.7   
+NAME               STATUS    ROLE     VERSION  
+node1.example.com  Ready     compute  1.11     
+node2.example.com  Ready     compute  1.11     
+node3.example.com  Ready     compute  1.11     
+node4.example.com  NotReady  compute  1.11     
 ```
 
 **Notes**:
@@ -3126,7 +3130,6 @@ Implements a custom renderer for CSV output.
 package main
 
 import (
-	"fmt"
 	"github.com/olekukonko/ll" // For logger type
 	"github.com/olekukonko/tablewriter"
 	"github.com/olekukonko/tablewriter/tw"
@@ -3204,10 +3207,10 @@ func main() {
 	table := tablewriter.NewTable(os.Stdout, tablewriter.WithRenderer(&CSVRenderer{
 		// config can be minimal for CSV as symbols/borders aren't used
 		config: tw.Rendition{},
-	}))
+	}), tablewriter.WithHeaderAutoFormat(tw.Off)) // Keep the header text as written
 	table.Header("Name", "Status", "Notes, with comma")
 	table.Append("Node1", "Ready", "All systems \"go\"!")
-	table.Append("Node2", "Error", "Needs\nattention")
+	table.Append("Node2", "Error", "Needs attention")
 	table.Footer("Summary", "2 Nodes", "Check logs")
 	table.Render()
 }
@@ -3217,8 +3220,7 @@ func main() {
 ```csv
 Name,Status,"Notes, with comma"
 Node1,Ready,"All systems ""go""!"
-Node2,Error,"Needs
-attention"
+Node2,Error,Needs attention
 Summary,2 Nodes,Check logs
 ```
 
@@ -3227,7 +3229,7 @@ Summary,2 Nodes,Check logs
 - **Migration from v0.0.5**: Extends v0.0.5’s text-only output with custom formats (`tablewriter.go`).
 - **Key Features**: Handles basic CSV cell escaping; supports streaming if `Append` is called multiple times. `ctx.Row.Current` (map[int]tw.CellContext) is used to access cell data.
 - **Best Practices**: Test with complex data (e.g., commas, quotes, newlines); implement all renderer methods. A more robust CSV renderer would use the `encoding/csv` package.
-- **Potential Issues**: Custom renderers require careful error handling and correct interpretation of `tw.Formatting` and `tw.RowContext`. This example's `writeLine` assumes columns are 0-indexed and contiguous for simplicity.
+- **Potential Issues**: Custom renderers require careful error handling and correct interpretation of `tw.Formatting` and `tw.RowContext`. This example's `writeLine` assumes columns are 0-indexed and contiguous for simplicity. A cell with a line break reaches `Row` one line at a time, so this renderer would write it as separate records.
 
 ## Troubleshooting and Common Pitfalls
 
@@ -3236,7 +3238,7 @@ This section addresses common migration issues with detailed solutions, covering
 | Issue                                     | Cause/Solution                                                                 |
 |-------------------------------------------|-------------------------------------------------------------------------------|
 | No output from `Render()`                 | **Cause**: Missing `Start()`/`Close()` in streaming mode or invalid `io.Writer`. **Solution**: Ensure `Start()` and `Close()` are called in streaming; verify `io.Writer` (`stream.go`). |
-| Incorrect column widths                   | **Cause**: Missing `Config.Widths` in streaming or content-based sizing. **Solution**: Set `Config.Widths` before `Start()`; use `WithColumnMax` (`stream.go`). |
+| Incorrect column widths                   | **Cause**: Missing `Config.Widths` in streaming or content-based sizing. **Solution**: Set `Config.Widths` before `Start()`; use `WithColumnWidths` (`stream.go`). |
 | Merging not working                       | **Cause**: Streaming mode or mismatched data. **Solution**: Use batch mode for vertical/hierarchical merging; ensure identical content (`zoo.go`). |
 | Alignment ignored                         | **Cause**: `PerColumn` overrides `Global`. **Solution**: Check `Config.Section.Alignment.PerColumn` settings or `ConfigBuilder` calls (`tw/cell.go`). |
 | Padding affects widths                    | **Cause**: Padding included in `Config.Widths`. **Solution**: Adjust `Config.Widths` to account for `tw.CellPadding` (`zoo.go`). |

@@ -93,6 +93,7 @@ func process(r io.Reader, outputTarget io.Writer) (err error) {
 	table := tablewriter.NewTable(outputTarget, tableOpts...)
 
 	// Data Ingestion and Normalization (Two-Pass if inferring)
+	var headerRecord []string
 	var dataRecords [][]string
 
 	if *inferColumns {
@@ -107,9 +108,7 @@ func process(r io.Reader, outputTarget io.Writer) (err error) {
 		}
 		logger.Infof("Inferred max columns: %d", data.MaxColumns())
 
-		if *header && len(data.Header) > 0 {
-			table.Header(data.Header)
-		}
+		headerRecord = data.Header
 		dataRecords = data.Rows
 	} else {
 		logger.Info("Not inferring columns (standard CSV parsing). Errors on inconsistent rows are fatal.")
@@ -123,9 +122,7 @@ func process(r io.Reader, outputTarget io.Writer) (err error) {
 				fmt.Println("No data to display.")
 				return nil
 			}
-			if *header && len(data.Header) > 0 {
-				table.Header(data.Header)
-			}
+			headerRecord = data.Header
 			dataRecords = data.Rows
 		}
 	}
@@ -142,8 +139,11 @@ func process(r io.Reader, outputTarget io.Writer) (err error) {
 			}
 		}()
 
-		if *inferColumns { // We already have normalized headerData and dataRecords
-			// Header already set if *header was true
+		if *inferColumns { // We already have normalized headerRecord and dataRecords
+			// A streaming table only renders a header that is set after Start.
+			if len(headerRecord) > 0 {
+				table.Header(headerRecord)
+			}
 			for i, record := range dataRecords {
 				if err := table.Append(record); err != nil {
 					return fmt.Errorf("error appending stream record %d (inferred): %w", i, err)
@@ -177,9 +177,11 @@ func process(r io.Reader, outputTarget io.Writer) (err error) {
 		}
 	} else { // Batch mode
 		logger.Info("Populating table in BATCH mode.")
-		// If inferring, headerData and dataRecords are already prepared and normalized.
+		// If inferring, headerRecord and dataRecords are already prepared and normalized.
 		// If not inferring, they were populated from ReadAll().
-		// Header was already set if *header was true.
+		if len(headerRecord) > 0 {
+			table.Header(headerRecord)
+		}
 		if err := table.Bulk(dataRecords); err != nil {
 			return fmt.Errorf("error appending batch records: %w", err)
 		}

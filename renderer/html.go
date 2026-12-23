@@ -37,6 +37,9 @@ type HTML struct {
 	vMergeTrack  map[int]int // Tracks vertical merge spans by column index
 	autoHidden   []bool      // Auto-hidden columns mask from batch AutoHide
 	logger       *ll.Logger
+	// Lines of the current body row, written as one <tr> once the row ends
+	pendingRow    [][]string
+	pendingRowCtx tw.Formatting
 }
 
 // NewHTML initializes an HTML renderer with the given w, debug setting, and optional configuration.
@@ -284,6 +287,7 @@ func (h *HTML) Reset() {
 	h.tfootStarted = false
 	h.vMergeTrack = make(map[int]int)
 	h.autoHidden = nil
+	h.pendingRow = nil
 	h.trace = nil
 }
 
@@ -313,12 +317,22 @@ func (h *HTML) firstVisibleColumn(colIdx int, merge tw.MergeStateOption) int {
 	return -1
 }
 
-// Row renders a <tr> element within <tbody>, supporting horizontal and vertical merges.
+// Row collects a body row. Each line of a multi-line row arrives as its own call;
+// the lines are joined per cell and written as one <tr> when the next row starts
+// or the section closes.
 func (h *HTML) Row(row []string, ctx tw.Formatting) {
 	if !h.tableStarted {
 		h.logger.Debug("WARN: Row called before Start")
 		return
 	}
+	if isFillerLine(ctx) {
+		return
+	}
+	if ctx.IsSubRow && h.pendingRow != nil {
+		h.pendingRow = appendRowLine(h.pendingRow, row, ctx)
+		return
+	}
+	h.flushRow()
 
 	if !h.tbodyStarted {
 		h.closePreviousSection()
@@ -330,6 +344,25 @@ func (h *HTML) Row(row []string, ctx tw.Formatting) {
 		fmt.Fprintf(h.w, "<tbody%s>\n", classAttr)
 		h.tbodyStarted = true
 	}
+	h.pendingRow = appendRowLine([][]string{}, row, ctx)
+	h.pendingRowCtx = ctx
+}
+
+// flushRow writes the collected body row as a <tr>, supporting horizontal and vertical merges.
+func (h *HTML) flushRow() {
+	if h.pendingRow == nil {
+		return
+	}
+	ctx := h.pendingRowCtx
+	row := make([]string, len(h.pendingRow))
+	for i, lines := range h.pendingRow {
+		row[i] = strings.Join(lines, tw.NewLine)
+		// A cell of blank lines only is empty, e.g. one merged into the cell above
+		if strings.Trim(row[i], tw.NewLine) == tw.Empty {
+			row[i] = tw.Empty
+		}
+	}
+	h.pendingRow = nil
 
 	h.logger.Debugf("Rendering row data: %v", row)
 	numCols := columnCountFromCells(ctx.Row.Current, len(row))
@@ -414,6 +447,7 @@ func (h *HTML) closePreviousSection() {
 		h.theadStarted = false
 	}
 	if h.tbodyStarted {
+		h.flushRow()
 		h.logger.Debug("Closing <tbody> tag")
 		fmt.Fprintln(h.w, "</tbody>")
 		h.tbodyStarted = false

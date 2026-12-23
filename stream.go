@@ -485,7 +485,7 @@ func (t *Table) streamAppendRow(row interface{}) error {
 		return errors.New("cannot render row, column count is zero and could not be determined")
 	}
 
-	processedRowLines := t.prepareContent(rawCellsSlice, t.config.Row, t.streamWidths)
+	processedRowLines, lineCounts := t.prepareContentLines(rawCellsSlice, t.config.Row, t.streamWidths)
 	processedRowLines, rowMerges := t.prepareWithMerges(processedRowLines, t.config.Row, tw.Row)
 	t.logger.Debugf("streamAppendRow: Processed row lines: %d lines", len(processedRowLines))
 
@@ -604,6 +604,7 @@ func (t *Table) streamAppendRow(row interface{}) error {
 			}
 		}
 		resp := t.streamBuildCellContexts(tw.Row, 0, i, processedRowLines, rowMerges, t.config.Row)
+		markFillerCells(resp.cells, lineCounts, i)
 		t.logger.Debug("streamAppendRow: Rendering row line %d/%d with location %v for row starting with '%s'.", i, totalRowLines, resp.location, firstCellForLog)
 		invokeCellCallbacks(t.config.Row.Callbacks, t.streamNumCols)
 		f.Row(resp.cellsContent, tw.Formatting{
@@ -1162,6 +1163,7 @@ func (t *Table) streamRenderRowPadding(padChar string, rowMerges map[int]tw.Merg
 	paddingLine := t.buildPaddingLineContents(padChar, t.streamWidths, t.streamNumCols, rowMerges)
 	resp := t.streamBuildCellContexts(tw.Row, 0, 0, [][]string{paddingLine}, rowMerges, t.config.Row)
 	resp.location = location
+	markFillerCells(resp.cells, nil, -1)
 	if len(nextLines) > 0 {
 		nextResp := t.streamBuildCellContexts(tw.Row, 0, 0, nextLines, rowMerges, t.config.Row)
 		resp.nextCells = nextResp.cells
