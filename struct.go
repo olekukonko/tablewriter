@@ -87,10 +87,14 @@ func (t *Table) extractStructFields(v reflect.Value, colOffset int, nilTypes map
 		field := typ.Field(i)
 		fieldValue := v.Field(i)
 
-		// Skip unexported fields, except embedded structs whose exported
-		// fields are promoted (as encoding/json does). Embedded pointers to
-		// unexported structs stay skipped: their fields cannot be read.
-		if field.PkgPath != "" && !(field.Anonymous && field.Type.Kind() == reflect.Struct) {
+		// Both T and *T promote exported fields even when T is unexported.
+		// Walk the embedded value without calling Interface on it.
+		fieldType := field.Type
+		if fieldType.Kind() == reflect.Ptr {
+			fieldType = fieldType.Elem()
+		}
+		embeddedStruct := field.Anonymous && fieldType.Kind() == reflect.Struct
+		if field.PkgPath != "" && !embeddedStruct {
 			continue
 		}
 
@@ -124,11 +128,7 @@ func (t *Table) extractStructFields(v reflect.Value, colOffset int, nilTypes map
 		}
 
 		// Handle embedded structs recursively, tracking absolute column offset.
-		fieldType := field.Type
-		if fieldType.Kind() == reflect.Ptr {
-			fieldType = fieldType.Elem()
-		}
-		if field.Anonymous && fieldType.Kind() == reflect.Struct {
+		if embeddedStruct {
 			embedded := fieldValue
 			nilEmbedded := fieldValue.Kind() == reflect.Ptr && fieldValue.IsNil()
 			if nilEmbedded {

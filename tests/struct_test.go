@@ -715,6 +715,36 @@ func TestStructUnexportedEmbedded(t *testing.T) {
 	}
 }
 
+func TestStructUnexportedEmbeddedPointer(t *testing.T) {
+	type base struct {
+		ID     int
+		secret string
+	}
+	type row struct {
+		*base
+		Name string
+	}
+
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf)
+	table.Configure(func(cfg *tablewriter.Config) {
+		cfg.Behavior.Structs.AutoHeader = tw.On
+	})
+	if err := table.Bulk([]row{
+		{Name: "a"},
+		{base: &base{ID: 7, secret: "private"}, Name: "b"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := table.Render(); err != nil {
+		t.Fatal(err)
+	}
+	want := "┌────┬──────┐\n│ ID │ NAME │\n├────┼──────┤\n│    │ a    │\n│ 7  │ b    │\n└────┴──────┘\n"
+	if got := buf.String(); got != want {
+		t.Fatalf("promoted columns must be preserved for nil and non-nil pointers:\ngot:\n%swant:\n%s", got, want)
+	}
+}
+
 func TestTwTagMaxWidthAppliesOnFreshTable(t *testing.T) {
 	type Row struct {
 		Col string `tw:"max_width=5"`
