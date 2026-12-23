@@ -177,6 +177,16 @@ func TestCSVOutput(t *testing.T) {
 			},
 		},
 		{
+			name:  "streaming with inference",
+			args:  []string{"-symbols", "ascii", "-s"},
+			stdin: "Name,Age,City\nAlice,30\nBob,24,Paris\n",
+			want: []string{
+				"|  NAME  |  AGE   |  CITY  |",
+				"| Alice  | 30     |        |",
+				"| Bob    | 24     | Paris  |",
+			},
+		},
+		{
 			name:  "invalid symbol style falls back",
 			args:  []string{"-symbols", "nope"},
 			stdin: "Name,Age\nAlice,30\n",
