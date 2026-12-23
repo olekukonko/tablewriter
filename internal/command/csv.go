@@ -114,8 +114,10 @@ func parseDelimiter(delimiter string) (rune, bool) {
 	if value == "\\t" {
 		value = "\t"
 	}
-	runeValue, size := utf8.DecodeRuneInString(value)
-	if size == 0 {
+	runeValue, _ := utf8.DecodeRuneInString(value)
+	// Reject separators that encoding/csv would refuse on the first read.
+	switch runeValue {
+	case 0, '"', '\r', '\n', utf8.RuneError:
 		return ',', false
 	}
 	return runeValue, true
