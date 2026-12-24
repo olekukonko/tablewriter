@@ -179,7 +179,7 @@ func Truncate(s string, maxWidth int, suffix ...string) string {
 	// emitted, so it is dropped before the cell is measured or copied.
 	s = stripDanglingOpeners(s)
 
-	suffixStr := strings.Join(suffix, "")
+	suffixStr := stripDanglingOpeners(strings.Join(suffix, ""))
 	sDisplayWidth := Width(s)              // Uses global cached Width
 	suffixDisplayWidth := Width(suffixStr) // Uses global cached Width
 
