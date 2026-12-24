@@ -96,6 +96,35 @@ func TestHTMLAutoHide(t *testing.T) {
 	}
 }
 
+func TestHTMLAutoHideRowspanEndsAtHiddenStart(t *testing.T) {
+	var buf bytes.Buffer
+	r := renderer.NewHTML()
+	if err := r.Start(&buf); err != nil {
+		t.Fatal(err)
+	}
+	r.SetAutoHiddenColumns([]bool{true, false, false})
+
+	// The first two columns are merged horizontally. The rowspan must expire
+	// in both columns, including the hidden one where the next label starts.
+	span := tw.MergeStateOption{Present: true, Start: true, Span: 2}
+	merged := func(vertical tw.MergeStateOption) tw.Formatting {
+		return tw.Formatting{Row: tw.RowContext{Current: map[int]tw.CellContext{
+			0: {Merge: tw.MergeState{Horizontal: span, Vertical: vertical}},
+			1: {Align: tw.AlignCenter},
+			2: {Align: tw.AlignLeft},
+		}}}
+	}
+	r.Row([]string{"First", "", "1"}, merged(span))
+	r.Row([]string{"", "", "2"}, tw.Formatting{})
+	r.Row([]string{"Next", "", "3"}, merged(tw.MergeStateOption{}))
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(buf.String(), `<tr><td style="text-align: center;">Next</td><td style="text-align: left;">3</td></tr>`) {
+		t.Errorf("missing merged cell after rowspan:\n%s", buf.String())
+	}
+}
+
 // TestHTMLCombinedMerge verifies HTML table rendering with both horizontal and vertical cell merges.
 func TestHTMLCombinedMerge(t *testing.T) {
 	var buf bytes.Buffer
@@ -715,4 +744,209 @@ func TestHTMLWithFooterAndAlignment(t *testing.T) {
 	if !visualCheckHTML(t, "HTMLWithFooterAndAlignment", buf.String(), expected) {
 		t.Error(table.Debug())
 	}
+}
+
+// TestHTMLAutoHideEmptyColumns verifies that WithAutoHide(tw.On) omits empty columns
+// from Header, Row, and Footer in HTML output, while preserving non-empty columns
+// even when given an explicit zero width.
+func TestHTMLAutoHideEmptyColumns(t *testing.T) {
+	t.Run("hides empty column in header, body, and footer", func(t *testing.T) {
+		var buf bytes.Buffer
+		table := tablewriter.NewTable(&buf,
+			tablewriter.WithRenderer(renderer.NewHTML()),
+			tablewriter.WithAutoHide(tw.On),
+		)
+		table.Header([]string{"Item", "Notes", "Price"})
+		table.Append([]string{"Apple", "", "1.20"})
+		table.Append([]string{"Banana", "", "0.35"})
+		table.Footer([]string{"Total", "", "1.55"})
+		if err := table.Render(); err != nil {
+			t.Fatal(err)
+		}
+
+		expected := `
+<table>
+<thead>
+<tr><th style="text-align: center;">ITEM</th><th style="text-align: center;">PRICE</th></tr>
+</thead>
+<tbody>
+<tr><td style="text-align: left;">Apple</td><td style="text-align: left;">1.20</td></tr>
+<tr><td style="text-align: left;">Banana</td><td style="text-align: left;">0.35</td></tr>
+</tbody>
+<tfoot>
+<tr><td style="text-align: right;">Total</td><td style="text-align: right;">1.55</td></tr>
+</tfoot>
+</table>`
+		if !visualCheckHTML(t, "HTMLAutoHideEmptyColumns", buf.String(), expected) {
+			t.Error(table.Debug())
+		}
+	})
+
+	t.Run("explicit zero width does not hide non-empty column", func(t *testing.T) {
+		var buf bytes.Buffer
+		table := tablewriter.NewTable(&buf,
+			tablewriter.WithRenderer(renderer.NewHTML()),
+			tablewriter.WithAutoHide(tw.On),
+			tablewriter.WithColumnWidths(tw.Mapper[int, int]{1: 0}),
+		)
+		table.Header([]string{"SKU", "Tag", "Notes"})
+		table.Append([]string{"A12", "label", ""})
+		if err := table.Render(); err != nil {
+			t.Fatal(err)
+		}
+
+		expected := `
+<table>
+<thead>
+<tr><th style="text-align: center;">SKU</th><th style="text-align: center;">TAG</th></tr>
+</thead>
+<tbody>
+<tr><td style="text-align: left;">A12</td><td style="text-align: left;">label</td></tr>
+</tbody>
+</table>`
+		if !visualCheckHTML(t, "HTMLAutoHideExplicitZeroWidth", buf.String(), expected) {
+			t.Error(table.Debug())
+		}
+	})
+	t.Run("colspan of a merged footer excludes hidden columns", func(t *testing.T) {
+		var buf bytes.Buffer
+		table := tablewriter.NewTable(&buf,
+			tablewriter.WithRenderer(renderer.NewHTML()),
+			tablewriter.WithAutoHide(tw.On),
+			tablewriter.WithFooterMergeMode(tw.MergeHorizontal),
+		)
+		table.Header([]string{"A", "A", "N", "B"})
+		table.Append([]string{"x", "x", "", "x"})
+		table.Footer([]string{"", "", "", "Total"})
+		if err := table.Render(); err != nil {
+			t.Fatal(err)
+		}
+
+		expected := `
+<table>
+<thead>
+<tr><th style="text-align: center;">A</th><th style="text-align: center;">A</th><th style="text-align: center;">B</th></tr>
+</thead>
+<tbody>
+<tr><td style="text-align: left;">x</td><td style="text-align: left;">x</td><td style="text-align: left;">x</td></tr>
+</tbody>
+<tfoot>
+<tr><td colspan="3" style="text-align: right;">Total</td></tr>
+</tfoot>
+</table>`
+		if !visualCheckHTML(t, "HTMLAutoHideFooterColspan", buf.String(), expected) {
+			t.Error(table.Debug())
+		}
+	})
+	t.Run("merged footer starting in a hidden column keeps its text", func(t *testing.T) {
+		var buf bytes.Buffer
+		table := tablewriter.NewTable(&buf,
+			tablewriter.WithRenderer(renderer.NewHTML()),
+			tablewriter.WithAutoHide(tw.On),
+			tablewriter.WithFooterMergeMode(tw.MergeHorizontal),
+		)
+		table.Header([]string{"N", "A", "B"})
+		table.Append([]string{"", "a", "b"})
+		table.Footer([]string{"", "", "Total"})
+		if err := table.Render(); err != nil {
+			t.Fatal(err)
+		}
+
+		expected := `
+<table>
+<thead>
+<tr><th style="text-align: center;">A</th><th style="text-align: center;">B</th></tr>
+</thead>
+<tbody>
+<tr><td style="text-align: left;">a</td><td style="text-align: left;">b</td></tr>
+</tbody>
+<tfoot>
+<tr><td colspan="2" style="text-align: right;">Total</td></tr>
+</tfoot>
+</table>`
+		if !visualCheckHTML(t, "HTMLAutoHideFooterMergeStartHidden", buf.String(), expected) {
+			t.Error(table.Debug())
+		}
+	})
+	t.Run("merged header starting in a hidden column keeps its text", func(t *testing.T) {
+		var buf bytes.Buffer
+		table := tablewriter.NewTable(&buf,
+			tablewriter.WithRenderer(renderer.NewHTML()),
+			tablewriter.WithAutoHide(tw.On),
+			tablewriter.WithHeaderMergeMode(tw.MergeHorizontal),
+		)
+		table.Header([]string{"X", "X", "B"})
+		table.Append([]string{"", "a", "b"})
+		if err := table.Render(); err != nil {
+			t.Fatal(err)
+		}
+
+		expected := `
+<table>
+<thead>
+<tr><th style="text-align: center;">X</th><th style="text-align: center;">B</th></tr>
+</thead>
+<tbody>
+<tr><td style="text-align: left;">a</td><td style="text-align: left;">b</td></tr>
+</tbody>
+</table>`
+		if !visualCheckHTML(t, "HTMLAutoHideHeaderMergeStartHidden", buf.String(), expected) {
+			t.Error(table.Debug())
+		}
+	})
+	t.Run("merged cell starting in a hidden column takes the first visible alignment", func(t *testing.T) {
+		var buf bytes.Buffer
+		align := tw.CellAlignment{PerColumn: []tw.Align{tw.AlignLeft, tw.AlignCenter, tw.AlignRight}}
+		table := tablewriter.NewTable(&buf,
+			tablewriter.WithRenderer(renderer.NewHTML()),
+			tablewriter.WithAutoHide(tw.On),
+			tablewriter.WithHeaderMergeMode(tw.MergeHorizontal),
+			tablewriter.WithFooterMergeMode(tw.MergeHorizontal),
+			tablewriter.WithHeaderAlignmentConfig(align),
+			tablewriter.WithFooterAlignmentConfig(align),
+		)
+		table.Header([]string{"X", "X", "B"})
+		table.Append([]string{"", "a", "b"})
+		table.Footer([]string{"", "", "Total"})
+		if err := table.Render(); err != nil {
+			t.Fatal(err)
+		}
+
+		expected := `
+<table>
+<thead>
+<tr><th style="text-align: center;">X</th><th style="text-align: right;">B</th></tr>
+</thead>
+<tbody>
+<tr><td style="text-align: left;">a</td><td style="text-align: left;">b</td></tr>
+</tbody>
+<tfoot>
+<tr><td colspan="2" style="text-align: center;">Total</td></tr>
+</tfoot>
+</table>`
+		if !visualCheckHTML(t, "HTMLAutoHideMergeStartHiddenAlignment", buf.String(), expected) {
+			t.Error(table.Debug())
+		}
+	})
+	t.Run("hiding every column leaves an empty header row", func(t *testing.T) {
+		var buf bytes.Buffer
+		table := tablewriter.NewTable(&buf,
+			tablewriter.WithRenderer(renderer.NewHTML()),
+			tablewriter.WithAutoHide(tw.On),
+		)
+		table.Header([]string{"A", "B"})
+		if err := table.Render(); err != nil {
+			t.Fatal(err)
+		}
+
+		expected := `
+<table>
+<thead>
+<tr></tr>
+</thead>
+</table>`
+		if !visualCheckHTML(t, "HTMLAutoHideAllColumnsHidden", buf.String(), expected) {
+			t.Error(table.Debug())
+		}
+	})
 }

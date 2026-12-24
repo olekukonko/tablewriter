@@ -35,7 +35,7 @@ type HTML struct {
 	tbodyStarted bool        // Tracks if <tbody> tag is open
 	tfootStarted bool        // Tracks if <tfoot> tag is open
 	vMergeTrack  map[int]int // Tracks vertical merge spans by column index
-	autoHidden   []bool      // Columns hidden by the batch renderer
+	autoHidden   []bool      // Auto-hidden columns mask from batch AutoHide
 	logger       *ll.Logger
 	// Lines of the current body row, written as one <tr> once the row ends
 	pendingRow    [][]string
@@ -87,6 +87,7 @@ func (h *HTML) Close() error {
 		h.tbodyStarted = false
 		h.tfootStarted = false
 		h.vMergeTrack = make(map[int]int)
+		h.autoHidden = nil
 		return err
 	}
 	h.logger.Debug("HTML.Close() called, but table was not started (no-op).")
@@ -160,16 +161,7 @@ func (h *HTML) Footer(footers [][]string, ctx tw.Formatting) {
 			continue
 		}
 
-		cellCtx, ok := ctx.Row.Current[colIdx]
-		if !ok {
-			cellCtx = tw.CellContext{Align: tw.AlignRight}
-		}
-		originalContent := tw.Empty
-		if colIdx < len(footerRow) {
-			originalContent = footerRow[colIdx]
-		}
-
-		colIdx += h.renderRowCell(originalContent, cellCtx, false, colIdx)
+		colIdx += h.renderRowCell(footerRow, ctx.Row.Current, tw.Footer, colIdx)
 	}
 	fmt.Fprintf(h.w, "</tr>\n")
 }
@@ -218,17 +210,7 @@ func (h *HTML) Header(headers [][]string, ctx tw.Formatting) {
 			continue
 		}
 
-		// Render cell
-		cellCtx, ok := ctx.Row.Current[colIdx]
-		if !ok {
-			cellCtx = tw.CellContext{Align: tw.AlignCenter}
-		}
-		originalContent := tw.Empty
-		if colIdx < len(headerRow) {
-			originalContent = headerRow[colIdx]
-		}
-
-		colIdx += h.renderRowCell(originalContent, cellCtx, true, colIdx)
+		colIdx += h.renderRowCell(headerRow, ctx.Row.Current, tw.Header, colIdx)
 	}
 	fmt.Fprintf(h.w, "</tr>\n")
 }
@@ -254,9 +236,13 @@ func (h *HTML) Reset() {
 }
 
 // SetAutoHiddenColumns receives the batch AutoHide mask after Start.
-// An explicit zero width alone does not hide an HTML column.
+// HTML reads the slice until Close.
 func (h *HTML) SetAutoHiddenColumns(hidden []bool) {
 	h.autoHidden = hidden
+}
+
+func (h *HTML) isAutoHidden(colIdx int) bool {
+	return colIdx >= 0 && colIdx < len(h.autoHidden) && h.autoHidden[colIdx]
 }
 
 // Row collects a body row. Each line of a multi-line row arrives as its own call;
@@ -328,17 +314,7 @@ func (h *HTML) flushRow() {
 			continue
 		}
 
-		// Render cell
-		cellCtx, ok := ctx.Row.Current[colIdx]
-		if !ok {
-			cellCtx = tw.CellContext{Align: tw.AlignLeft}
-		}
-		originalContent := tw.Empty
-		if colIdx < len(row) {
-			originalContent = row[colIdx]
-		}
-
-		colIdx += h.renderRowCell(originalContent, cellCtx, false, colIdx)
+		colIdx += h.renderRowCell(row, ctx.Row.Current, tw.Row, colIdx)
 	}
 	fmt.Fprintf(h.w, "</tr>\n")
 }
@@ -383,30 +359,38 @@ func (h *HTML) closePreviousSection() {
 }
 
 // renderRowCell writes a visible cell and returns the number of source columns it covers.
-func (h *HTML) renderRowCell(originalContent string, cellCtx tw.CellContext, isHeader bool, colIdx int) int {
-	merge := cellCtx.Merge
+func (h *HTML) renderRowCell(row []string, cells map[int]tw.CellContext, pos tw.Position, colIdx int) int {
+	merge := cells[colIdx].Merge
 	hSpan := 1
 	if merge.Horizontal.Present && merge.Horizontal.Start {
 		hSpan = max(1, merge.Horizontal.Span)
 	}
-	// Navigation and rowspan tracking use original column indexes. Only the
-	// HTML colspan shrinks when a merged cell covers hidden columns.
-	visible := hSpan
-	for col := colIdx; col < colIdx+hSpan && col < len(h.autoHidden); col++ {
-		if h.autoHidden[col] {
-			visible--
+	// Content and rowspans use the source columns. Alignment comes from the
+	// first visible column, and colspan counts only visible columns.
+	firstVisible, visible := -1, 0
+	for col := colIdx; col < colIdx+hSpan; col++ {
+		if h.isAutoHidden(col) {
+			continue
 		}
+		if firstVisible < 0 {
+			firstVisible = col
+		}
+		visible++
 	}
 	if visible == 0 {
 		return hSpan
 	}
 
 	tag := "td"
-	if isHeader {
+	if pos == tw.Header {
 		tag = "th"
 	}
 
 	// Process content
+	originalContent := tw.Empty
+	if colIdx < len(row) {
+		originalContent = row[colIdx]
+	}
 	processedContent := originalContent
 	containsNewline := strings.Contains(originalContent, "\n")
 
@@ -434,7 +418,7 @@ func (h *HTML) renderRowCell(originalContent string, cellCtx tw.CellContext, isH
 	}
 
 	vSpan := 0
-	if !isHeader {
+	if pos != tw.Header {
 		if merge.Vertical.Present && merge.Vertical.Start {
 			vSpan = merge.Vertical.Span
 		} else if merge.Hierarchical.Present && merge.Hierarchical.Start {
@@ -450,6 +434,10 @@ func (h *HTML) renderRowCell(originalContent string, cellCtx tw.CellContext, isH
 		}
 	}
 
+	cellCtx, ok := cells[firstVisible]
+	if !ok {
+		cellCtx.Align = defaultAlignForPosition(pos)
+	}
 	if style := getHTMLStyle(cellCtx.Align); style != tw.Empty {
 		attrBuilder.WriteString(style)
 	}

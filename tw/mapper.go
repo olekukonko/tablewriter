@@ -83,12 +83,7 @@ func NewMapperWithKeys[K comparable, V any](keys ...K) Mapper[K, V] {
 }
 
 func (m Mapper[K, V]) Clear() {
-	if m == nil {
-		return
-	}
-	for k := range m {
-		delete(m, k)
-	}
+	clear(m)
 }
 
 // Clone returns a shallow copy of the Mapper.
@@ -223,6 +218,14 @@ func (m Mapper[K, V]) SortedKeys() []K {
 			if vb, ok := b.(int); ok {
 				return va < vb
 			}
+		case int8:
+			if vb, ok := b.(int8); ok {
+				return va < vb
+			}
+		case int16:
+			if vb, ok := b.(int16); ok {
+				return va < vb
+			}
 		case int32:
 			if vb, ok := b.(int32); ok {
 				return va < vb
@@ -235,8 +238,24 @@ func (m Mapper[K, V]) SortedKeys() []K {
 			if vb, ok := b.(uint); ok {
 				return va < vb
 			}
+		case uint8:
+			if vb, ok := b.(uint8); ok {
+				return va < vb
+			}
+		case uint16:
+			if vb, ok := b.(uint16); ok {
+				return va < vb
+			}
+		case uint32:
+			if vb, ok := b.(uint32); ok {
+				return va < vb
+			}
 		case uint64:
 			if vb, ok := b.(uint64); ok {
+				return va < vb
+			}
+		case uintptr:
+			if vb, ok := b.(uintptr); ok {
 				return va < vb
 			}
 		case float32:

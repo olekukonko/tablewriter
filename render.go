@@ -883,7 +883,7 @@ func (t *Table) renderHeader(ctx *renderContext, mctx *mergeContext) error {
 		}
 		f.Line(tw.Formatting{
 			Row: tw.RowContext{
-				Widths:   ctx.widths[tw.Header],
+				Widths:   ctx.widths[tw.Row],
 				Next:     nextCells,
 				Position: tw.Header,
 				Location: tw.LocationFirst,
@@ -1070,7 +1070,7 @@ func (t *Table) renderRow(ctx *renderContext, mctx *mergeContext) error {
 	colPadding := t.buildPadding(t.config.Row.Padding)
 	hctx := &helperContext{position: tw.Row}
 
-	t.renderRowsOnlyTopBorder(ctx, mctx)
+	t.renderRowsTopBorder(ctx, mctx)
 
 	for i, lines := range ctx.rowLines {
 		rowHasTopPadding := t.config.Row.Padding.Global.Top != tw.Empty
@@ -1151,13 +1151,13 @@ func (t *Table) renderRow(ctx *renderContext, mctx *mergeContext) error {
 	return nil
 }
 
-func (t *Table) renderRowsOnlyTopBorder(ctx *renderContext, mctx *mergeContext) {
+func (t *Table) renderRowsTopBorder(ctx *renderContext, mctx *mergeContext) {
 	f := ctx.renderer
 	cfg := ctx.cfg
-	if len(ctx.headerLines) != 0 || t.hasFooterElements() || !cfg.Borders.Top.Enabled() || !cfg.Settings.Lines.ShowTop.Enabled() {
+	if len(ctx.headerLines) != 0 || !cfg.Borders.Top.Enabled() || !cfg.Settings.Lines.ShowTop.Enabled() {
 		return
 	}
-	ctx.logger.Debug("Rendering table top border (rows only table)")
+	ctx.logger.Debug("Rendering table top border (no header)")
 	nextCells := make(map[int]tw.CellContext)
 	if len(ctx.rowLines) > 0 && len(ctx.rowLines[0]) > 0 && len(mctx.rowMerges) > 0 {
 		firstLine := ctx.rowLines[0][0]

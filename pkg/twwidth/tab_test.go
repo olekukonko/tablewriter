@@ -7,6 +7,21 @@ import (
 	"github.com/olekukonko/tablewriter/pkg/twwidth"
 )
 
+func TestTabInstanceSetWidthPurgesWidthCache(t *testing.T) {
+	orig := twwidth.TabWidth()
+	t.Cleanup(func() { twwidth.SetTabWidth(orig) })
+
+	const s = "x\ty"
+	twwidth.SetTabWidth(2)
+	if got := twwidth.Width(s); got != 4 {
+		t.Fatalf("initial width = %d, want 4", got)
+	}
+	twwidth.TabInstance().SetWidth(6)
+	if got := twwidth.Width(s); got != 8 {
+		t.Errorf("width after SetWidth = %d, want 8", got)
+	}
+}
+
 func TestSetTabWidthPurgesWidthCache(t *testing.T) {
 	orig := twwidth.TabWidth()
 	t.Cleanup(func() { twwidth.SetTabWidth(orig) })

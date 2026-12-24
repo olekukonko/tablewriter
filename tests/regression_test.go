@@ -432,3 +432,51 @@ func TestWrapTruncateFillsColumnMaxWidth(t *testing.T) {
 `
 	visualCheck(t, "WrapTruncateFillsColumnMaxWidth", buf.String(), expected)
 }
+
+// Regression Test
+// A table with rows and a footer but no header must keep its top border.
+func TestTopBorderWithFooterAndNoHeader(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf)
+	table.Append([]string{"Apples", "3"})
+	table.Append([]string{"Pears", "4"})
+	table.Footer([]string{"Total", "7"})
+	if err := table.Render(); err != nil {
+		t.Fatalf("Render failed: %v", err)
+	}
+
+	expected := `
+	┌────────┬───┐
+	│ Apples │ 3 │
+	│ Pears  │ 4 │
+	├────────┼───┤
+	│  Total │ 7 │
+	└────────┴───┘
+`
+	if !visualCheck(t, "TopBorderWithFooterAndNoHeader", buf.String(), expected) {
+		t.Error(table.Debug())
+	}
+}
+
+// Regression Test
+// The top border must have a junction where a merged header cell ends.
+func TestTopBorderWithMergedHeader(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf, tablewriter.WithHeaderMergeMode(tw.MergeHorizontal))
+	table.Header([]string{"ID", "Name", "Name", "Age"})
+	table.Append([]string{"1", "Ann", "Lee", "31"})
+	if err := table.Render(); err != nil {
+		t.Fatalf("Render failed: %v", err)
+	}
+
+	expected := `
+	┌────┬─────────────┬─────┐
+	│ ID │    NAME     │ AGE │
+	├────┼──────┬──────┼─────┤
+	│ 1  │ Ann  │ Lee  │ 31  │
+	└────┴──────┴──────┴─────┘
+`
+	if !visualCheck(t, "TopBorderWithMergedHeader", buf.String(), expected) {
+		t.Error(table.Debug())
+	}
+}

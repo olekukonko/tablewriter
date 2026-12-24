@@ -118,7 +118,8 @@ func (s Slicer[T]) Map(fn func(T) T) Slicer[T] {
 
 // Prepend adds elements to the beginning of the slice and returns the new slice.
 func (s Slicer[T]) Prepend(elements ...T) Slicer[T] {
-	return append(elements, s...)
+	// The caller may have passed a prefix of a larger slice.
+	return append(slices.Clip(elements), s...)
 }
 
 // SlicerToMapper converts a Slicer of KeyValuePair to a Mapper.
