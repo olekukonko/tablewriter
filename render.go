@@ -665,6 +665,10 @@ func (t *Table) renderFooter(ctx *renderContext, mctx *mergeContext) error {
 	// Declare paddingLineContentForContext with a default value
 	paddingLineContentForContext := make([]string, ctx.numCols)
 
+	if !hasContentAbove {
+		t.renderFooterOnlyTopBorder(ctx, mctx)
+	}
+
 	if hasContentAbove && cfg.Settings.Lines.ShowFooterLine.Enabled() && !hasTopPadding && len(ctx.footerLines) > 0 {
 		ctx.logger.Debugf("Rendering footer separator line")
 		var lastLineAboveCtx *helperContext
@@ -1149,6 +1153,36 @@ func (t *Table) renderRow(ctx *renderContext, mctx *mergeContext) error {
 
 	}
 	return nil
+}
+
+// renderFooterOnlyTopBorder draws the top border of a table that has a footer
+// but neither a header nor rows, which would otherwise start without one.
+func (t *Table) renderFooterOnlyTopBorder(ctx *renderContext, mctx *mergeContext) {
+	cfg := ctx.cfg
+	if !cfg.Borders.Top.Enabled() || !cfg.Settings.Lines.ShowTop.Enabled() {
+		return
+	}
+	ctx.logger.Debug("Rendering table top border (footer only table)")
+	nextCells := make(map[int]tw.CellContext)
+	if len(ctx.footerLines) > 0 {
+		for j, cell := range padLine(ctx.footerLines[0], ctx.numCols) {
+			mergeState := tw.MergeState{}
+			if mctx.footerMerges != nil {
+				mergeState = mctx.footerMerges[j]
+			}
+			nextCells[j] = tw.CellContext{Data: cell, Merge: mergeState, Width: ctx.widths[tw.Footer].Get(j)}
+		}
+	}
+	ctx.renderer.Line(tw.Formatting{
+		Row: tw.RowContext{
+			Widths:   ctx.widths[tw.Footer],
+			Next:     nextCells,
+			Position: tw.Footer,
+			Location: tw.LocationFirst,
+		},
+		Level:    tw.LevelHeader,
+		IsSubRow: false,
+	})
 }
 
 func (t *Table) renderRowsTopBorder(ctx *renderContext, mctx *mergeContext) {

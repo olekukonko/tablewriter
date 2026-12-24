@@ -508,3 +508,63 @@ func TestMultiCharacterPaddingKeepsAlignedContent(t *testing.T) {
 		t.Error(table.Debug())
 	}
 }
+
+// Regression Test
+// A table with only a footer must keep its top border.
+func TestTopBorderWithFooterOnly(t *testing.T) {
+	t.Run("plain", func(t *testing.T) {
+		var buf bytes.Buffer
+		table := tablewriter.NewTable(&buf)
+		table.Footer([]string{"Total", "7"})
+		if err := table.Render(); err != nil {
+			t.Fatalf("Render failed: %v", err)
+		}
+
+		expected := `
+	┌───────┬───┐
+	│ Total │ 7 │
+	└───────┴───┘
+`
+		if !visualCheck(t, "TopBorderWithFooterOnly", buf.String(), expected) {
+			t.Error(table.Debug())
+		}
+	})
+
+	t.Run("multi-line footer", func(t *testing.T) {
+		var buf bytes.Buffer
+		table := tablewriter.NewTable(&buf)
+		table.Footer([]string{"Total\nitems", "7"})
+		if err := table.Render(); err != nil {
+			t.Fatalf("Render failed: %v", err)
+		}
+
+		expected := `
+	┌───────┬───┐
+	│ Total │ 7 │
+	│ items │   │
+	└───────┴───┘
+`
+		if !visualCheck(t, "TopBorderWithMultiLineFooterOnly", buf.String(), expected) {
+			t.Error(table.Debug())
+		}
+	})
+
+	t.Run("top border disabled", func(t *testing.T) {
+		var buf bytes.Buffer
+		table := tablewriter.NewTable(&buf, tablewriter.WithRendition(tw.Rendition{
+			Borders: tw.Border{Top: tw.Off},
+		}))
+		table.Footer([]string{"Total", "7"})
+		if err := table.Render(); err != nil {
+			t.Fatalf("Render failed: %v", err)
+		}
+
+		expected := `
+	│ Total │ 7 │
+	└───────┴───┘
+`
+		if !visualCheck(t, "TopBorderDisabledWithFooterOnly", buf.String(), expected) {
+			t.Error(table.Debug())
+		}
+	})
+}
