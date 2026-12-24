@@ -49,6 +49,7 @@ func decodeJSONValue(decoder *json.Decoder) (any, error) {
 	switch delim {
 	case '{':
 		object := make(jsonObject, 0)
+		positions := make(map[string]int)
 		for decoder.More() {
 			keyToken, err := decoder.Token()
 			if err != nil {
@@ -62,6 +63,11 @@ func decodeJSONValue(decoder *json.Decoder) (any, error) {
 			if err != nil {
 				return nil, err
 			}
+			if i, exists := positions[key]; exists {
+				object[i].value = value
+				continue
+			}
+			positions[key] = len(object)
 			object = append(object, jsonField{key: key, value: value})
 		}
 		if _, err := decoder.Token(); err != nil {
