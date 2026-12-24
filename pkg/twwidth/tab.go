@@ -179,7 +179,7 @@ func parseEditorConfig(path string) int {
 
 	scanner := bufio.NewScanner(f)
 	inMatch := false
-	globalWidth := 0
+	indentWidth := 0
 
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
@@ -201,7 +201,7 @@ func parseEditorConfig(path string) int {
 			continue
 		}
 
-		if !inMatch && globalWidth == 0 {
+		if !inMatch {
 			continue
 		}
 
@@ -215,29 +215,21 @@ func parseEditorConfig(path string) int {
 		switch key {
 		case "tab_width":
 			if w, err := strconv.Atoi(val); err == nil && w > 0 {
-				if inMatch {
-					return clamp(w)
-				}
-				if globalWidth == 0 {
-					globalWidth = w
-				}
+				return clamp(w)
 			}
 		case "indent_size":
 			if val == "tab" {
 				continue
 			}
 			if w, err := strconv.Atoi(val); err == nil && w > 0 {
-				if inMatch {
-					return clamp(w)
-				}
-				if globalWidth == 0 {
-					globalWidth = w
+				if indentWidth == 0 {
+					indentWidth = clamp(w)
 				}
 			}
 		}
 	}
 
-	return globalWidth
+	return indentWidth
 }
 
 // projectHeuristic returns 4 for known project types.
