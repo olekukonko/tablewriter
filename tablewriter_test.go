@@ -883,6 +883,26 @@ func TestSetTwColumnAlignmentUnknownPositionIsNoop(t *testing.T) {
 
 // TestCallStringerConcurrent tests the convertToStringer function under concurrent access.
 // It verifies thread-safety of the stringer cache with multiple goroutines.
+func TestAppendReusedStringerBuffer(t *testing.T) {
+	var buf bytes.Buffer
+	row := make([]string, 1)
+	table := NewTable(&buf, WithStringer(func(n int) []string {
+		row[0] = fmt.Sprintf("item%d", n)
+		return row
+	}))
+	for _, n := range []int{1, 2} {
+		if err := table.Append(n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := table.Render(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(buf.String(), "item1") || !strings.Contains(buf.String(), "item2") {
+		t.Fatalf("expected both items, got %q", buf.String())
+	}
+}
+
 func TestStringerCacheOnlyWithStringer(t *testing.T) {
 	table := NewTable(&bytes.Buffer{})
 	if table.stringerCache != nil {
