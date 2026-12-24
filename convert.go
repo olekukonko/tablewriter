@@ -376,7 +376,7 @@ func (t *Table) convertToStringer(input any) ([]string, error) {
 		if cachedFunc, ok := t.stringerCache.Get(inputType); ok {
 			t.logger.Debugf("convertToStringer: Cache hit for type %v", inputType)
 			// We can proceed to call it immediately because it's already been validated/cached
-			results := cachedFunc.Call([]reflect.Value{reflect.ValueOf(input)})
+			results := callStringer(cachedFunc, []reflect.Value{reflect.ValueOf(input)})
 			if len(results) == 1 && results[0].Type() == reflect.TypeOf([]string{}) {
 				return results[0].Interface().([]string), nil
 			}
@@ -425,7 +425,7 @@ func (t *Table) convertToStringer(input any) ([]string, error) {
 		callArgs = []reflect.Value{reflect.ValueOf(input)}
 	}
 
-	resultValues := stringerFuncVal.Call(callArgs)
+	resultValues := callStringer(stringerFuncVal, callArgs)
 
 	// Add to cache if enabled (not nil) and input type is valid
 	if t.stringerCache != nil && inputType != nil {
@@ -433,6 +433,13 @@ func (t *Table) convertToStringer(input any) ([]string, error) {
 	}
 
 	return resultValues[0].Interface().([]string), nil
+}
+
+func callStringer(fn reflect.Value, args []reflect.Value) []reflect.Value {
+	if fn.Type().IsVariadic() {
+		return fn.CallSlice(args)
+	}
+	return fn.Call(args)
 }
 
 // isNilValue reports whether v is nil or a nil pointer. Calling Format or
