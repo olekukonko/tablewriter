@@ -46,6 +46,7 @@ type Table struct {
 	streamOutput            *renderOutput                 // Tracks destination write errors during streaming
 	streamWidths            tw.Mapper[int, int]           // Fixed column widths for streaming mode, calculated once
 	streamFooterLines       [][]string                    // Processed footer lines for streaming, stored until Close().
+	streamFooterCounts      []int                         // Lines each footer cell has before it is filled up to the footer height
 	streamFooterMerges      map[int]tw.MergeState         // Horizontal merge states for streaming footer, stored until Close().
 	headerRendered          bool                          // Tracks if header has been rendered in streaming mode
 	firstRowRendered        bool                          // Tracks if the first data row has been rendered in streaming mode
@@ -484,6 +485,7 @@ func (t *Table) Reset() {
 
 	t.streamWidths = tw.NewMapper[int, int]()
 	t.streamFooterLines = nil
+	t.streamFooterCounts = nil
 	t.streamFooterMerges = nil
 	t.headerRendered = false
 	t.firstRowRendered = false

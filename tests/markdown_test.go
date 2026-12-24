@@ -665,6 +665,86 @@ func TestMarkdownMultiLineBlankLines(t *testing.T) {
 	}
 }
 
+// TestMarkdownMultiLineFooter verifies that every line of a multi-line footer is written on
+// one Markdown line, with blank lines kept as <br>, and that vertical padding adds no rows.
+func TestMarkdownMultiLineFooter(t *testing.T) {
+	padded := tw.CellPadding{Global: tw.Padding{Left: tw.Space, Right: tw.Space, Top: "-", Bottom: "-"}}
+	tests := []struct {
+		name     string
+		opts     []tablewriter.Option
+		footer   []string
+		expected string
+	}{
+		{name: "line break", footer: []string{"Total\n(with tax)", "5"}, expected: "| Total (with tax) | 5 |"},
+		{name: "second cell", footer: []string{"Total", "5\n6\n7"}, expected: "| Total | 5 6 7 |"},
+		{name: "blank line", footer: []string{"one\n\ntwo", "5"}, expected: "| one<br><br>two | 5 |"},
+		{
+			name:     "wrapped",
+			opts:     []tablewriter.Option{tablewriter.WithFooterMaxWidth(12)},
+			footer:   []string{"Total with all taxes", "5"},
+			expected: "| Total with all taxes | 5 |",
+		},
+		{
+			name:     "table width limit",
+			opts:     []tablewriter.Option{tablewriter.WithMaxWidth(24)},
+			footer:   []string{"Total with all taxes", "5"},
+			expected: "| Total with all taxes | 5 |",
+		},
+		{
+			name:     "vertical padding",
+			opts:     []tablewriter.Option{tablewriter.WithConfig(tablewriter.Config{Footer: tw.CellConfig{Padding: padded}})},
+			footer:   []string{"Total\n(with tax)", "5"},
+			expected: "| Total (with tax) | 5 |",
+		},
+		{
+			name: "text moved by a merge",
+			opts: []tablewriter.Option{
+				tablewriter.WithFooterMergeMode(tw.MergeHorizontal),
+				tablewriter.WithFooterAutoWrap(tw.WrapBreak),
+				tablewriter.WithMaxWidth(40),
+			},
+			footer:   []string{"", "Total"},
+			expected: "| Total |",
+		},
+	}
+	for _, tt := range tests {
+		for _, streaming := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/streaming=%v", tt.name, streaming), func(t *testing.T) {
+				var buf bytes.Buffer
+				opts := append([]tablewriter.Option{
+					tablewriter.WithRenderer(renderer.NewMarkdown()),
+					tablewriter.WithStreaming(tw.StreamConfig{Enable: streaming}),
+				}, tt.opts...)
+				table := tablewriter.NewTable(&buf, opts...)
+				if streaming {
+					if err := table.Start(); err != nil {
+						t.Fatal(err)
+					}
+				}
+				table.Header([]string{"Item", "Price"})
+				if err := table.Append([]string{"Milk", "2"}); err != nil {
+					t.Fatal(err)
+				}
+				table.Footer(tt.footer)
+				finish := table.Render
+				if streaming {
+					finish = table.Close
+				}
+				if err := finish(); err != nil {
+					t.Fatal(err)
+				}
+				lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
+				if len(lines) != 4 {
+					t.Fatalf("got %d lines, want header, separator, row and footer:\n%s", len(lines), buf.String())
+				}
+				if got := strings.Join(strings.Fields(lines[3]), " "); got != tt.expected {
+					t.Errorf("got %q, want %q", got, tt.expected)
+				}
+			})
+		}
+	}
+}
+
 func TestMarkdownNoBorders(t *testing.T) {
 	var buf bytes.Buffer
 	table := tablewriter.NewTable(&buf,

@@ -25,7 +25,7 @@ type Markdown struct {
 	pendingHeader    []string
 	pendingSeparator bool
 	pendingSepCtx    tw.Formatting
-	// Lines of the current body row, written as one line once the row ends
+	// Lines of the current body or footer row, written as one line once the row ends
 	pendingRow    [][]string
 	pendingRowCtx tw.Formatting
 }
@@ -80,23 +80,13 @@ func (m *Markdown) EscapeContent(content string) string {
 	return escapePipes(content)
 }
 
-// Footer renders the Markdown table footer.
+// Footer collects the Markdown table footer, which is written as one more table row.
 func (m *Markdown) Footer(footers [][]string, ctx tw.Formatting) {
-	m.resolveBodyAlignment(ctx)
-	m.flushRow()
-
-	// Render deferred separator if still pending (no rows to trigger it)
-	if m.pendingSeparator && m.bodyResolved {
-		m.renderDeferredHeader()
-	}
-
 	if len(footers) == 0 || len(footers[0]) == 0 {
 		m.logger.Debug("Footer: No footers to render")
 		return
 	}
-	m.logger.Debugf("Rendering footer with %d lines, widths=%v, previous=%v, current=%v, next=%v",
-		len(footers), ctx.Row.Widths, ctx.Row.Previous, ctx.Row.Current, ctx.Row.Next)
-	m.renderMarkdownLine(footers[0], ctx, false)
+	m.collectRow(footers[0], ctx)
 }
 
 // Header collects the Markdown table header. A Markdown header is a single line, so the
@@ -142,10 +132,15 @@ func (m *Markdown) Reset() {
 	m.logger.Info("Reset: Cleared alignment caches")
 }
 
-// Row collects a Markdown table data row. A Markdown row is a single line, so the lines
-// of a multi-line row are joined and written when the next row starts or the table ends.
-// First row triggers deferred separator if pending.
+// Row collects a Markdown table data row.
 func (m *Markdown) Row(row []string, ctx tw.Formatting) {
+	m.collectRow(row, ctx)
+}
+
+// collectRow collects one line of a body or footer row. A Markdown row is a single line, so
+// the lines of a multi-line row are joined and written when the next row starts or the table ends.
+// First row triggers deferred separator if pending.
+func (m *Markdown) collectRow(row []string, ctx tw.Formatting) {
 	m.resolveBodyAlignment(ctx)
 	if isFillerLine(ctx) {
 		return
@@ -165,7 +160,7 @@ func (m *Markdown) Row(row []string, ctx tw.Formatting) {
 	m.pendingRowCtx = ctx
 }
 
-// flushRow writes the collected data row.
+// flushRow writes the collected row.
 func (m *Markdown) flushRow() {
 	if m.pendingRow == nil {
 		return
