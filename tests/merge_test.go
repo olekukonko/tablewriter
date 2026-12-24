@@ -3,6 +3,8 @@ package tests
 import (
 	"bytes"
 	"fmt"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/olekukonko/tablewriter"
@@ -1077,5 +1079,91 @@ func TestVerticalMergeLines(t *testing.T) {
 
 	if !visualCheck(t, "VerticalMergeLines", buf.String(), expected) {
 		t.Error(table.Debug())
+	}
+}
+
+// TestFooterLeadMergeMultiLine verifies that a footer cell merged with the empty cells
+// before it keeps all of its lines.
+func TestFooterLeadMergeMultiLine(t *testing.T) {
+	tests := []struct {
+		name     string
+		opts     []tablewriter.Option
+		footer   []string
+		expected []string
+	}{
+		{
+			name:     "line break",
+			footer:   []string{"", "Total\ntax", "5"},
+			expected: []string{"│ Total │ 5 │", "│ tax │ │"},
+		},
+		{
+			name:     "all columns",
+			footer:   []string{"", "", "5\n6"},
+			expected: []string{"│ 5 │", "│ 6 │"},
+		},
+		{
+			name:     "wrapped",
+			opts:     []tablewriter.Option{tablewriter.WithFooterMaxWidth(12)},
+			footer:   []string{"", "Total with taxes", "5"},
+			expected: []string{"│ Total with │ 5 │", "│ taxes │ │"},
+		},
+		{
+			name:     "first line empty",
+			opts:     []tablewriter.Option{tablewriter.WithTrimSpace(tw.Off)},
+			footer:   []string{"\nnote", "Total", "5"},
+			expected: []string{"│ │ Total │ 5 │", "│ note │ │ │"},
+		},
+		{
+			name:     "placeholder",
+			footer:   []string{"", "-", "5\n6"},
+			expected: []string{"│ │ - │ 5 │", "│ │ │ 6 │"},
+		},
+		{
+			name:     "dash with more text",
+			footer:   []string{"", "-\nunpaid", "5"},
+			expected: []string{"│ - │ 5 │", "│ unpaid │ │"},
+		},
+	}
+	for _, tt := range tests {
+		for _, streaming := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/streaming=%v", tt.name, streaming), func(t *testing.T) {
+				widths := tw.NewMapper[int, int]()
+				for col := 0; col < 3; col++ {
+					widths.Set(col, 12)
+				}
+				var buf bytes.Buffer
+				table := tablewriter.NewTable(&buf, append([]tablewriter.Option{
+					tablewriter.WithFooterMergeMode(tw.MergeHorizontal),
+					tablewriter.WithColumnWidths(widths),
+					tablewriter.WithStreaming(tw.StreamConfig{Enable: streaming}),
+				}, tt.opts...)...)
+				if streaming {
+					if err := table.Start(); err != nil {
+						t.Fatal(err)
+					}
+				}
+				table.Header([]string{"Item", "Qty", "Price"})
+				if err := table.Append([]string{"Milk", "2", "3"}); err != nil {
+					t.Fatal(err)
+				}
+				table.Footer(tt.footer)
+				finish := table.Render
+				if streaming {
+					finish = table.Close
+				}
+				if err := finish(); err != nil {
+					t.Fatal(err)
+				}
+				// The footer lines are between the last separator and the bottom border
+				lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
+				var got []string
+				for _, line := range lines[5 : len(lines)-1] {
+					got = append(got, strings.Join(strings.Fields(line), " "))
+				}
+				if !slices.Equal(got, tt.expected) {
+					t.Errorf("got %q, want %q\n%s", got, tt.expected, buf.String())
+				}
+			})
+		}
 	}
 }
