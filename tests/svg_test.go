@@ -749,3 +749,30 @@ func TestSVGAllRowsHorizontalMerge(t *testing.T) {
 		t.Fatalf("row right edges differ: row1=%.2f, row2=%.2f", row1End, row2End)
 	}
 }
+
+// TestSVGMaxWidth verifies that a table width limit wraps the text of an SVG table.
+func TestSVGMaxWidth(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf,
+		tablewriter.WithRenderer(renderer.NewSVG()),
+		tablewriter.WithMaxWidth(25),
+	)
+	table.Header([]string{"Item", "Note"})
+	if err := table.Append([]string{"Milk", "a long note that has to wrap"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := table.Render(); err != nil {
+		t.Fatal(err)
+	}
+
+	var svg struct {
+		Text []string `xml:"text"`
+	}
+	if err := xml.Unmarshal(buf.Bytes(), &svg); err != nil {
+		t.Fatalf("invalid SVG XML: %v\n%s", err, buf.String())
+	}
+	want := []string{"ITEM", "NOTE", "Milk", "a long note that", "", "has to wrap"}
+	if !slices.Equal(svg.Text, want) {
+		t.Errorf("rendered text = %q, want %q", svg.Text, want)
+	}
+}

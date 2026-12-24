@@ -290,6 +290,7 @@ func (s *SVG) Close() error {
 func (s *SVG) Config() tw.Rendition {
 	return tw.Rendition{
 		Borders:   tw.Border{Left: tw.On, Right: tw.On, Top: tw.On, Bottom: tw.On},
+		Symbols:   tw.NewSymbols(tw.StyleNone),
 		Settings:  tw.Settings{},
 		Streaming: false,
 	}
