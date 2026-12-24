@@ -564,6 +564,21 @@ func controlStringEndAt(s string, i int, next []int) (int, bool) {
 	return j + 2, true
 }
 
+// stringTerminators builds the terminator table only when a control string
+// actually needs it, so inputs with ordinary escape sequences avoid the
+// allocation.
+type stringTerminators struct {
+	s    string
+	next []int
+}
+
+func (t *stringTerminators) endAt(i int) (int, bool) {
+	if t.next == nil {
+		t.next = nextStringTerminator(t.s)
+	}
+	return controlStringEndAt(t.s, i, t.next)
+}
+
 // stripDanglingOpeners removes an escape introducer that never receives its
 // terminator, keeping the bytes after it. An introducer that reaches the output
 // would make a terminal consume whatever is printed next, so it is dropped in
@@ -579,7 +594,7 @@ func stripDanglingOpeners(s string) string {
 	if strings.IndexByte(s, '\x1b') == -1 {
 		return s
 	}
-	next := nextStringTerminator(s)
+	terms := stringTerminators{s: s}
 	out := make([]byte, 0, len(s))
 	for i := 0; i < len(s); {
 		if s[i] != '\x1b' {
@@ -590,7 +605,7 @@ func stripDanglingOpeners(s string) string {
 		// A control string closed by ST is a sequence and is kept whole, an
 		// embedded ESC included.
 		if i+1 < len(s) && strings.IndexByte("PX^_", s[i+1]) >= 0 {
-			if end, ok := controlStringEndAt(s, i+1, next); ok {
+			if end, ok := terms.endAt(i + 1); ok {
 				out = append(out, s[i:end]...)
 				i = end
 				continue
@@ -599,7 +614,7 @@ func stripDanglingOpeners(s string) string {
 			// which is where the next introducer of a chain is met and dropped
 			// in the same pass.
 			i += 2
-			i = unwindExposedIntroducer(s, i, next, &out)
+			i = unwindExposedIntroducer(s, i, &terms, &out)
 			continue
 		}
 		// An introducer followed by intermediates is dangling only when no
@@ -624,9 +639,9 @@ func stripDanglingOpeners(s string) string {
 // closes it, and otherwise it goes too - which is how a chain such as
 // "ESC ESC P P" reduces to nothing. Each turn pops one kept byte and consumes
 // one input byte, so the whole unwind stays linear.
-func unwindExposedIntroducer(s string, i int, next []int, out *[]byte) int {
+func unwindExposedIntroducer(s string, i int, terms *stringTerminators, out *[]byte) int {
 	for i < len(s) && len(*out) > 0 && (*out)[len(*out)-1] == '\x1b' && strings.IndexByte("PX^_", s[i]) >= 0 {
-		if end, ok := controlStringEndAt(s, i, next); ok {
+		if end, ok := terms.endAt(i); ok {
 			*out = append(*out, s[i:end]...)
 			return end
 		}

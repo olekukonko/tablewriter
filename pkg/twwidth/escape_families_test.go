@@ -415,3 +415,15 @@ func TestDanglingOpenersAreCleanedInOnePass(t *testing.T) {
 		t.Fatalf("Width of %d ESC bytes = %d, want 0", n, got)
 	}
 }
+
+// Ordinary CSI sequences have no string terminator to look up, so cleaning
+// them must not allocate the O(len(s)) terminator table.
+func TestStripDanglingOpenersSkipsTerminatorTableForOrdinaryEscapes(t *testing.T) {
+	in := strings.Repeat("\x1b[31mtext\x1b[0m", 16)
+	allocs := testing.AllocsPerRun(100, func() {
+		_ = stripDanglingOpeners(in)
+	})
+	if allocs > 2 {
+		t.Fatalf("stripDanglingOpeners allocated %.0f times for ordinary escapes, want at most 2", allocs)
+	}
+}
