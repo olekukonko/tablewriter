@@ -83,12 +83,7 @@ func NewMapperWithKeys[K comparable, V any](keys ...K) Mapper[K, V] {
 }
 
 func (m Mapper[K, V]) Clear() {
-	if m == nil {
-		return
-	}
-	for k := range m {
-		delete(m, k)
-	}
+	clear(m)
 }
 
 // Clone returns a shallow copy of the Mapper.
