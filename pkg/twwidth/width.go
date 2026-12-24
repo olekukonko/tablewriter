@@ -134,7 +134,12 @@ func IsEastAsian() bool {
 //
 //	twdw.SetEastAsian(true) // Enable East Asian width handling
 func SetEastAsian(enable bool) {
-	SetOptions(Options{EastAsianWidth: enable})
+	mu.Lock()
+	defer mu.Unlock()
+	if globalOptions.EastAsianWidth != enable {
+		globalOptions.EastAsianWidth = enable
+		widthCache.Purge()
+	}
 }
 
 // SetForceNarrow to preserve the new flag, or create a new setter
