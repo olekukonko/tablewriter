@@ -3,8 +3,6 @@ package tests
 import (
 	"bytes"
 	"fmt"
-	"slices"
-	"strings"
 	"testing"
 
 	"github.com/olekukonko/tablewriter"
@@ -1089,39 +1087,93 @@ func TestFooterLeadMergeMultiLine(t *testing.T) {
 		name     string
 		opts     []tablewriter.Option
 		footer   []string
-		expected []string
+		expected string
 	}{
 		{
-			name:     "line break",
-			footer:   []string{"", "Total\ntax", "5"},
-			expected: []string{"│ Total │ 5 │", "│ tax │ │"},
+			name:   "line break",
+			footer: []string{"", "Total\ntax", "5"},
+			expected: `
+┌────────────┬────────────┬────────────┐
+│    ITEM    │    QTY     │   PRICE    │
+├────────────┼────────────┼────────────┤
+│ Milk       │ 2          │ 3          │
+├────────────┴────────────┼────────────┤
+│                   Total │          5 │
+│                     tax │            │
+└─────────────────────────┴────────────┘
+`,
 		},
 		{
-			name:     "all columns",
-			footer:   []string{"", "", "5\n6"},
-			expected: []string{"│ 5 │", "│ 6 │"},
+			name:   "all columns",
+			footer: []string{"", "", "5\n6"},
+			expected: `
+┌────────────┬────────────┬────────────┐
+│    ITEM    │    QTY     │   PRICE    │
+├────────────┼────────────┼────────────┤
+│ Milk       │ 2          │ 3          │
+├────────────┴────────────┴────────────┤
+│                                    5 │
+│                                    6 │
+└──────────────────────────────────────┘
+`,
 		},
 		{
-			name:     "wrapped",
-			opts:     []tablewriter.Option{tablewriter.WithFooterMaxWidth(12)},
-			footer:   []string{"", "Total with taxes", "5"},
-			expected: []string{"│ Total with │ 5 │", "│ taxes │ │"},
+			name:   "wrapped",
+			opts:   []tablewriter.Option{tablewriter.WithFooterMaxWidth(12)},
+			footer: []string{"", "Total with taxes", "5"},
+			expected: `
+┌────────────┬────────────┬────────────┐
+│    ITEM    │    QTY     │   PRICE    │
+├────────────┼────────────┼────────────┤
+│ Milk       │ 2          │ 3          │
+├────────────┴────────────┼────────────┤
+│              Total with │          5 │
+│                   taxes │            │
+└─────────────────────────┴────────────┘
+`,
 		},
 		{
-			name:     "first line empty",
-			opts:     []tablewriter.Option{tablewriter.WithTrimSpace(tw.Off)},
-			footer:   []string{"\nnote", "Total", "5"},
-			expected: []string{"│ │ Total │ 5 │", "│ note │ │ │"},
+			name:   "first line empty",
+			opts:   []tablewriter.Option{tablewriter.WithTrimSpace(tw.Off)},
+			footer: []string{"\nnote", "Total", "5"},
+			expected: `
+┌────────────┬────────────┬────────────┐
+│    ITEM    │    QTY     │   PRICE    │
+├────────────┼────────────┼────────────┤
+│ Milk       │ 2          │ 3          │
+├────────────┼────────────┼────────────┤
+│            │      Total │          5 │
+│       note │            │            │
+└────────────┴────────────┴────────────┘
+`,
 		},
 		{
-			name:     "placeholder",
-			footer:   []string{"", "-", "5\n6"},
-			expected: []string{"│ │ - │ 5 │", "│ │ │ 6 │"},
+			name:   "placeholder",
+			footer: []string{"", "-", "5\n6"},
+			expected: `
+┌────────────┬────────────┬────────────┐
+│    ITEM    │    QTY     │   PRICE    │
+├────────────┼────────────┼────────────┤
+│ Milk       │ 2          │ 3          │
+├────────────┼────────────┼────────────┤
+│            │          - │          5 │
+│            │            │          6 │
+└────────────┴────────────┴────────────┘
+`,
 		},
 		{
-			name:     "dash with more text",
-			footer:   []string{"", "-\nunpaid", "5"},
-			expected: []string{"│ - │ 5 │", "│ unpaid │ │"},
+			name:   "dash with more text",
+			footer: []string{"", "-\nunpaid", "5"},
+			expected: `
+┌────────────┬────────────┬────────────┐
+│    ITEM    │    QTY     │   PRICE    │
+├────────────┼────────────┼────────────┤
+│ Milk       │ 2          │ 3          │
+├────────────┴────────────┼────────────┤
+│                       - │          5 │
+│                  unpaid │            │
+└─────────────────────────┴────────────┘
+`,
 		},
 	}
 	for _, tt := range tests {
@@ -1154,14 +1206,8 @@ func TestFooterLeadMergeMultiLine(t *testing.T) {
 				if err := finish(); err != nil {
 					t.Fatal(err)
 				}
-				// The footer lines are between the last separator and the bottom border
-				lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
-				var got []string
-				for _, line := range lines[5 : len(lines)-1] {
-					got = append(got, strings.Join(strings.Fields(line), " "))
-				}
-				if !slices.Equal(got, tt.expected) {
-					t.Errorf("got %q, want %q\n%s", got, tt.expected, buf.String())
+				if !visualCheck(t, t.Name(), buf.String(), tt.expected) {
+					t.Error(table.Debug())
 				}
 			})
 		}
