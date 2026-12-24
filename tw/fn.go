@@ -79,7 +79,12 @@ func Or(cond bool, valid, inValid string) string {
 func Pad(s, padChar string, totalWidth int, alignment Align) string {
 	sDisplayWidth := twwidth.Width(s)
 	if sDisplayWidth > totalWidth {
-		return twwidth.Truncate(s, totalWidth) // Only truncate if necessary
+		s = twwidth.Truncate(s, totalWidth) // Only truncate if necessary
+		// A wide character that does not fit in the last cell is dropped
+		// whole, which leaves the result one cell short: pad that cell.
+		if twwidth.Width(s) >= totalWidth {
+			return s
+		}
 	}
 	switch alignment {
 	case AlignLeft:
