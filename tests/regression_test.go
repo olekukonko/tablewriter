@@ -432,3 +432,28 @@ func TestWrapTruncateFillsColumnMaxWidth(t *testing.T) {
 `
 	visualCheck(t, "WrapTruncateFillsColumnMaxWidth", buf.String(), expected)
 }
+
+// Regression Test
+// A table with rows and a footer but no header must keep its top border.
+func TestTopBorderWithFooterAndNoHeader(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf)
+	table.Append([]string{"Apples", "3"})
+	table.Append([]string{"Pears", "4"})
+	table.Footer([]string{"Total", "7"})
+	if err := table.Render(); err != nil {
+		t.Fatalf("Render failed: %v", err)
+	}
+
+	expected := `
+	┌────────┬───┐
+	│ Apples │ 3 │
+	│ Pears  │ 4 │
+	├────────┼───┤
+	│  Total │ 7 │
+	└────────┴───┘
+`
+	if !visualCheck(t, "TopBorderWithFooterAndNoHeader", buf.String(), expected) {
+		t.Error(table.Debug())
+	}
+}
