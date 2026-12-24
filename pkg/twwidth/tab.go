@@ -53,6 +53,13 @@ func (t *Tabinal) SetWidth(w int) {
 	t.mu.Lock()
 	t.width = w
 	t.mu.Unlock()
+
+	// The singleton can also be updated directly through TabInstance.
+	if t == TabInstance() {
+		mu.Lock()
+		widthCache.Purge()
+		mu.Unlock()
+	}
 }
 
 // Size returns the current tab width, default if unset.
@@ -111,9 +118,6 @@ func IsTab(r rune) bool {
 // SetTabWidth sets the global tab width.
 func SetTabWidth(w int) {
 	TabInstance().SetWidth(w)
-	mu.Lock()
-	defer mu.Unlock()
-	widthCache.Purge() // Clear cache because widths might change
 }
 
 // TabInstance returns the singleton Tabinal.
