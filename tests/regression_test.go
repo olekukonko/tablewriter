@@ -480,3 +480,31 @@ func TestTopBorderWithMergedHeader(t *testing.T) {
 		t.Error(table.Debug())
 	}
 }
+
+// Regression Test
+// A padding string wider than one cell must not push aligned text out of the cell.
+func TestMultiCharacterPaddingKeepsAlignedContent(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf,
+		tablewriter.WithPadding(tw.Padding{Left: "..", Right: ".."}),
+		tablewriter.WithRowAlignment(tw.AlignRight),
+	)
+	table.Append([]string{"Apples", "3000"})
+	table.Append([]string{"Fig", "26"})
+	table.Footer([]string{"Total", "3026"})
+	if err := table.Render(); err != nil {
+		t.Fatalf("Render failed: %v", err)
+	}
+
+	expected := `
+	┌──────────┬────────┐
+	│..Apples..│..3000..│
+	│.....Fig..│....26..│
+	├──────────┼────────┤
+	│...Total..│..3026..│
+	└──────────┴────────┘
+`
+	if !visualCheck(t, "MultiCharacterPaddingKeepsAlignedContent", buf.String(), expected) {
+		t.Error(table.Debug())
+	}
+}
