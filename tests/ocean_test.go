@@ -82,6 +82,54 @@ func TestOceanHorizontalMergeAcrossThreeColumns(t *testing.T) {
 	})
 }
 
+// Regression Test
+// A merged header must not hide the row cells of the columns it spans.
+func TestOceanMergedHeaderKeepsRowCells(t *testing.T) {
+	tests := []struct {
+		name     string
+		borders  tw.Border
+		expected string
+	}{
+		{
+			name: "borders",
+			expected: `
+	┌────┬─────────────┬─────┐
+	│ ID │    NAME     │ AGE │
+	├────┼──────┬──────┼─────┤
+	│ 1  │ Ann  │ Lee  │ 31  │
+	└────┴──────┴──────┴─────┘
+`,
+		},
+		{
+			name:    "no borders",
+			borders: tw.BorderNone,
+			expected: `
+	 ID │    NAME     │ AGE
+	────┼──────┬──────┼─────
+	 1  │ Ann  │ Lee  │ 31
+`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			table := tablewriter.NewTable(&buf,
+				tablewriter.WithRenderer(renderer.NewOcean()),
+				tablewriter.WithRendition(tw.Rendition{Borders: tt.borders}),
+				tablewriter.WithHeaderMergeMode(tw.MergeHorizontal),
+			)
+			table.Header([]string{"ID", "Name", "Name", "Age"})
+			table.Append([]string{"1", "Ann", "Lee", "31"})
+			if err := table.Render(); err != nil {
+				t.Fatalf("Render failed: %v", err)
+			}
+			if !visualCheck(t, "OceanMergedHeaderKeepsRowCells", buf.String(), tt.expected) {
+				t.Error(table.Debug())
+			}
+		})
+	}
+}
+
 func TestOceanTableDefault(t *testing.T) { // You already have this, keep it
 	var buf bytes.Buffer
 

@@ -322,8 +322,13 @@ func (o *Ocean) tryFinalizeWidths(ctx tw.Formatting) {
 	if o.widthsFinalized {
 		return
 	}
-	if ctx.Row.Widths != nil && ctx.Row.Widths.Len() > 0 {
-		o.fixedWidths = ctx.Row.Widths.Clone()
+	// Row.Widths folds merged columns into one, and these widths serve every row.
+	widths := ctx.NormalizedWidths
+	if widths.Len() == 0 {
+		widths = ctx.Row.Widths
+	}
+	if widths.Len() > 0 {
+		o.fixedWidths = widths.Clone()
 		o.widthsFinalized = true
 		o.logger.Debugf("Widths finalized from context: %v", o.fixedWidths)
 	} else {

@@ -883,7 +883,7 @@ func (t *Table) renderHeader(ctx *renderContext, mctx *mergeContext) error {
 		}
 		f.Line(tw.Formatting{
 			Row: tw.RowContext{
-				Widths:   ctx.widths[tw.Header],
+				Widths:   ctx.widths[tw.Row],
 				Next:     nextCells,
 				Position: tw.Header,
 				Location: tw.LocationFirst,

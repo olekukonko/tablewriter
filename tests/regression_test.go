@@ -457,3 +457,26 @@ func TestTopBorderWithFooterAndNoHeader(t *testing.T) {
 		t.Error(table.Debug())
 	}
 }
+
+// Regression Test
+// The top border must have a junction where a merged header cell ends.
+func TestTopBorderWithMergedHeader(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf, tablewriter.WithHeaderMergeMode(tw.MergeHorizontal))
+	table.Header([]string{"ID", "Name", "Name", "Age"})
+	table.Append([]string{"1", "Ann", "Lee", "31"})
+	if err := table.Render(); err != nil {
+		t.Fatalf("Render failed: %v", err)
+	}
+
+	expected := `
+	┌────┬─────────────┬─────┐
+	│ ID │    NAME     │ AGE │
+	├────┼──────┬──────┼─────┤
+	│ 1  │ Ann  │ Lee  │ 31  │
+	└────┴──────┴──────┴─────┘
+`
+	if !visualCheck(t, "TopBorderWithMergedHeader", buf.String(), expected) {
+		t.Error(table.Debug())
+	}
+}
