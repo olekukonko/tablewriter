@@ -674,27 +674,106 @@ func TestMarkdownMultiLineFooter(t *testing.T) {
 		opts     []tablewriter.Option
 		footer   []string
 		expected string
+		streamed string // the widths are fixed before the footer is known
 	}{
-		{name: "line break", footer: []string{"Total\n(with tax)", "5"}, expected: "| Total (with tax) | 5 |"},
-		{name: "second cell", footer: []string{"Total", "5\n6\n7"}, expected: "| Total | 5 6 7 |"},
-		{name: "blank line", footer: []string{"one\n\ntwo", "5"}, expected: "| one<br><br>two | 5 |"},
 		{
-			name:     "wrapped",
-			opts:     []tablewriter.Option{tablewriter.WithFooterMaxWidth(12)},
-			footer:   []string{"Total with all taxes", "5"},
-			expected: "| Total with all taxes | 5 |",
+			name:   "line break",
+			footer: []string{"Total\n(with tax)", "5"},
+			expected: `
+|    ITEM    | PRICE |
+|:-----------|:------|
+| Milk       | 2     |
+| Total (with tax) | 5     |
+`,
+			streamed: `
+|  ITEM  |  PRICE  |
+|:-------|:--------|
+| Milk   | 2       |
+| Total (with tax) | 5       |
+`,
 		},
 		{
-			name:     "table width limit",
-			opts:     []tablewriter.Option{tablewriter.WithMaxWidth(24)},
-			footer:   []string{"Total with all taxes", "5"},
-			expected: "| Total with all taxes | 5 |",
+			name:   "second cell",
+			footer: []string{"Total", "5\n6\n7"},
+			expected: `
+| ITEM  | PRICE |
+|:------|:------|
+| Milk  | 2     |
+| Total | 5 6 7 |
+`,
+			streamed: `
+|  ITEM  |  PRICE  |
+|:-------|:--------|
+| Milk   | 2       |
+| Total  | 5 6 7   |
+`,
 		},
 		{
-			name:     "vertical padding",
-			opts:     []tablewriter.Option{tablewriter.WithConfig(tablewriter.Config{Footer: tw.CellConfig{Padding: padded}})},
-			footer:   []string{"Total\n(with tax)", "5"},
-			expected: "| Total (with tax) | 5 |",
+			name:   "blank line",
+			footer: []string{"one\n\ntwo", "5"},
+			expected: `
+| ITEM | PRICE |
+|:-----|:------|
+| Milk | 2     |
+| one<br><br>two | 5     |
+`,
+			streamed: `
+|  ITEM  |  PRICE  |
+|:-------|:--------|
+| Milk   | 2       |
+| one<br><br>two | 5       |
+`,
+		},
+		{
+			name:   "wrapped",
+			opts:   []tablewriter.Option{tablewriter.WithFooterMaxWidth(12)},
+			footer: []string{"Total with all taxes", "5"},
+			expected: `
+|    ITEM    | PRICE |
+|:-----------|:------|
+| Milk       | 2     |
+| Total with all taxes | 5     |
+`,
+			streamed: `
+|  ITEM  |  PRICE  |
+|:-------|:--------|
+| Milk   | 2       |
+| Total with all taxes | 5       |
+`,
+		},
+		{
+			name:   "table width limit",
+			opts:   []tablewriter.Option{tablewriter.WithMaxWidth(24)},
+			footer: []string{"Total with all taxes", "5"},
+			expected: `
+|     ITEM     | PRICE |
+|:-------------|:------|
+| Milk         | 2     |
+| Total with all taxes | 5     |
+`,
+			streamed: `
+|  ITEM  |  PRICE  |
+|:-------|:--------|
+| Milk   | 2       |
+| Total with all taxes | 5       |
+`,
+		},
+		{
+			name:   "vertical padding",
+			opts:   []tablewriter.Option{tablewriter.WithConfig(tablewriter.Config{Footer: tw.CellConfig{Padding: padded}})},
+			footer: []string{"Total\n(with tax)", "5"},
+			expected: `
+|    ITEM    | PRICE |
+|:-----------|:------|
+| Milk       | 2     |
+| Total (with tax) | 5     |
+`,
+			streamed: `
+|  ITEM  |  PRICE  |
+|:-------|:--------|
+| Milk   | 2       |
+| Total (with tax) | 5       |
+`,
 		},
 		{
 			name: "text moved by a merge",
@@ -703,8 +782,19 @@ func TestMarkdownMultiLineFooter(t *testing.T) {
 				tablewriter.WithFooterAutoWrap(tw.WrapBreak),
 				tablewriter.WithMaxWidth(40),
 			},
-			footer:   []string{"", "Total"},
-			expected: "| Total |",
+			footer: []string{"", "Total"},
+			expected: `
+| ITEM | PRICE |
+|:-----|:------|
+| Milk | 2     |
+| Total        |
+`,
+			streamed: `
+|  ITEM  |  PRICE  |
+|:-------|:--------|
+| Milk   | 2       |
+| Total            |
+`,
 		},
 	}
 	for _, tt := range tests {
@@ -733,12 +823,12 @@ func TestMarkdownMultiLineFooter(t *testing.T) {
 				if err := finish(); err != nil {
 					t.Fatal(err)
 				}
-				lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
-				if len(lines) != 4 {
-					t.Fatalf("got %d lines, want header, separator, row and footer:\n%s", len(lines), buf.String())
+				expected := tt.expected
+				if streaming {
+					expected = tt.streamed
 				}
-				if got := strings.Join(strings.Fields(lines[3]), " "); got != tt.expected {
-					t.Errorf("got %q, want %q", got, tt.expected)
+				if !visualCheck(t, t.Name(), buf.String(), expected) {
+					t.Error(table.Debug())
 				}
 			})
 		}
