@@ -95,7 +95,9 @@ func (t *Table) convertItemToCells(item any) ([]string, error) {
 		res, err := t.convertToStringer(item)
 		if err == nil {
 			t.logger.Debugf("convertItemToCells: Used custom table stringer for type %T. Produced %d cells: %v", item, len(res), res)
-			return res, nil
+			// A stringer may reuse its buffer on the next call. Keep a
+			// separate row before filters edit it or Append stores it.
+			return slices.Clone(res), nil
 		}
 		t.logger.Warnf("convertItemToCells: Custom table stringer was set but incompatible for type %T: %v. Will attempt other methods.", item, err)
 	}
