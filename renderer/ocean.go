@@ -131,7 +131,9 @@ func (o *Ocean) Line(ctx tw.Formatting) {
 		SeparatorTint: Tint{},
 	})
 
-	sortedColIndices := o.fixedWidths.SortedKeys()
+	// A zero-width column is hidden: it draws no segment, and must not leave
+	// a junction of its own behind either.
+	sortedColIndices := o.visibleColumns()
 
 	if len(sortedColIndices) == 0 {
 		drewEmptyBorders := false
@@ -289,12 +291,12 @@ func (o *Ocean) renderContentLine(ctx tw.Formatting, lineData []string) {
 		separatorWidth:    separatorWidth,
 		newline:           tw.NewLine,
 
+		skipZeroWidthColumns:    true,
 		mergeWidthEveryPosition: true,
 		callbacks: contentLineCallbacks{
 			resolveWidth: func(colIdx, span int, _ tw.CellContext, _ bool) int {
 				return horizontalMergeWidth(o.fixedWidths, colIdx, span, horizontalMergeWidthOptions{
-					separatorWidth:          separatorWidth,
-					separatorAfterZeroWidth: true,
+					separatorWidth: separatorWidth,
 				})
 			},
 			padding: func(cell tw.CellContext, hasCell bool) tw.Padding {
@@ -308,6 +310,18 @@ func (o *Ocean) renderContentLine(ctx tw.Formatting, lineData []string) {
 			},
 		},
 	})
+}
+
+// visibleColumns returns the column indices that have a width, in order.
+func (o *Ocean) visibleColumns() []int {
+	keys := o.fixedWidths.SortedKeys()
+	visible := make([]int, 0, len(keys))
+	for _, k := range keys {
+		if o.fixedWidths.Get(k) > 0 {
+			visible = append(visible, k)
+		}
+	}
+	return visible
 }
 
 func (o *Ocean) resetState() {
