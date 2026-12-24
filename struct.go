@@ -44,13 +44,14 @@ func (t *Table) extractFieldsAndValuesFromStruct(sample interface{}) ([]string, 
 // first field, used to keep embedded structs' per-column config (alignment,
 // width, padding) addressed correctly within the parent's column layout.
 func (t *Table) extractFieldsAndValuesFromStructWithOffset(sample interface{}, colOffset int) ([]string, []string) {
-	return t.extractStructFields(reflect.ValueOf(sample), colOffset, make(map[reflect.Type]bool))
+	return t.extractStructFields(reflect.ValueOf(sample), colOffset, make(map[reflect.Type]bool), true)
 }
 
 // extractHeadersFromStruct is a thin wrapper around the unified extraction
 // function below. It only cares about the header names.
 func (t *Table) extractHeadersFromStruct(sample interface{}) []string {
-	headers, _ := t.extractFieldsAndValuesFromStruct(sample)
+	// Converting an io.Reader field here would consume it before Append.
+	headers, _ := t.extractStructFields(reflect.ValueOf(sample), 0, make(map[reflect.Type]bool), false)
 	return headers
 }
 
@@ -60,7 +61,7 @@ func (t *Table) extractHeadersFromStruct(sample interface{}) []string {
 // embedded struct can be walked: its exported fields are promoted and can be
 // read, even though the embedded value itself cannot be turned into an
 // interface.
-func (t *Table) extractStructFields(v reflect.Value, colOffset int, nilTypes map[reflect.Type]bool) ([]string, []string) {
+func (t *Table) extractStructFields(v reflect.Value, colOffset int, nilTypes map[reflect.Type]bool, readValues bool) ([]string, []string) {
 	if v.Kind() == reflect.Ptr {
 		if v.IsNil() {
 			return nil, nil
@@ -138,7 +139,7 @@ func (t *Table) extractStructFields(v reflect.Value, colOffset int, nilTypes map
 				nilTypes[fieldValue.Type()] = true
 				embedded = reflect.Zero(fieldType)
 			}
-			h, val := t.extractStructFields(embedded, colOffset+len(headers), nilTypes)
+			h, val := t.extractStructFields(embedded, colOffset+len(headers), nilTypes, readValues)
 			if nilEmbedded {
 				delete(nilTypes, fieldValue.Type())
 				for j := range val {
@@ -250,6 +251,9 @@ func (t *Table) extractStructFields(v reflect.Value, colOffset int, nilTypes map
 		}
 
 		headers = append(headers, headerName)
+		if !readValues {
+			continue
+		}
 
 		// Extract value
 		value := ""
