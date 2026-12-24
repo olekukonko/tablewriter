@@ -32,6 +32,20 @@ func TestNewCSVReaderStreaming(t *testing.T) {
 	}
 }
 
+func TestNewCSVReaderInvalidDelimiter(t *testing.T) {
+	for _, delimiter := range []string{"\x00", "\"", "\r", "\n", "\xff", "\ufffd"} {
+		warnings := 0
+		cfg := CSVConfig{
+			Delimiter: delimiter,
+			Warnf:     func(string, ...any) { warnings++ },
+		}
+		row, err := NewCSVReader(strings.NewReader("a,b\n"), cfg).Read()
+		if err != nil || !slices.Equal(row, []string{"a", "b"}) || warnings != 1 {
+			t.Errorf("delimiter %q: row=%q err=%v warnings=%d, want [a b], nil, 1", delimiter, row, err, warnings)
+		}
+	}
+}
+
 func TestParseDelimiter(t *testing.T) {
 	tests := []struct {
 		in       string
@@ -43,6 +57,7 @@ func TestParseDelimiter(t *testing.T) {
 		{in: "\\t", wantRune: '\t', wantOK: true},
 		{in: "\t", wantRune: '\t', wantOK: true},
 		{in: "ab", wantRune: 'a', wantOK: true},
+		{in: "§", wantRune: '§', wantOK: true},
 		{in: "", wantRune: ',', wantOK: false},
 	}
 	for _, tc := range tests {
