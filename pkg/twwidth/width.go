@@ -180,6 +180,9 @@ func Truncate(s string, maxWidth int, suffix ...string) string {
 	s = stripDanglingOpeners(s)
 
 	suffixStr := stripDanglingOpeners(strings.Join(suffix, ""))
+	if strings.Contains(suffixStr, "\x1b[") && !strings.HasSuffix(suffixStr, "\x1b[0m") {
+		suffixStr += "\x1b[0m"
+	}
 	sDisplayWidth := Width(s)              // Uses global cached Width
 	suffixDisplayWidth := Width(suffixStr) // Uses global cached Width
 
