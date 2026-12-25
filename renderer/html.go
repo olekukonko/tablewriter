@@ -149,13 +149,7 @@ func (h *HTML) Footer(footers [][]string, ctx tw.Formatting) {
 	}
 	fmt.Fprintf(h.w, "%s<tr%s>", indent, rowClassAttr)
 
-	renderedCols := 0
-	for colIdx := 0; renderedCols < numCols && colIdx < numCols; {
-		alignCol := h.firstVisibleColumn(colIdx, ctx.Row.Current[colIdx].Merge.Horizontal)
-		if alignCol < 0 {
-			colIdx++
-			continue
-		}
+	for colIdx := 0; colIdx < numCols; {
 		// Skip columns consumed by vertical merges
 		if remainingSpan, merging := h.vMergeTrack[colIdx]; merging && remainingSpan > 1 {
 			h.logger.Debugf("Footer: Skipping col %d due to vmerge", colIdx)
@@ -167,28 +161,7 @@ func (h *HTML) Footer(footers [][]string, ctx tw.Formatting) {
 			continue
 		}
 
-		cellCtx, ok := ctx.Row.Current[colIdx]
-		if !ok {
-			cellCtx = tw.CellContext{Align: tw.AlignRight}
-		}
-		if alignCol != colIdx {
-			cellCtx.Align = ctx.Row.Current[alignCol].Align
-		}
-		originalContent := tw.Empty
-		if colIdx < len(footerRow) {
-			originalContent = footerRow[colIdx]
-		}
-
-		tag, attributes, processedContent := h.renderRowCell(originalContent, cellCtx, false, colIdx)
-		fmt.Fprintf(h.w, "<%s%s>%s</%s>", tag, attributes, processedContent, tag)
-		renderedCols++
-
-		hSpan := 1
-		if cellCtx.Merge.Horizontal.Present && cellCtx.Merge.Horizontal.Start {
-			hSpan = cellCtx.Merge.Horizontal.Span
-			renderedCols += (hSpan - 1)
-		}
-		colIdx += hSpan
+		colIdx += h.renderRowCell(footerRow, ctx.Row.Current, tw.Footer, colIdx)
 	}
 	fmt.Fprintf(h.w, "</tr>\n")
 }
@@ -225,13 +198,7 @@ func (h *HTML) Header(headers [][]string, ctx tw.Formatting) {
 	}
 	fmt.Fprintf(h.w, "%s<tr%s>", indent, rowClassAttr)
 
-	renderedCols := 0
-	for colIdx := 0; renderedCols < numCols && colIdx < numCols; {
-		alignCol := h.firstVisibleColumn(colIdx, ctx.Row.Current[colIdx].Merge.Horizontal)
-		if alignCol < 0 {
-			colIdx++
-			continue
-		}
+	for colIdx := 0; colIdx < numCols; {
 		// Skip columns consumed by vertical merges
 		if remainingSpan, merging := h.vMergeTrack[colIdx]; merging && remainingSpan > 1 {
 			h.logger.Debugf("Header: Skipping col %d due to vmerge", colIdx)
@@ -243,30 +210,7 @@ func (h *HTML) Header(headers [][]string, ctx tw.Formatting) {
 			continue
 		}
 
-		// Render cell
-		cellCtx, ok := ctx.Row.Current[colIdx]
-		if !ok {
-			cellCtx = tw.CellContext{Align: tw.AlignCenter}
-		}
-		if alignCol != colIdx {
-			cellCtx.Align = ctx.Row.Current[alignCol].Align
-		}
-		originalContent := tw.Empty
-		if colIdx < len(headerRow) {
-			originalContent = headerRow[colIdx]
-		}
-
-		tag, attributes, processedContent := h.renderRowCell(originalContent, cellCtx, true, colIdx)
-		fmt.Fprintf(h.w, "<%s%s>%s</%s>", tag, attributes, processedContent, tag)
-		renderedCols++
-
-		// Handle horizontal merges
-		hSpan := 1
-		if cellCtx.Merge.Horizontal.Present && cellCtx.Merge.Horizontal.Start {
-			hSpan = cellCtx.Merge.Horizontal.Span
-			renderedCols += (hSpan - 1)
-		}
-		colIdx += hSpan
+		colIdx += h.renderRowCell(headerRow, ctx.Row.Current, tw.Header, colIdx)
 	}
 	fmt.Fprintf(h.w, "</tr>\n")
 }
@@ -299,22 +243,6 @@ func (h *HTML) SetAutoHiddenColumns(hidden []bool) {
 
 func (h *HTML) isAutoHidden(colIdx int) bool {
 	return colIdx >= 0 && colIdx < len(h.autoHidden) && h.autoHidden[colIdx]
-}
-
-// firstVisibleColumn returns the first column of the cell starting at colIdx that
-// is not auto-hidden, or -1 if all of them are. A merged cell that starts in a
-// hidden column is still rendered when it spans a visible one.
-func (h *HTML) firstVisibleColumn(colIdx int, merge tw.MergeStateOption) int {
-	span := 1
-	if merge.Present && merge.Start {
-		span = max(1, merge.Span)
-	}
-	for k := 0; k < span; k++ {
-		if !h.isAutoHidden(colIdx + k) {
-			return colIdx + k
-		}
-	}
-	return -1
 }
 
 // Row collects a body row. Each line of a multi-line row arrives as its own call;
@@ -374,13 +302,7 @@ func (h *HTML) flushRow() {
 	}
 	fmt.Fprintf(h.w, "%s<tr%s>", indent, rowClassAttr)
 
-	renderedCols := 0
-	for colIdx := 0; renderedCols < numCols && colIdx < numCols; {
-		alignCol := h.firstVisibleColumn(colIdx, ctx.Row.Current[colIdx].Merge.Horizontal)
-		if alignCol < 0 {
-			colIdx++
-			continue
-		}
+	for colIdx := 0; colIdx < numCols; {
 		// Skip columns consumed by vertical merges
 		if remainingSpan, merging := h.vMergeTrack[colIdx]; merging && remainingSpan > 1 {
 			h.logger.Debugf("Row: Skipping render for col %d due to vertical merge (remaining %d)", colIdx, remainingSpan-1)
@@ -392,30 +314,7 @@ func (h *HTML) flushRow() {
 			continue
 		}
 
-		// Render cell
-		cellCtx, ok := ctx.Row.Current[colIdx]
-		if !ok {
-			cellCtx = tw.CellContext{Align: tw.AlignLeft}
-		}
-		if alignCol != colIdx {
-			cellCtx.Align = ctx.Row.Current[alignCol].Align
-		}
-		originalContent := tw.Empty
-		if colIdx < len(row) {
-			originalContent = row[colIdx]
-		}
-
-		tag, attributes, processedContent := h.renderRowCell(originalContent, cellCtx, false, colIdx)
-		fmt.Fprintf(h.w, "<%s%s>%s</%s>", tag, attributes, processedContent, tag)
-		renderedCols++
-
-		// Handle horizontal merges
-		hSpan := 1
-		if cellCtx.Merge.Horizontal.Present && cellCtx.Merge.Horizontal.Start {
-			hSpan = cellCtx.Merge.Horizontal.Span
-			renderedCols += (hSpan - 1)
-		}
-		colIdx += hSpan
+		colIdx += h.renderRowCell(row, ctx.Row.Current, tw.Row, colIdx)
 	}
 	fmt.Fprintf(h.w, "</tr>\n")
 }
@@ -459,15 +358,40 @@ func (h *HTML) closePreviousSection() {
 	}
 }
 
-// renderRowCell generates HTML for a single cell, handling content escaping, merges, and alignment.
-func (h *HTML) renderRowCell(originalContent string, cellCtx tw.CellContext, isHeader bool, colIdx int) (tag, attributes, processedContent string) {
-	tag = "td"
-	if isHeader {
+// renderRowCell writes a visible cell and returns the number of source columns it covers.
+func (h *HTML) renderRowCell(row []string, cells map[int]tw.CellContext, pos tw.Position, colIdx int) int {
+	merge := cells[colIdx].Merge
+	hSpan := 1
+	if merge.Horizontal.Present && merge.Horizontal.Start {
+		hSpan = max(1, merge.Horizontal.Span)
+	}
+	// Content and rowspans use the source columns. Alignment comes from the
+	// first visible column, and colspan counts only visible columns.
+	firstVisible, visible := -1, 0
+	for col := colIdx; col < colIdx+hSpan; col++ {
+		if h.isAutoHidden(col) {
+			continue
+		}
+		if firstVisible < 0 {
+			firstVisible = col
+		}
+		visible++
+	}
+	if visible == 0 {
+		return hSpan
+	}
+
+	tag := "td"
+	if pos == tw.Header {
 		tag = "th"
 	}
 
 	// Process content
-	processedContent = originalContent
+	originalContent := tw.Empty
+	if colIdx < len(row) {
+		originalContent = row[colIdx]
+	}
+	processedContent := originalContent
 	containsNewline := strings.Contains(originalContent, "\n")
 
 	if h.config.EscapeContent {
@@ -489,22 +413,12 @@ func (h *HTML) renderRowCell(originalContent string, cellCtx tw.CellContext, isH
 
 	// Build attributes
 	var attrBuilder strings.Builder
-	merge := cellCtx.Merge
-
-	if merge.Horizontal.Present && merge.Horizontal.Start && merge.Horizontal.Span > 1 {
-		visibleSpan := 0
-		for k := 0; k < merge.Horizontal.Span; k++ {
-			if !h.isAutoHidden(colIdx + k) {
-				visibleSpan++
-			}
-		}
-		if visibleSpan > 1 {
-			fmt.Fprintf(&attrBuilder, ` colspan="%d"`, visibleSpan)
-		}
+	if visible > 1 {
+		fmt.Fprintf(&attrBuilder, ` colspan="%d"`, visible)
 	}
 
 	vSpan := 0
-	if !isHeader {
+	if pos != tw.Header {
 		if merge.Vertical.Present && merge.Vertical.Start {
 			vSpan = merge.Vertical.Span
 		} else if merge.Hierarchical.Present && merge.Hierarchical.Start {
@@ -513,10 +427,6 @@ func (h *HTML) renderRowCell(originalContent string, cellCtx tw.CellContext, isH
 		if vSpan > 1 {
 			fmt.Fprintf(&attrBuilder, ` rowspan="%d"`, vSpan)
 			// The rows below skip every column the cell covers, not just the first.
-			hSpan := 1
-			if merge.Horizontal.Present && merge.Horizontal.Start && merge.Horizontal.Span > 1 {
-				hSpan = merge.Horizontal.Span
-			}
 			for k := 0; k < hSpan; k++ {
 				h.vMergeTrack[colIdx+k] = vSpan
 			}
@@ -524,11 +434,15 @@ func (h *HTML) renderRowCell(originalContent string, cellCtx tw.CellContext, isH
 		}
 	}
 
+	cellCtx, ok := cells[firstVisible]
+	if !ok {
+		cellCtx.Align = defaultAlignForPosition(pos)
+	}
 	if style := getHTMLStyle(cellCtx.Align); style != tw.Empty {
 		attrBuilder.WriteString(style)
 	}
-	attributes = attrBuilder.String()
-	return
+	fmt.Fprintf(h.w, "<%s%s>%s</%s>", tag, attrBuilder.String(), processedContent, tag)
+	return hSpan
 }
 
 func getHTMLStyle(align tw.Align) string {
