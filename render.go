@@ -1260,14 +1260,11 @@ func (t *Table) wrapCellLines(cellContent string, config tw.CellConfig, effectiv
 					wrapped = append(wrapped, string(runes[:breakPoint])+tw.CharBreak)
 					currentLine = string(runes[breakPoint:])
 				}
-				if twwidth.Width(currentLine) > 0 {
+				// Keep a blank line, so the lines still match those of the other cells.
+				if twwidth.Width(currentLine) > 0 || len(wrapped) == 0 {
 					wrapped = append(wrapped, currentLine)
 				}
-				if len(wrapped) == 0 && twwidth.Width(line) > 0 && len(finalLinesForCell) == 0 {
-					finalLinesForCell = append(finalLinesForCell, line)
-				} else {
-					finalLinesForCell = append(finalLinesForCell, wrapped...)
-				}
+				finalLinesForCell = append(finalLinesForCell, wrapped...)
 			default:
 				finalLinesForCell = append(finalLinesForCell, line)
 			}
