@@ -568,3 +568,99 @@ func TestTopBorderWithFooterOnly(t *testing.T) {
 		}
 	})
 }
+
+// Regression Test
+// Without rows, one line must separate the header from the footer.
+func TestLineBetweenHeaderAndFooterWithoutRows(t *testing.T) {
+	t.Run("plain", func(t *testing.T) {
+		var buf bytes.Buffer
+		table := tablewriter.NewTable(&buf)
+		table.Header([]string{"Item", "Price"})
+		table.Footer([]string{"Total", "0"})
+		if err := table.Render(); err != nil {
+			t.Fatalf("Render failed: %v", err)
+		}
+
+		expected := `
+	┌───────┬───────┐
+	│ ITEM  │ PRICE │
+	├───────┼───────┤
+	│ Total │     0 │
+	└───────┴───────┘
+`
+		if !visualCheck(t, "LineBetweenHeaderAndFooter", buf.String(), expected) {
+			t.Error(table.Debug())
+		}
+	})
+
+	t.Run("merged cells", func(t *testing.T) {
+		var buf bytes.Buffer
+		table := tablewriter.NewTable(&buf,
+			tablewriter.WithHeaderMergeMode(tw.MergeHorizontal),
+			tablewriter.WithFooterMergeMode(tw.MergeHorizontal),
+		)
+		table.Header([]string{"Item", "Item", "Price"})
+		table.Footer([]string{"", "Total", "0"})
+		if err := table.Render(); err != nil {
+			t.Fatalf("Render failed: %v", err)
+		}
+
+		expected := `
+	┌──────────────┬───────┐
+	│     ITEM     │ PRICE │
+	├──────────────┼───────┤
+	│        Total │     0 │
+	└──────────────┴───────┘
+`
+		if !visualCheck(t, "LineBetweenMergedHeaderAndFooter", buf.String(), expected) {
+			t.Error(table.Debug())
+		}
+	})
+
+	t.Run("header line disabled", func(t *testing.T) {
+		var buf bytes.Buffer
+		table := tablewriter.NewTable(&buf, tablewriter.WithRendition(tw.Rendition{
+			Settings: tw.Settings{Lines: tw.Lines{ShowHeaderLine: tw.Off}},
+		}))
+		table.Header([]string{"Item", "Price"})
+		table.Footer([]string{"Total", "0"})
+		if err := table.Render(); err != nil {
+			t.Fatalf("Render failed: %v", err)
+		}
+
+		expected := `
+	┌───────┬───────┐
+	│ ITEM  │ PRICE │
+	├───────┼───────┤
+	│ Total │     0 │
+	└───────┴───────┘
+`
+		if !visualCheck(t, "LineBetweenHeaderAndFooterHeaderLineOff", buf.String(), expected) {
+			t.Error(table.Debug())
+		}
+	})
+
+	t.Run("streaming with the footer set first", func(t *testing.T) {
+		var buf bytes.Buffer
+		table := tablewriter.NewTable(&buf, tablewriter.WithStreaming(tw.StreamConfig{Enable: true}))
+		if err := table.Start(); err != nil {
+			t.Fatalf("Start failed: %v", err)
+		}
+		table.Footer([]string{"Total", "0"})
+		table.Header([]string{"Item", "Price"})
+		if err := table.Close(); err != nil {
+			t.Fatalf("Close failed: %v", err)
+		}
+
+		expected := `
+	┌─────────┬────────┐
+	│  ITEM   │ PRICE  │
+	├─────────┼────────┤
+	│   Total │      0 │
+	└─────────┴────────┘
+`
+		if !visualCheck(t, "StreamLineBetweenHeaderAndFooter", buf.String(), expected) {
+			t.Error(table.Debug())
+		}
+	})
+}
