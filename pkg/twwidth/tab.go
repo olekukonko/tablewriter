@@ -193,7 +193,7 @@ func parseEditorConfig(path string) int {
 
 			knownExts := []string{".go", ".py", ".js", ".ts", ".java", ".rs"}
 			for _, ext := range knownExts {
-				if strings.Contains(pattern, ext) {
+				if patternHasExt(pattern, ext) {
 					inMatch = true
 					break
 				}
@@ -230,6 +230,39 @@ func parseEditorConfig(path string) int {
 	}
 
 	return indentWidth
+}
+
+// patternHasExt reports whether an editorconfig section pattern names ext as a
+// whole extension: "*.js" and "*.{js,py}" do, "*.json" and "*.jsx" do not.
+func patternHasExt(pattern, ext string) bool {
+	isWord := func(c byte) bool {
+		return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+	}
+	for rest := pattern; ; {
+		i := strings.Index(rest, ext)
+		if i < 0 {
+			break
+		}
+		rest = rest[i+len(ext):]
+		if rest == "" || !isWord(rest[0]) {
+			return true
+		}
+	}
+	// A brace list after the dot: "*.{js,py}".
+	name := strings.TrimPrefix(ext, ".")
+	for rest := pattern; ; {
+		i := strings.Index(rest, ".{")
+		if i < 0 {
+			return false
+		}
+		rest = rest[i+2:]
+		list, _, _ := strings.Cut(rest, "}")
+		for _, item := range strings.Split(list, ",") {
+			if strings.TrimSpace(item) == name {
+				return true
+			}
+		}
+	}
 }
 
 // projectHeuristic returns 4 for known project types.
