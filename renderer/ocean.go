@@ -183,7 +183,8 @@ func (o *Ocean) Line(ctx tw.Formatting) {
 				return tw.Empty
 			}
 			if segmentChar == tw.Empty {
-				segmentChar = o.config.Symbols.Row()
+				// Leave vertically merged cells open across the separator line.
+				return strings.Repeat(tw.Space, colVisualWidth)
 			}
 			segmentDisplayWidth := twwidth.Width(segmentChar)
 			if segmentDisplayWidth <= 0 {
