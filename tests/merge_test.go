@@ -1080,6 +1080,83 @@ func TestVerticalMergeLines(t *testing.T) {
 	}
 }
 
+// TestFooterLineBelowMergedRow verifies that the line above the footer fits both the
+// merged cells of the last row and the cells of the footer.
+func TestFooterLineBelowMergedRow(t *testing.T) {
+	tests := []struct {
+		name     string
+		row      []string
+		footer   []string
+		expected string
+	}{
+		{
+			name:   "all columns merged",
+			row:    []string{"Sold out", "Sold out", "Sold out"},
+			footer: []string{"Total", "1", "3"},
+			expected: `
+┌──────────┬──────────┬──────────┐
+│   ITEM   │   QTY    │  PRICE   │
+├──────────┼──────────┼──────────┤
+│ Milk     │ 1        │ 3        │
+│ Sold out                       │
+├──────────┬──────────┬──────────┤
+│ Total    │ 1        │ 3        │
+└──────────┴──────────┴──────────┘
+`,
+		},
+		{
+			name:   "first columns merged",
+			row:    []string{"Sold out", "Sold out", "0"},
+			footer: []string{"Total", "1", "3"},
+			expected: `
+┌──────────┬──────────┬───────┐
+│   ITEM   │   QTY    │ PRICE │
+├──────────┼──────────┼───────┤
+│ Milk     │ 1        │ 3     │
+│ Sold out            │ 0     │
+├──────────┬──────────┼───────┤
+│ Total    │ 1        │ 3     │
+└──────────┴──────────┴───────┘
+`,
+		},
+		{
+			name:   "same columns merged in the footer",
+			row:    []string{"Sold out", "Sold out", "0"},
+			footer: []string{"", "Total", "3"},
+			expected: `
+┌──────────┬──────────┬───────┐
+│   ITEM   │   QTY    │ PRICE │
+├──────────┼──────────┼───────┤
+│ Milk     │ 1        │ 3     │
+│ Sold out            │ 0     │
+├─────────────────────┼───────┤
+│ Total               │ 3     │
+└─────────────────────┴───────┘
+`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			table := tablewriter.NewTable(&buf,
+				tablewriter.WithRowMergeMode(tw.MergeHorizontal),
+				tablewriter.WithFooterMergeMode(tw.MergeHorizontal),
+				tablewriter.WithFooterAlignmentConfig(tw.CellAlignment{Global: tw.AlignLeft}),
+			)
+			table.Header([]string{"Item", "Qty", "Price"})
+			table.Append([]string{"Milk", "1", "3"})
+			table.Append(tt.row)
+			table.Footer(tt.footer)
+			table.Render()
+
+			if !visualCheck(t, tt.name, buf.String(), tt.expected) {
+				t.Error(table.Debug())
+			}
+		})
+	}
+}
+
 // TestFooterLeadMergeMultiLine verifies that a footer cell merged with the empty cells
 // before it keeps all of its lines.
 func TestFooterLeadMergeMultiLine(t *testing.T) {
