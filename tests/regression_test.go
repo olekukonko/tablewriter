@@ -74,6 +74,47 @@ func TestWrapBreakKeepsGraphemes(t *testing.T) {
 }
 
 // Regression Test
+// WrapBreak must keep blank lines, as the other wrap modes do. Without them the
+// lines of a cell no longer match the cell next to it, and empty rows are lost.
+func TestWrapBreakKeepsBlankLines(t *testing.T) {
+	expected := `
+	┌──────┬───────┐
+	│ STEP │ NOTE  │
+	├──────┼───────┤
+	│ 1    │ first │
+	│ 2    │       │
+	│ 3    │ third │
+	│      │       │
+	│ 4    │ last  │
+	└──────┴───────┘
+`
+	for _, tt := range []struct {
+		name string
+		wrap int
+	}{
+		{"WrapNormal", tw.WrapNormal},
+		{"WrapBreak", tw.WrapBreak},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			table := tablewriter.NewTable(&buf, tablewriter.WithRowAutoWrap(tt.wrap), tablewriter.WithRowMaxWidth(12))
+			table.Header([]string{"Step", "Note"})
+			for _, row := range [][]string{{"1\n2\n3", "first\n\nthird"}, {"", ""}, {"4", "last"}} {
+				if err := table.Append(row); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := table.Render(); err != nil {
+				t.Fatal(err)
+			}
+			if !visualCheck(t, tt.name+"KeepsBlankLines", buf.String(), expected) {
+				t.Error(table.Debug())
+			}
+		})
+	}
+}
+
+// Regression Test
 // #380 balanced SGR only when WrapNormal split a single word wider than the
 // column. Word-boundary wraps, WrapBreak, and explicit newlines inside a
 // colour span were left unbalanced, so the colour bled into the padding and
