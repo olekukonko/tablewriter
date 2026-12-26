@@ -233,6 +233,9 @@ func TestWrapStringWithSpacesMultiByteLastWord(t *testing.T) {
 }
 
 func TestWrapWords(t *testing.T) {
+	long := strings.Repeat("x", 50000)
+	wide := strings.Repeat("あ", 25000)
+
 	for _, tc := range []struct {
 		name  string
 		words []string
@@ -257,6 +260,11 @@ func TestWrapWords(t *testing.T) {
 		{"one word per line", []string{"the", "quick", "brown", "fox"}, 1, 5, [][]string{{"the"}, {"quick"}, {"brown"}, {"fox"}}},
 		{"all on one line", []string{"a", "b", "c"}, 1, 100, [][]string{{"a", "b", "c"}}},
 		{"no space between words", []string{"aaa", "bbb"}, 0, 3, [][]string{{"aaa"}, {"bbb"}}},
+
+		// A squared slack above math.MaxInt32 used to leave a line without a break.
+		{"long word last", []string{"a", long}, 1, 50000, [][]string{{"a"}, {long}}},
+		{"long word in the middle", []string{"a", long, "b"}, 1, 80, [][]string{{"a"}, {long}, {"b"}}},
+		{"long word of wide runes", []string{"あ", wide}, 1, 50000, [][]string{{"あ"}, {wide}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			done := make(chan [][]string, 1)
@@ -265,7 +273,7 @@ func TestWrapWords(t *testing.T) {
 			case got := <-done:
 				checkEqual(t, got, tc.want)
 			case <-time.After(5 * time.Second):
-				t.Fatalf("WrapWords(%q, %d, %d) did not return", tc.words, tc.spc, tc.lim)
+				t.Fatalf("WrapWords(%d words, %d, %d) did not return", len(tc.words), tc.spc, tc.lim)
 			}
 		})
 	}
