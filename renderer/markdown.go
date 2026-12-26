@@ -110,7 +110,9 @@ func (m *Markdown) Header(headers [][]string, ctx tw.Formatting) {
 	m.logger.Debugf("Rendering header with %d lines, widths=%v, current=%v, next=%v",
 		len(headers), ctx.Row.Widths, ctx.Row.Current, ctx.Row.Next)
 
-	m.pendingHeader = joinHeaderLine(m.pendingHeader, headers[0])
+	for _, line := range headers {
+		m.pendingHeader = joinHeaderLine(m.pendingHeader, line)
+	}
 	m.pendingSeparator = true
 	m.pendingSepCtx = ctx
 	m.logger.Debug("Header: Deferred rendering until body alignment is known")
