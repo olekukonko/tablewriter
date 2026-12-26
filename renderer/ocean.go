@@ -246,8 +246,10 @@ func (o *Ocean) formatCellContent(content string, cellVisualWidth int, padding t
 		return tw.Empty
 	}
 
+	// The column widths count the padding as it is configured, so an empty
+	// padding takes no cell. Drawing it as a space would take that cell from
+	// the content and cut the text short.
 	parts := formatCellParts(content, cellVisualWidth, padding, align, cellFormatOptions{
-		emptyPaddingAsSpace:    true,
 		fillAlignmentWithSpace: true,
 	})
 	raw := parts.String()
@@ -301,7 +303,9 @@ func (o *Ocean) renderContentLine(ctx tw.Formatting, lineData []string) {
 				})
 			},
 			padding: func(cell tw.CellContext, hasCell bool) tw.Padding {
-				if hasCell && cell.Padding.Paddable() {
+				// A cell brings the padding its width was measured with,
+				// also when that padding is empty.
+				if hasCell {
 					return cell.Padding
 				}
 				return tw.Padding{Left: tw.Space, Right: tw.Space}
