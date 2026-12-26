@@ -471,16 +471,10 @@ func (h *HTML) renderRowCell(originalContent string, cellCtx tw.CellContext, isH
 	containsNewline := strings.Contains(originalContent, "\n")
 
 	if h.config.EscapeContent {
-		if containsNewline {
-			const newlinePlaceholder = "[[--HTML_RENDERER_BR_PLACEHOLDER--]]"
-			tempContent := strings.ReplaceAll(originalContent, "\n", newlinePlaceholder)
-			escapedContent := html.EscapeString(tempContent)
-			processedContent = strings.ReplaceAll(escapedContent, newlinePlaceholder, "<br>")
-		} else {
-			processedContent = html.EscapeString(originalContent)
-		}
-	} else if containsNewline {
-		processedContent = strings.ReplaceAll(originalContent, "\n", "<br>")
+		processedContent = html.EscapeString(originalContent)
+	}
+	if containsNewline {
+		processedContent = strings.ReplaceAll(processedContent, "\n", "<br>")
 	}
 
 	if containsNewline && h.config.AddLinesTag {
