@@ -54,6 +54,9 @@ func (t *Table) applyHierarchicalMerges(ctx *renderContext, mctx *mergeContext) 
 	}
 
 	mergeColumnMapper := t.config.Row.Merging.ByColumnIndex
+	if mergeColumnMapper.Len() == 0 {
+		mergeColumnMapper = nil // nil or empty means all columns
+	}
 	if mergeColumnMapper != nil {
 		ctx.logger.Debugf("Applying hierarchical merges ONLY to specified columns: %v", mergeColumnMapper.Keys())
 	} else {
@@ -206,6 +209,9 @@ func (t *Table) applyVerticalMerges(ctx *renderContext, mctx *mergeContext) {
 	}
 
 	mergeColumnMapper := t.config.Row.Merging.ByColumnIndex
+	if mergeColumnMapper.Len() == 0 {
+		mergeColumnMapper = nil // nil or empty means all columns
+	}
 	if mergeColumnMapper != nil {
 		ctx.logger.Debugf("Applying vertical merges ONLY to specified columns: %v", mergeColumnMapper.Keys())
 	} else {
