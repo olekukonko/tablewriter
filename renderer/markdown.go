@@ -177,7 +177,15 @@ func (m *Markdown) flushRow() {
 }
 
 func (m *Markdown) Start(w io.Writer) error {
+	// A renderer can draw more than one table: the alignments and the deferred
+	// header of the previous one say nothing about the table that starts here.
 	m.autoHidden = nil
+	m.headerAlignment = nil
+	m.bodyAlignment = nil
+	m.bodyResolved = false
+	m.pendingHeader = nil
+	m.pendingSeparator = false
+	m.pendingRow = nil
 	m.w = w
 	m.logger.Debug("Markdown.Start() called.")
 	return nil
