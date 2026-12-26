@@ -669,7 +669,9 @@ func (t *Table) renderFooter(ctx *renderContext, mctx *mergeContext) error {
 		t.renderFooterOnlyTopBorder(ctx, mctx)
 	}
 
-	if hasContentAbove && cfg.Settings.Lines.ShowFooterLine.Enabled() && !hasTopPadding && len(ctx.footerLines) > 0 {
+	// Without rows, the header line already separates the header from the footer.
+	hasHeaderLineAbove := len(ctx.rowLines) == 0 && cfg.Settings.Lines.ShowHeaderLine.Enabled()
+	if hasContentAbove && !hasHeaderLineAbove && cfg.Settings.Lines.ShowFooterLine.Enabled() && !hasTopPadding && len(ctx.footerLines) > 0 {
 		ctx.logger.Debugf("Rendering footer separator line")
 		var lastLineAboveCtx *helperContext
 		var lastLineAligns map[int]tw.Align
@@ -1260,14 +1262,11 @@ func (t *Table) wrapCellLines(cellContent string, config tw.CellConfig, effectiv
 					wrapped = append(wrapped, string(runes[:breakPoint])+tw.CharBreak)
 					currentLine = string(runes[breakPoint:])
 				}
-				if twwidth.Width(currentLine) > 0 {
+				// Keep a blank line, so the lines still match those of the other cells.
+				if twwidth.Width(currentLine) > 0 || len(wrapped) == 0 {
 					wrapped = append(wrapped, currentLine)
 				}
-				if len(wrapped) == 0 && twwidth.Width(line) > 0 && len(finalLinesForCell) == 0 {
-					finalLinesForCell = append(finalLinesForCell, line)
-				} else {
-					finalLinesForCell = append(finalLinesForCell, wrapped...)
-				}
+				finalLinesForCell = append(finalLinesForCell, wrapped...)
 			default:
 				finalLinesForCell = append(finalLinesForCell, line)
 			}

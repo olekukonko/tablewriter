@@ -2,6 +2,7 @@ package tw
 
 import (
 	"fmt"
+	"reflect"
 	"sort"
 )
 
@@ -211,69 +212,23 @@ func (m Mapper[K, V]) SortedKeys() []K {
 	}
 
 	sort.Slice(keys, func(i, j int) bool {
-		a, b := any(keys[i]), any(keys[j])
+		a, b := reflect.ValueOf(keys[i]), reflect.ValueOf(keys[j])
 
-		switch va := a.(type) {
-		case int:
-			if vb, ok := b.(int); ok {
-				return va < vb
-			}
-		case int8:
-			if vb, ok := b.(int8); ok {
-				return va < vb
-			}
-		case int16:
-			if vb, ok := b.(int16); ok {
-				return va < vb
-			}
-		case int32:
-			if vb, ok := b.(int32); ok {
-				return va < vb
-			}
-		case int64:
-			if vb, ok := b.(int64); ok {
-				return va < vb
-			}
-		case uint:
-			if vb, ok := b.(uint); ok {
-				return va < vb
-			}
-		case uint8:
-			if vb, ok := b.(uint8); ok {
-				return va < vb
-			}
-		case uint16:
-			if vb, ok := b.(uint16); ok {
-				return va < vb
-			}
-		case uint32:
-			if vb, ok := b.(uint32); ok {
-				return va < vb
-			}
-		case uint64:
-			if vb, ok := b.(uint64); ok {
-				return va < vb
-			}
-		case uintptr:
-			if vb, ok := b.(uintptr); ok {
-				return va < vb
-			}
-		case float32:
-			if vb, ok := b.(float32); ok {
-				return va < vb
-			}
-		case float64:
-			if vb, ok := b.(float64); ok {
-				return va < vb
-			}
-		case string:
-			if vb, ok := b.(string); ok {
-				return va < vb
-			}
+		// Compare by kind so defined types such as "type Column int" are
+		// ordered like the built-in type they are based on.
+		switch a.Kind() {
+		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+			return a.Int() < b.Int()
+		case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+			return a.Uint() < b.Uint()
+		case reflect.Float32, reflect.Float64:
+			return a.Float() < b.Float()
+		case reflect.String:
+			return a.String() < b.String()
 		}
 
 		// fallback to string comparison
-		return fmt.Sprintf("%v", a) < fmt.Sprintf("%v", b)
+		return fmt.Sprintf("%v", keys[i]) < fmt.Sprintf("%v", keys[j])
 	})
 
 	return keys

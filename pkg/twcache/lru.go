@@ -184,6 +184,7 @@ func (c *LRU[K, V]) Purge() {
 		return
 	}
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.onEvict != nil {
 		for key, e := range c.items {
 			c.onEvict(key, e.value)
@@ -194,7 +195,6 @@ func (c *LRU[K, V]) Purge() {
 	c.tail = nil
 	c.hits.Store(0)
 	c.misses.Store(0)
-	c.mu.Unlock()
 }
 
 // Remove deletes a key from the cache.
