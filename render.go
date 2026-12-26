@@ -1177,7 +1177,7 @@ func (t *Table) renderFooterOnlyTopBorder(ctx *renderContext, mctx *mergeContext
 	}
 	ctx.renderer.Line(tw.Formatting{
 		Row: tw.RowContext{
-			Widths:   ctx.widths[tw.Footer],
+			Widths:   ctx.widths[tw.Row],
 			Next:     nextCells,
 			Position: tw.Footer,
 			Location: tw.LocationFirst,
