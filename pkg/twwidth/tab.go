@@ -232,37 +232,29 @@ func parseEditorConfig(path string) int {
 	return indentWidth
 }
 
-// patternHasExt reports whether an editorconfig section pattern names ext as a
-// whole extension: "*.js" and "*.{js,py}" do, "*.json" and "*.jsx" do not.
+// patternHasExt reports whether an editorconfig section pattern ends in ext, so
+// that it names files with that extension: "*.js" and "*.{js,py}" do, while
+// "*.json", "*.jsx", "*.js.map" and "*.js-backup" do not. A brace list counts
+// only when it is the last part of the pattern and ext is one of its entries.
 func patternHasExt(pattern, ext string) bool {
-	isWord := func(c byte) bool {
-		return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+	pattern = strings.TrimSpace(pattern)
+	if strings.HasSuffix(pattern, ext) {
+		return true
 	}
-	for rest := pattern; ; {
-		i := strings.Index(rest, ext)
-		if i < 0 {
-			break
-		}
-		rest = rest[i+len(ext):]
-		if rest == "" || !isWord(rest[0]) {
+	if !strings.HasSuffix(pattern, "}") {
+		return false
+	}
+	open := strings.LastIndex(pattern, "{")
+	if open < 1 || pattern[open-1] != '.' {
+		return false
+	}
+	name := strings.TrimPrefix(ext, ".")
+	for _, item := range strings.Split(pattern[open+1:len(pattern)-1], ",") {
+		if strings.TrimSpace(item) == name {
 			return true
 		}
 	}
-	// A brace list after the dot: "*.{js,py}".
-	name := strings.TrimPrefix(ext, ".")
-	for rest := pattern; ; {
-		i := strings.Index(rest, ".{")
-		if i < 0 {
-			return false
-		}
-		rest = rest[i+2:]
-		list, _, _ := strings.Cut(rest, "}")
-		for _, item := range strings.Split(list, ",") {
-			if strings.TrimSpace(item) == name {
-				return true
-			}
-		}
-	}
+	return false
 }
 
 // projectHeuristic returns 4 for known project types.

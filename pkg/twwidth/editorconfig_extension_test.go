@@ -24,6 +24,14 @@ func TestParseEditorConfigMatchesWholeExtension(t *testing.T) {
 		{"brace list", "[*.{js,py}]\ntab_width = 2\n", 2},
 		{"brace list with a longer name first", "[*.{json,js}]\ntab_width = 2\n", 2},
 		{"path glob", "[lib/**.rs]\ntab_width = 6\n", 6},
+		{"js.map is not js", "[*.js.map]\ntab_width = 2\n", 0},
+		{"js-backup is not js", "[*.js-backup]\ntab_width = 2\n", 0},
+		{"go~ is not go", "[*.go~]\ntab_width = 2\n", 0},
+		{"extension in a directory name", "[src.js/*.txt]\ntab_width = 2\n", 0},
+		{"brace list that is not last", "[*.{js,ts}.map]\ntab_width = 2\n", 0},
+		{"brace list entry with a suffix", "[*.{js.map,css}]\ntab_width = 2\n", 0},
+		{"brace list without a dot", "[{js,py}]\ntab_width = 2\n", 0},
+		{"brace list with spaces", "[*.{ts, py}]\ntab_width = 3\n", 3},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
