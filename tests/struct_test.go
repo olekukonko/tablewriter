@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"database/sql"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -818,5 +819,36 @@ func TestStructAlignmentOverrides(t *testing.T) {
 	}
 	if defaults[0] != tw.AlignCenter {
 		t.Errorf("WithAlignment input changed to %v", defaults)
+	}
+}
+
+func TestWithAlignmentKeepsSectionsIndependent(t *testing.T) {
+	sections := []struct {
+		name      string
+		alignment func(cfg *tablewriter.Config) tw.Alignment
+	}{
+		{"header", func(cfg *tablewriter.Config) tw.Alignment { return cfg.Header.Alignment.PerColumn }},
+		{"row", func(cfg *tablewriter.Config) tw.Alignment { return cfg.Row.Alignment.PerColumn }},
+		{"footer", func(cfg *tablewriter.Config) tw.Alignment { return cfg.Footer.Alignment.PerColumn }},
+	}
+	for _, changed := range sections {
+		t.Run(changed.name, func(t *testing.T) {
+			table := tablewriter.NewTable(&bytes.Buffer{},
+				tablewriter.WithAlignment(tw.Alignment{tw.AlignCenter, tw.AlignCenter}))
+			table.Configure(func(cfg *tablewriter.Config) {
+				changed.alignment(cfg)[0] = tw.AlignRight
+			})
+
+			cfg := table.Config()
+			for _, section := range sections {
+				want := tw.Alignment{tw.AlignCenter, tw.AlignCenter}
+				if section.name == changed.name {
+					want[0] = tw.AlignRight
+				}
+				if got := section.alignment(&cfg); !slices.Equal(got, want) {
+					t.Errorf("after changing the %s: %s alignment = %v, want %v", changed.name, section.name, got, want)
+				}
+			}
+		})
 	}
 }
