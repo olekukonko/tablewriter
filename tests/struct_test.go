@@ -790,3 +790,25 @@ func TestTwTagSkipDoesNotLeakConfigToNextColumn(t *testing.T) {
 		}
 	}
 }
+
+func TestStructAlignmentOverrides(t *testing.T) {
+	var buf bytes.Buffer
+	defaults := tw.Alignment{tw.AlignCenter}
+	table := tablewriter.NewTable(&buf, tablewriter.WithAlignment(defaults))
+	type item struct {
+		Amount int `tw:"align=right,header_align=left"`
+	}
+	table.Header("Amount")
+	if err := table.Append(item{42}); err != nil {
+		t.Fatal(err)
+	}
+	if err := table.Render(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(buf.String(), "│     42 │") {
+		t.Errorf("expected right-aligned amount, got\n%s", buf.String())
+	}
+	if defaults[0] != tw.AlignCenter {
+		t.Errorf("WithAlignment input changed to %v", defaults)
+	}
+}
