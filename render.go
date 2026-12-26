@@ -669,7 +669,9 @@ func (t *Table) renderFooter(ctx *renderContext, mctx *mergeContext) error {
 		t.renderFooterOnlyTopBorder(ctx, mctx)
 	}
 
-	if hasContentAbove && cfg.Settings.Lines.ShowFooterLine.Enabled() && !hasTopPadding && len(ctx.footerLines) > 0 {
+	// Without rows, the header line already separates the header from the footer.
+	hasHeaderLineAbove := len(ctx.rowLines) == 0 && cfg.Settings.Lines.ShowHeaderLine.Enabled()
+	if hasContentAbove && !hasHeaderLineAbove && cfg.Settings.Lines.ShowFooterLine.Enabled() && !hasTopPadding && len(ctx.footerLines) > 0 {
 		ctx.logger.Debugf("Rendering footer separator line")
 		var lastLineAboveCtx *helperContext
 		var lastLineAligns map[int]tw.Align

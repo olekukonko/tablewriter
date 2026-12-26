@@ -883,8 +883,9 @@ func (t *Table) streamRenderFooter(processedFooterLines [][]string) error {
 
 	//  Render Row/Footer or Header/Footer Separator Line
 	// This separator is drawn if ShowFooterLine is enabled AND there was content before the footer.
-	// The last rendered position (t.lastRenderedPosition) should be Row or Header or "separator".
-	if hasContentAbove && cfg.Settings.Lines.ShowFooterLine.Enabled() && !hasTopPadding {
+	// The last rendered position (t.lastRenderedPosition) should be Row or Header. A "separator"
+	// is the header line of a table without rows, so no second line is drawn below it.
+	if hasContentAbove && t.lastRenderedPosition != tw.Position("separator") && cfg.Settings.Lines.ShowFooterLine.Enabled() && !hasTopPadding {
 
 		t.logger.Debug("streamRenderFooter: Rendering Row/Footer or Header/Footer separator line.")
 
