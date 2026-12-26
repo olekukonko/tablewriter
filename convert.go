@@ -261,14 +261,17 @@ func (t *Table) convertToString(value any) string {
 	case io.Reader:
 		const maxReadSize = 512
 		var buf strings.Builder
-		_, err := io.CopyN(&buf, v, maxReadSize)
+		_, err := io.CopyN(&buf, v, maxReadSize+1)
 		if err != nil && err != io.EOF {
+			if buf.Len() >= maxReadSize {
+				return trimIncompleteRune(buf.String()[:maxReadSize]) + tw.CharEllipsis
+			}
 			return fmt.Sprintf("[reader error: %v]", err) // Keep fmt.Sprintf for rare error case
 		}
-		if buf.Len() == maxReadSize {
+		if buf.Len() > maxReadSize {
 			// The cut may fall inside a multi-byte character; drop the
 			// partial bytes so the cell stays valid UTF-8.
-			return trimIncompleteRune(buf.String()) + tw.CharEllipsis
+			return trimIncompleteRune(buf.String()[:maxReadSize]) + tw.CharEllipsis
 		}
 		return buf.String()
 	case sql.NullString:

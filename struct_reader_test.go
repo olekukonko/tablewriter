@@ -1,6 +1,7 @@
 package tablewriter
 
 import (
+	"errors"
 	"io"
 	"strings"
 	"testing"
@@ -37,6 +38,9 @@ func TestReaderCellTruncationKeepsValidUTF8(t *testing.T) {
 		{"cut inside a four-byte character", "a" + strings.Repeat("😀", 200), "a" + strings.Repeat("😀", 127) + tw.CharEllipsis},
 		{"cut between characters", strings.Repeat("é", 300), strings.Repeat("é", 256) + tw.CharEllipsis},
 		{"ascii", strings.Repeat("x", 600), strings.Repeat("x", 512) + tw.CharEllipsis},
+		{"exact limit ascii", strings.Repeat("x", 512), strings.Repeat("x", 512)},
+		{"exact limit multibyte", strings.Repeat("\u00e9", 256), strings.Repeat("\u00e9", 256)},
+		{"one byte over limit", strings.Repeat("x", 513), strings.Repeat("x", 512) + tw.CharEllipsis},
 		{"short", "héllo", "héllo"},
 	}
 	for _, tt := range tests {
@@ -59,6 +63,90 @@ func TestReaderCellTruncationKeepsValidUTF8(t *testing.T) {
 		input := strings.Repeat("\xff", 600)
 		want := strings.Repeat("\xff", 512) + tw.CharEllipsis
 		if got := table.convertToString(strings.NewReader(input)); got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	})
+}
+
+type scriptedReader struct {
+	chunks []struct {
+		data string
+		err  error
+	}
+	idx int
+}
+
+func (r *scriptedReader) Read(p []byte) (int, error) {
+	if r.idx >= len(r.chunks) {
+		return 0, io.EOF
+	}
+	c := r.chunks[r.idx]
+	r.idx++
+	n := copy(p, c.data)
+	return n, c.err
+}
+
+func TestReaderCellProbeErrors(t *testing.T) {
+	table := NewTable(io.Discard)
+	boom := errors.New("boom")
+
+	t.Run("error on probe after 512 bytes keeps preview with ellipsis", func(t *testing.T) {
+		r := &scriptedReader{
+			chunks: []struct {
+				data string
+				err  error
+			}{
+				{data: strings.Repeat("a", 512)},
+				{data: "", err: boom},
+			},
+		}
+		want := strings.Repeat("a", 512) + tw.CharEllipsis
+		if got := table.convertToString(r); got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	})
+
+	t.Run("error returned with 513th byte keeps trimmed preview with ellipsis", func(t *testing.T) {
+		r := &scriptedReader{
+			chunks: []struct {
+				data string
+				err  error
+			}{
+				{data: strings.Repeat("b", 511) + "\xc3\xa9\x21", err: boom},
+			},
+		}
+		want := strings.Repeat("b", 511) + tw.CharEllipsis
+		if got := table.convertToString(r); got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	})
+
+	t.Run("error before 512 bytes returns reader error", func(t *testing.T) {
+		r := &scriptedReader{
+			chunks: []struct {
+				data string
+				err  error
+			}{
+				{data: "partial", err: boom},
+			},
+		}
+		want := "[reader error: boom]"
+		if got := table.convertToString(r); got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	})
+
+	t.Run("incomplete UTF-8 rune spanning byte 512 is trimmed", func(t *testing.T) {
+		r := &scriptedReader{
+			chunks: []struct {
+				data string
+				err  error
+			}{
+				{data: strings.Repeat("c", 511) + "\xc3\xa9"},
+			},
+		}
+		want := strings.Repeat("c", 511) + tw.CharEllipsis
+		if got := table.convertToString(r); got != want {
 			t.Errorf("got %q, want %q", got, want)
 		}
 	})
