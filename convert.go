@@ -127,6 +127,18 @@ func (t *Table) convertItemToCells(item any) ([]string, error) {
 		return []string{stringer.String()}, nil
 	}
 
+	// A slice or array that convertSliceToStrings does not list by type, such as
+	// a named slice type, an array or a slice of another element type, is still
+	// a row: one cell per element, like []string and []any.
+	if rv := reflect.ValueOf(item); rv.Kind() == reflect.Slice || rv.Kind() == reflect.Array {
+		cells := make([]string, rv.Len())
+		for i := range cells {
+			cells[i] = t.convertToString(rv.Index(i).Interface())
+		}
+		t.logger.Debugf("convertItemToCells: Item (type %T) is a slice or array. Expanded into %d cells.", item, len(cells))
+		return cells, nil
+	}
+
 	t.logger.Debugf("convertItemToCells: Item (type %T) is a basic type. Treating as single cell via convertToString.", item)
 	return []string{t.convertToString(item)}, nil
 }
