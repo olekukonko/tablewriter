@@ -48,6 +48,10 @@ func TestReaderCellTruncationKeepsValidUTF8(t *testing.T) {
 			if got != tt.want {
 				t.Errorf("got %q, want %q", got, tt.want)
 			}
+			// A truncated cell ends in exactly one ellipsis.
+			if n := strings.Count(got, tw.CharEllipsis); n > 1 {
+				t.Errorf("cell has %d ellipses, want at most one: %q", n, got)
+			}
 		})
 	}
 
