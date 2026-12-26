@@ -1,10 +1,12 @@
 package command
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 )
 
@@ -182,31 +184,63 @@ func jsonValueToCell(value any) string {
 		}
 		return "false"
 	default:
-		encoded, err := json.Marshal(jsonValueToPlain(value))
-		if err != nil {
-			return fmt.Sprint(value)
-		}
-		return string(encoded)
+		var b strings.Builder
+		writeJSONValue(&b, value)
+		return b.String()
 	}
 }
 
-func jsonValueToPlain(value any) any {
+// writeJSONValue writes a nested value as compact JSON. Object keys keep the
+// order of the input, and <, > and & are written as they are: the text is
+// shown in a cell, not embedded in HTML.
+func writeJSONValue(b *strings.Builder, value any) {
 	switch value := value.(type) {
+	case nil:
+		b.WriteString("null")
+	case string:
+		writeJSONString(b, value)
+	case json.Number:
+		b.WriteString(value.String())
+	case bool:
+		if value {
+			b.WriteString("true")
+		} else {
+			b.WriteString("false")
+		}
 	case jsonObject:
-		object := make(map[string]any, len(value))
-		for _, field := range value {
-			object[field.key] = jsonValueToPlain(field.value)
+		b.WriteByte('{')
+		for i, field := range value {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			writeJSONString(b, field.key)
+			b.WriteByte(':')
+			writeJSONValue(b, field.value)
 		}
-		return object
+		b.WriteByte('}')
 	case []any:
-		array := make([]any, len(value))
+		b.WriteByte('[')
 		for i, item := range value {
-			array[i] = jsonValueToPlain(item)
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			writeJSONValue(b, item)
 		}
-		return array
+		b.WriteByte(']')
 	default:
-		return value
+		fmt.Fprint(b, value)
 	}
+}
+
+func writeJSONString(b *strings.Builder, s string) {
+	var buf bytes.Buffer
+	encoder := json.NewEncoder(&buf)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(s); err != nil {
+		b.WriteString(strconv.Quote(s))
+		return
+	}
+	b.Write(bytes.TrimSuffix(buf.Bytes(), []byte("\n")))
 }
 
 func jsonValueToTable(value any, useHeader bool) ([]string, [][]string, bool, error) {
