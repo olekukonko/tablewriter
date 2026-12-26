@@ -123,6 +123,7 @@ func (t *Table) Close() error {
 	t.lastRenderedMergeState = nil
 	t.lastRenderedPosition = ""
 	t.streamFooterLines = nil
+	t.streamFooterCounts = nil
 	t.streamFooterMerges = nil
 	// t.streamWidths should persist if we want to make multiple Start/Close calls on same config?
 	// For now, let's assume Start re-evaluates. If widths are from StreamConfig, they'd be reused.
@@ -176,6 +177,7 @@ func (t *Table) Start() error {
 	t.lastRenderedLineContent = nil
 	t.lastRenderedPosition = "" // Reset last rendered position
 	t.streamFooterLines = nil   // Reset footer buffer
+	t.streamFooterCounts = nil  // Reset footer line counts
 	t.streamFooterMerges = nil  // Reset footer merge states
 	t.streamNumCols = 0         // Reset derived column count
 
@@ -222,6 +224,7 @@ func (t *Table) Start() error {
 		t.lastRenderedLineContent = nil
 		t.lastRenderedPosition = ""
 		t.streamFooterLines = nil
+		t.streamFooterCounts = nil
 		t.streamFooterMerges = nil
 		t.streamWidths = tw.NewMapper[int, int]() // Clear any widths that might have been set
 		t.streamNumCols = 0
@@ -939,6 +942,7 @@ func (t *Table) streamRenderFooter(processedFooterLines [][]string) error {
 			nextResp := t.streamBuildCellContexts(tw.Footer, 0, 0, processedFooterLines, footerMerges, t.config.Footer)
 			resp.nextCells = nextResp.cells
 		}
+		markFillerCells(resp.cells, nil, -1)
 		t.logger.Debug("streamRenderFooter: Rendering footer top padding line: %v (loc: %v)", paddingLine, location)
 		f.Footer([][]string{paddingLine}, tw.Formatting{
 			Row: tw.RowContext{
@@ -968,6 +972,7 @@ func (t *Table) streamRenderFooter(processedFooterLines [][]string) error {
 			footerMerges, // Pass footer-specific merges if calculated and stored
 			t.config.Footer,
 		)
+		markFillerCells(resp.cells, t.streamFooterCounts, i)
 
 		// Special Location logic for the *very last line* of the table if this footer line is it.
 		// This is complex because bottom border might follow.
@@ -1007,6 +1012,7 @@ func (t *Table) streamRenderFooter(processedFooterLines [][]string) error {
 	if t.config.Footer.Padding.Global.Bottom != tw.Empty || t.hasPerColumnBottomPadding() {
 		contextCells, formattedPaddingCells := t.footerBottomPaddingCells(footerWidths, footerMerges, t.streamNumCols)
 		paddingCells := t.buildCoreCellContexts(formattedPaddingCells, footerMerges, footerWidths, nil, nil, t.streamNumCols)
+		markFillerCells(paddingCells, nil, -1)
 		t.renderer.Footer([][]string{formattedPaddingCells}, tw.Formatting{
 			Row: tw.RowContext{
 				Widths:       footerWidths,
@@ -1244,9 +1250,11 @@ func (t *Table) streamStoreFooter(footers []string) error {
 		return nil
 	}
 
-	processedFooterLines := t.prepareContent(footers, t.config.Footer, t.streamWidths)
+	processedFooterLines, lineCounts := t.prepareContentLines(footers, t.config.Footer, t.streamWidths)
 	processedFooterLines, t.streamFooterMerges = t.prepareWithMerges(processedFooterLines, t.config.Footer, tw.Footer)
+	coverMovedText(lineCounts, processedFooterLines)
 	t.streamFooterLines = processedFooterLines
+	t.streamFooterCounts = lineCounts
 	t.logger.Debug("streamStoreFooter: Processed and stored footer lines: %d lines. Content: %v", len(t.streamFooterLines), t.streamFooterLines)
 
 	return nil

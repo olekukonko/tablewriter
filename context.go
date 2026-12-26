@@ -19,6 +19,7 @@ type renderContext struct {
 	rowLines       [][][]string                                // Processed row lines
 	rowLineCounts  [][]int                                     // Lines each cell of a row has before it is filled up to the row height
 	footerLines    [][]string                                  // Processed footer lines
+	footerCounts   []int                                       // Lines each footer cell has before it is filled up to the footer height
 	widths         tw.Mapper[tw.Position, tw.Mapper[int, int]] // Widths per section
 	footerPrepared bool                                        // Tracks if footer is prepared
 	emptyColumns   []bool                                      // Tracks which original columns are empty (true if empty)
@@ -267,12 +268,24 @@ func (t *Table) buildCoreCellContexts(line []string, merges map[int]tw.MergeStat
 	return cells
 }
 
-// markFillerCells flags the cells of a body line that hold no line of their own.
+// markFillerCells flags the cells of a body or footer line that hold no line of their own.
 // A lineIdx of -1 marks a vertical padding line, where that is every cell.
 func markFillerCells(cells map[int]tw.CellContext, lineCounts []int, lineIdx int) {
 	for j, cell := range cells {
 		cell.Filler = lineIdx < 0 || j >= len(lineCounts) || lineIdx >= lineCounts[j]
 		cells[j] = cell
+	}
+}
+
+// coverMovedText raises the line count of each cell to the last line it has text on,
+// since a footer merge can move text into a cell that had no lines of its own.
+func coverMovedText(lineCounts []int, lines [][]string) {
+	for i, line := range lines {
+		for j, cell := range line {
+			if cell != tw.Empty && j < len(lineCounts) && lineCounts[j] <= i {
+				lineCounts[j] = i + 1
+			}
+		}
 	}
 }
 

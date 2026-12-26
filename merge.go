@@ -487,12 +487,13 @@ func (t *Table) prepareFooter(ctx *renderContext, mctx *mergeContext) {
 	globalLimitActive := t.effectiveMaxWidth() > 0
 	var footerContent [][]string
 	if globalLimitActive {
-		footerContent = t.prepareContent(t.rawFooters, t.config.Footer, ctx.widths[tw.Footer])
+		footerContent, ctx.footerCounts = t.prepareContentLines(t.rawFooters, t.config.Footer, ctx.widths[tw.Footer])
 	} else {
 		footerContent = ctx.footerLines
 	}
 
 	preparedLines, mergeStates := t.prepareWithMerges(footerContent, t.config.Footer, tw.Footer)
+	coverMovedText(ctx.footerCounts, preparedLines)
 	t.footers = preparedLines
 	mctx.footerMerges = mergeStates
 	ctx.footerLines = t.footers

@@ -211,7 +211,7 @@ func (t *Table) prepareContexts() (*renderContext, *mergeContext, error) {
 	}
 
 	if len(t.rawFooters) > 0 {
-		ctx.footerLines = t.prepareContent(t.rawFooters, t.config.Footer, nil)
+		ctx.footerLines, ctx.footerCounts = t.prepareContentLines(t.rawFooters, t.config.Footer, nil)
 	} else {
 		ctx.footerLines = nil
 	}
@@ -849,6 +849,7 @@ func (t *Table) renderFooterBottomBorder(ctx *renderContext, mctx *mergeContext,
 
 func (t *Table) renderFooterBottomPadding(ctx *renderContext, mctx *mergeContext, f tw.Renderer, formattedCells []string) {
 	cells := t.buildCoreCellContexts(formattedCells, mctx.footerMerges, ctx.widths[tw.Footer], nil, nil, ctx.numCols)
+	markFillerCells(cells, nil, -1)
 	t.logger.Debugf("Rendering Footer Bottom Padding line through renderer: %v", formattedCells)
 	f.Footer([][]string{formattedCells}, tw.Formatting{
 		Row: tw.RowContext{
@@ -1001,6 +1002,7 @@ func (t *Table) renderLine(ctx *renderContext, mctx *mergeContext, hctx *helperC
 		sectionConfig = t.config.Footer
 		isPaddingLine = (hctx.lineIdx == -1 && sectionConfig.Padding.Global.Top != tw.Empty) ||
 			(hctx.lineIdx == len(ctx.footerLines) && (sectionConfig.Padding.Global.Bottom != tw.Empty || t.hasPerColumnBottomPadding()))
+		markFillerCells(resp.cells, ctx.footerCounts, hctx.lineIdx)
 	case tw.Row:
 		if hctx.rowIdx >= 0 && hctx.rowIdx < len(ctx.rowLines) {
 			isPaddingLine = (hctx.lineIdx == -1 && sectionConfig.Padding.Global.Top != tw.Empty) ||
