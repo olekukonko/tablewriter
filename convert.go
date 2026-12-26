@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/olekukonko/errors"
 	"github.com/olekukonko/ll"
@@ -265,7 +266,9 @@ func (t *Table) convertToString(value any) string {
 			return fmt.Sprintf("[reader error: %v]", err) // Keep fmt.Sprintf for rare error case
 		}
 		if buf.Len() == maxReadSize {
-			buf.WriteString(tw.CharEllipsis)
+			// The cut may fall inside a multi-byte character; drop the
+			// partial bytes so the cell stays valid UTF-8.
+			return trimIncompleteRune(buf.String()) + tw.CharEllipsis
 		}
 		return buf.String()
 	case sql.NullString:
@@ -349,6 +352,22 @@ func (t *Table) convertToString(value any) string {
 		t.logger.Debugf("convertToString: Falling back to fmt.Sprintf for type %T", value)
 		return fmt.Sprintf("%v", value) // Fallback for rare types
 	}
+}
+
+// trimIncompleteRune removes a multi-byte character that was cut short at the
+// end of s. Text that ends on a complete character, or that is not UTF-8 to
+// begin with, is returned as it is.
+func trimIncompleteRune(s string) string {
+	for i := 1; i <= utf8.UTFMax && i <= len(s); i++ {
+		if !utf8.RuneStart(s[len(s)-i]) {
+			continue
+		}
+		if !utf8.FullRuneInString(s[len(s)-i:]) {
+			return s[:len(s)-i]
+		}
+		break
+	}
+	return s
 }
 
 // convertSQLNull renders the generic sql.Null[T] like the concrete sql.Null*
