@@ -388,6 +388,7 @@ func (t *Table) convertToStringer(input any) ([]string, error) {
 
 	// Robust type checking for the stringer function
 	validSignature := stringerFuncVal.Kind() == reflect.Func &&
+		!stringerFuncVal.IsNil() &&
 		stringerFuncType.NumIn() == 1 &&
 		stringerFuncType.NumOut() == 1 &&
 		stringerFuncType.Out(0) == reflect.TypeOf([]string{})
