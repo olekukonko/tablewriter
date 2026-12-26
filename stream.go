@@ -417,6 +417,24 @@ func (t *Table) deriveStreamWidths(sampling []string, config tw.CellConfig) {
 			calculatedWidth = 0 // Explicitly set to 0 if it ended up non-positive and no content
 		}
 
+		// The sampled section's own maximum still applies: a column must not
+		// start out wider than ColMaxWidths allows just because the sample
+		// was long. As in batch mode, the per-column value wins over the
+		// global one, and both count the padding.
+		colMax := 0
+		if config.ColMaxWidths.PerColumn != nil {
+			if w, ok := config.ColMaxWidths.PerColumn.OK(i); ok && w > 0 {
+				colMax = w
+			}
+		}
+		if colMax == 0 && config.ColMaxWidths.Global > 0 {
+			colMax = config.ColMaxWidths.Global
+		}
+		if colMax > 0 && calculatedWidth > colMax {
+			t.logger.Debug("streamCalculateWidths: Col %d, CalculatedW=%d exceeds ColMaxWidths %d. Capping.", i, calculatedWidth, colMax)
+			calculatedWidth = colMax
+		}
+
 		t.streamWidths.Set(i, calculatedWidth)
 		t.logger.Debug("streamCalculateWidths: Col %d, SampleContentW=%d, PadW=%d, EllipsisBufIfTruncate=%d, VarianceBuf=%d -> FinalTotalColW=%d",
 			i, sampleContentDisplayWidth, currentTotalPaddingWidth, ellipsisWidthBuffer, varianceBuffer, calculatedWidth)
