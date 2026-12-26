@@ -74,6 +74,47 @@ func TestWrapBreakKeepsGraphemes(t *testing.T) {
 }
 
 // Regression Test
+// WrapBreak must keep blank lines, as the other wrap modes do. Without them the
+// lines of a cell no longer match the cell next to it, and empty rows are lost.
+func TestWrapBreakKeepsBlankLines(t *testing.T) {
+	expected := `
+	┌──────┬───────┐
+	│ STEP │ NOTE  │
+	├──────┼───────┤
+	│ 1    │ first │
+	│ 2    │       │
+	│ 3    │ third │
+	│      │       │
+	│ 4    │ last  │
+	└──────┴───────┘
+`
+	for _, tt := range []struct {
+		name string
+		wrap int
+	}{
+		{"WrapNormal", tw.WrapNormal},
+		{"WrapBreak", tw.WrapBreak},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			table := tablewriter.NewTable(&buf, tablewriter.WithRowAutoWrap(tt.wrap), tablewriter.WithRowMaxWidth(12))
+			table.Header([]string{"Step", "Note"})
+			for _, row := range [][]string{{"1\n2\n3", "first\n\nthird"}, {"", ""}, {"4", "last"}} {
+				if err := table.Append(row); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := table.Render(); err != nil {
+				t.Fatal(err)
+			}
+			if !visualCheck(t, tt.name+"KeepsBlankLines", buf.String(), expected) {
+				t.Error(table.Debug())
+			}
+		})
+	}
+}
+
+// Regression Test
 // #380 balanced SGR only when WrapNormal split a single word wider than the
 // column. Word-boundary wraps, WrapBreak, and explicit newlines inside a
 // colour span were left unbalanced, so the colour bled into the padding and
@@ -507,4 +548,160 @@ func TestMultiCharacterPaddingKeepsAlignedContent(t *testing.T) {
 	if !visualCheck(t, "MultiCharacterPaddingKeepsAlignedContent", buf.String(), expected) {
 		t.Error(table.Debug())
 	}
+}
+
+// Regression Test
+// A table with only a footer must keep its top border.
+func TestTopBorderWithFooterOnly(t *testing.T) {
+	t.Run("plain", func(t *testing.T) {
+		var buf bytes.Buffer
+		table := tablewriter.NewTable(&buf)
+		table.Footer([]string{"Total", "7"})
+		if err := table.Render(); err != nil {
+			t.Fatalf("Render failed: %v", err)
+		}
+
+		expected := `
+	┌───────┬───┐
+	│ Total │ 7 │
+	└───────┴───┘
+`
+		if !visualCheck(t, "TopBorderWithFooterOnly", buf.String(), expected) {
+			t.Error(table.Debug())
+		}
+	})
+
+	t.Run("multi-line footer", func(t *testing.T) {
+		var buf bytes.Buffer
+		table := tablewriter.NewTable(&buf)
+		table.Footer([]string{"Total\nitems", "7"})
+		if err := table.Render(); err != nil {
+			t.Fatalf("Render failed: %v", err)
+		}
+
+		expected := `
+	┌───────┬───┐
+	│ Total │ 7 │
+	│ items │   │
+	└───────┴───┘
+`
+		if !visualCheck(t, "TopBorderWithMultiLineFooterOnly", buf.String(), expected) {
+			t.Error(table.Debug())
+		}
+	})
+
+	t.Run("top border disabled", func(t *testing.T) {
+		var buf bytes.Buffer
+		table := tablewriter.NewTable(&buf, tablewriter.WithRendition(tw.Rendition{
+			Borders: tw.Border{Top: tw.Off},
+		}))
+		table.Footer([]string{"Total", "7"})
+		if err := table.Render(); err != nil {
+			t.Fatalf("Render failed: %v", err)
+		}
+
+		expected := `
+	│ Total │ 7 │
+	└───────┴───┘
+`
+		if !visualCheck(t, "TopBorderDisabledWithFooterOnly", buf.String(), expected) {
+			t.Error(table.Debug())
+		}
+	})
+}
+
+// Regression Test
+// Without rows, one line must separate the header from the footer.
+func TestLineBetweenHeaderAndFooterWithoutRows(t *testing.T) {
+	t.Run("plain", func(t *testing.T) {
+		var buf bytes.Buffer
+		table := tablewriter.NewTable(&buf)
+		table.Header([]string{"Item", "Price"})
+		table.Footer([]string{"Total", "0"})
+		if err := table.Render(); err != nil {
+			t.Fatalf("Render failed: %v", err)
+		}
+
+		expected := `
+	┌───────┬───────┐
+	│ ITEM  │ PRICE │
+	├───────┼───────┤
+	│ Total │     0 │
+	└───────┴───────┘
+`
+		if !visualCheck(t, "LineBetweenHeaderAndFooter", buf.String(), expected) {
+			t.Error(table.Debug())
+		}
+	})
+
+	t.Run("merged cells", func(t *testing.T) {
+		var buf bytes.Buffer
+		table := tablewriter.NewTable(&buf,
+			tablewriter.WithHeaderMergeMode(tw.MergeHorizontal),
+			tablewriter.WithFooterMergeMode(tw.MergeHorizontal),
+		)
+		table.Header([]string{"Item", "Item", "Price"})
+		table.Footer([]string{"", "Total", "0"})
+		if err := table.Render(); err != nil {
+			t.Fatalf("Render failed: %v", err)
+		}
+
+		expected := `
+	┌──────────────┬───────┐
+	│     ITEM     │ PRICE │
+	├──────────────┼───────┤
+	│        Total │     0 │
+	└──────────────┴───────┘
+`
+		if !visualCheck(t, "LineBetweenMergedHeaderAndFooter", buf.String(), expected) {
+			t.Error(table.Debug())
+		}
+	})
+
+	t.Run("header line disabled", func(t *testing.T) {
+		var buf bytes.Buffer
+		table := tablewriter.NewTable(&buf, tablewriter.WithRendition(tw.Rendition{
+			Settings: tw.Settings{Lines: tw.Lines{ShowHeaderLine: tw.Off}},
+		}))
+		table.Header([]string{"Item", "Price"})
+		table.Footer([]string{"Total", "0"})
+		if err := table.Render(); err != nil {
+			t.Fatalf("Render failed: %v", err)
+		}
+
+		expected := `
+	┌───────┬───────┐
+	│ ITEM  │ PRICE │
+	├───────┼───────┤
+	│ Total │     0 │
+	└───────┴───────┘
+`
+		if !visualCheck(t, "LineBetweenHeaderAndFooterHeaderLineOff", buf.String(), expected) {
+			t.Error(table.Debug())
+		}
+	})
+
+	t.Run("streaming with the footer set first", func(t *testing.T) {
+		var buf bytes.Buffer
+		table := tablewriter.NewTable(&buf, tablewriter.WithStreaming(tw.StreamConfig{Enable: true}))
+		if err := table.Start(); err != nil {
+			t.Fatalf("Start failed: %v", err)
+		}
+		table.Footer([]string{"Total", "0"})
+		table.Header([]string{"Item", "Price"})
+		if err := table.Close(); err != nil {
+			t.Fatalf("Close failed: %v", err)
+		}
+
+		expected := `
+	┌─────────┬────────┐
+	│  ITEM   │ PRICE  │
+	├─────────┼────────┤
+	│   Total │      0 │
+	└─────────┴────────┘
+`
+		if !visualCheck(t, "StreamLineBetweenHeaderAndFooter", buf.String(), expected) {
+			t.Error(table.Debug())
+		}
+	})
 }

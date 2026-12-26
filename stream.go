@@ -859,10 +859,33 @@ func (t *Table) streamRenderFooter(processedFooterLines [][]string) error {
 		t.lastRenderedPosition == tw.Header ||
 		t.lastRenderedPosition == tw.Position("separator")
 
+	// A footer that is the first thing rendered still starts the table, so it
+	// gets the top border that a header or a first row would have drawn.
+	if t.lastRenderedPosition == "" && cfg.Borders.Top.Enabled() && cfg.Settings.Lines.ShowTop.Enabled() {
+		t.logger.Debug("streamRenderFooter: Rendering table top border (first element is the footer).")
+		firstFooterLineResp := t.streamBuildCellContexts(
+			tw.Footer, 0, 0, processedFooterLines, t.streamFooterMerges, t.config.Footer,
+		)
+		f.Line(tw.Formatting{
+			Row: tw.RowContext{
+				Widths:       t.streamWidths,
+				ColMaxWidths: tw.CellWidth{PerColumn: t.streamWidths},
+				Next:         firstFooterLineResp.cells,
+				Position:     tw.Footer,
+				Location:     tw.LocationFirst,
+			},
+			Level:    tw.LevelHeader,
+			IsSubRow: false,
+
+			NormalizedWidths: t.streamWidths,
+		})
+	}
+
 	//  Render Row/Footer or Header/Footer Separator Line
 	// This separator is drawn if ShowFooterLine is enabled AND there was content before the footer.
-	// The last rendered position (t.lastRenderedPosition) should be Row or Header or "separator".
-	if hasContentAbove && cfg.Settings.Lines.ShowFooterLine.Enabled() && !hasTopPadding {
+	// The last rendered position (t.lastRenderedPosition) should be Row or Header. A "separator"
+	// is the header line of a table without rows, so no second line is drawn below it.
+	if hasContentAbove && t.lastRenderedPosition != tw.Position("separator") && cfg.Settings.Lines.ShowFooterLine.Enabled() && !hasTopPadding {
 
 		t.logger.Debug("streamRenderFooter: Rendering Row/Footer or Header/Footer separator line.")
 

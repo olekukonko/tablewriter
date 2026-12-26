@@ -52,15 +52,19 @@ func ParseInput(input string, cfg InputConfig) (InputResult, error) {
 	return result, nil
 }
 
+// utf8BOM is the UTF-8 signature some editors and tools write at the start of a file.
+const utf8BOM = "\ufeff"
+
 // ResolveInputFormat resolves "auto" by inspecting the first non-space byte of
-// the input. Invalid explicit formats fall back to auto-detection.
+// the input, after an optional UTF-8 signature. Invalid explicit formats fall
+// back to auto-detection.
 func ResolveInputFormat(requested, input string) string {
 	format := strings.ToLower(strings.TrimSpace(requested))
 	if format != "csv" && format != "json" {
 		format = "auto"
 	}
 	if format == "auto" {
-		trimmed := strings.TrimSpace(input)
+		trimmed := strings.TrimSpace(strings.TrimPrefix(input, utf8BOM))
 		if strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "[") {
 			return "json"
 		}

@@ -665,7 +665,13 @@ func (t *Table) renderFooter(ctx *renderContext, mctx *mergeContext) error {
 	// Declare paddingLineContentForContext with a default value
 	paddingLineContentForContext := make([]string, ctx.numCols)
 
-	if hasContentAbove && cfg.Settings.Lines.ShowFooterLine.Enabled() && !hasTopPadding && len(ctx.footerLines) > 0 {
+	if !hasContentAbove {
+		t.renderFooterOnlyTopBorder(ctx, mctx)
+	}
+
+	// Without rows, the header line already separates the header from the footer.
+	hasHeaderLineAbove := len(ctx.rowLines) == 0 && cfg.Settings.Lines.ShowHeaderLine.Enabled()
+	if hasContentAbove && !hasHeaderLineAbove && cfg.Settings.Lines.ShowFooterLine.Enabled() && !hasTopPadding && len(ctx.footerLines) > 0 {
 		ctx.logger.Debugf("Rendering footer separator line")
 		var lastLineAboveCtx *helperContext
 		var lastLineAligns map[int]tw.Align
@@ -1151,6 +1157,36 @@ func (t *Table) renderRow(ctx *renderContext, mctx *mergeContext) error {
 	return nil
 }
 
+// renderFooterOnlyTopBorder draws the top border of a table that has a footer
+// but neither a header nor rows, which would otherwise start without one.
+func (t *Table) renderFooterOnlyTopBorder(ctx *renderContext, mctx *mergeContext) {
+	cfg := ctx.cfg
+	if !cfg.Borders.Top.Enabled() || !cfg.Settings.Lines.ShowTop.Enabled() {
+		return
+	}
+	ctx.logger.Debug("Rendering table top border (footer only table)")
+	nextCells := make(map[int]tw.CellContext)
+	if len(ctx.footerLines) > 0 {
+		for j, cell := range padLine(ctx.footerLines[0], ctx.numCols) {
+			mergeState := tw.MergeState{}
+			if mctx.footerMerges != nil {
+				mergeState = mctx.footerMerges[j]
+			}
+			nextCells[j] = tw.CellContext{Data: cell, Merge: mergeState, Width: ctx.widths[tw.Footer].Get(j)}
+		}
+	}
+	ctx.renderer.Line(tw.Formatting{
+		Row: tw.RowContext{
+			Widths:   ctx.widths[tw.Footer],
+			Next:     nextCells,
+			Position: tw.Footer,
+			Location: tw.LocationFirst,
+		},
+		Level:    tw.LevelHeader,
+		IsSubRow: false,
+	})
+}
+
 func (t *Table) renderRowsTopBorder(ctx *renderContext, mctx *mergeContext) {
 	f := ctx.renderer
 	cfg := ctx.cfg
@@ -1226,14 +1262,11 @@ func (t *Table) wrapCellLines(cellContent string, config tw.CellConfig, effectiv
 					wrapped = append(wrapped, string(runes[:breakPoint])+tw.CharBreak)
 					currentLine = string(runes[breakPoint:])
 				}
-				if twwidth.Width(currentLine) > 0 {
+				// Keep a blank line, so the lines still match those of the other cells.
+				if twwidth.Width(currentLine) > 0 || len(wrapped) == 0 {
 					wrapped = append(wrapped, currentLine)
 				}
-				if len(wrapped) == 0 && twwidth.Width(line) > 0 && len(finalLinesForCell) == 0 {
-					finalLinesForCell = append(finalLinesForCell, line)
-				} else {
-					finalLinesForCell = append(finalLinesForCell, wrapped...)
-				}
+				finalLinesForCell = append(finalLinesForCell, wrapped...)
 			default:
 				finalLinesForCell = append(finalLinesForCell, line)
 			}

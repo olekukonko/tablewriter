@@ -57,14 +57,18 @@ const (
 	overwriteOn  = "override_on"
 )
 
-// CJK Language Codes (Prefixes)
-// Covers ISO 639-1 (2-letter) and common full names used in some systems.
-var cjkPrefixes = []string{
-	"zh", "ja", "ko", // Standard: Chinese, Japanese, Korean
-	"chi", "zho", // ISO 639-2/B and T for Chinese
-	"jpn", "kor", // ISO 639-2 for Japanese, Korean
-	"chinese", "japanese", "korean", // Full names (rare but possible in some legacy systems)
+// CJK Language Codes
+// Covers ISO 639-1 (2-letter) and ISO 639-2 (3-letter) codes. A code must be
+// the whole language part of the locale: "ko" is Korean, "kok" is Konkani.
+var cjkLanguages = map[string]bool{
+	"zh": true, "ja": true, "ko": true, // Standard: Chinese, Japanese, Korean
+	"chi": true, "zho": true, // ISO 639-2/B and T for Chinese
+	"jpn": true, "kor": true, // ISO 639-2 for Japanese, Korean
 }
+
+// CJK Language Names (Prefixes)
+// Full names used by some systems, e.g. "Chinese (Simplified)_China" on Windows.
+var cjkPrefixes = []string{"chinese", "japanese", "korean"}
 
 // CJK Region Codes
 // Checks for specific regions that imply CJK font usage (e.g., en_HK).
@@ -312,7 +316,16 @@ func getNormalizedLocale() string {
 
 // isCJKLocale determines if a given locale string corresponds to a CJK (Chinese, Japanese, Korean) language or region.
 func isCJKLocale(locale string) bool {
-	// Check Language Prefix
+	// Check Language Code
+	language := locale
+	if idx := strings.IndexAny(locale, "_-"); idx != -1 {
+		language = locale[:idx]
+	}
+	if cjkLanguages[language] {
+		return true
+	}
+
+	// Check Language Name
 	for _, prefix := range cjkPrefixes {
 		if strings.HasPrefix(locale, prefix) {
 			return true
