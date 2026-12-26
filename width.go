@@ -119,21 +119,29 @@ func (t *Table) applyGlobalWidthConstraints(ctx *renderContext, workingWidths tw
 					scaledHardMinimums.Set(colIdx, scaledMinW)
 					tempSum += scaledMinW
 				})
-				errorDiffMin := targetTotalColumnContentWidth - tempSum
-				if errorDiffMin != 0 && scaledHardMinimums.Len() > 0 {
-					sortedKeys := scaledHardMinimums.SortedKeys()
-					for i := 0; i < int(math.Abs(float64(errorDiffMin))); i++ {
-						keyToAdjust := sortedKeys[i%len(sortedKeys)]
-						val := scaledHardMinimums.Get(keyToAdjust)
-						adj := 1
-						if errorDiffMin < 0 {
-							adj = -1
+				// Rounding leaves the sum a few cells off the target. Give the
+				// difference to the widest columns, or take it from them, one cell
+				// at a time: a column that is already 1 wide cannot give any.
+				for errorDiffMin := targetTotalColumnContentWidth - tempSum; errorDiffMin != 0; {
+					widest := -1
+					for _, key := range scaledHardMinimums.SortedKeys() {
+						val := scaledHardMinimums.Get(key)
+						if errorDiffMin < 0 && val <= 1 {
+							continue
 						}
-						if val+adj >= 1 || (val+adj == 0 && targetTotalColumnContentWidth == 0) {
-							scaledHardMinimums.Set(keyToAdjust, val+adj)
-						} else if adj > 0 {
-							scaledHardMinimums.Set(keyToAdjust, val+adj)
+						if widest == -1 || val > scaledHardMinimums.Get(widest) {
+							widest = key
 						}
+					}
+					if widest == -1 {
+						break
+					}
+					if errorDiffMin < 0 {
+						scaledHardMinimums.Set(widest, scaledHardMinimums.Get(widest)-1)
+						errorDiffMin++
+					} else {
+						scaledHardMinimums.Set(widest, scaledHardMinimums.Get(widest)+1)
+						errorDiffMin--
 					}
 				}
 				finalWidths = scaledHardMinimums.Clone()
