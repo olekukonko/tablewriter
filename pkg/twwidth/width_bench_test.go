@@ -57,3 +57,20 @@ func BenchmarkWidthFunction(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkStripDanglingOpeners(b *testing.B) {
+	cases := map[string]string{
+		"CSI":           strings.Repeat("\033[31mhello\033[0m \033[34mworld\033[0m ", 10),
+		"ControlString": strings.Repeat("\033Pbody\033\\", 10),
+	}
+	for name, in := range cases {
+		b.Run(name, func(b *testing.B) {
+			b.SetBytes(int64(len(in)))
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				_ = stripDanglingOpeners(in)
+			}
+		})
+	}
+}

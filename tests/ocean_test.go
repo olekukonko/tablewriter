@@ -525,3 +525,114 @@ func TestOceanTableStreaming_WithFooter(t *testing.T) {
 		t.Error(tbl.Debug().String())
 	}
 }
+
+// TestOceanVerticalMergeSeparators checks that row separator lines leave
+// vertically and hierarchically merged cells open instead of drawing a
+// horizontal rule across them.
+func TestOceanVerticalMergeSeparators(t *testing.T) {
+	tests := []struct {
+		name      string
+		mergeMode int
+		header    []string
+		rows      [][]string
+		expected  string
+	}{
+		{
+			name:      "vertical",
+			mergeMode: tw.MergeVertical,
+			header:    []string{"Dept", "Team", "Status"},
+			rows: [][]string{
+				{"Eng", "API", "Active"},
+				{"Eng", "Web", "Active"},
+				{"Ops", "Web", "Idle"},
+			},
+			expected: `
+        ┌──────┬──────┬────────┐
+        │ DEPT │ TEAM │ STATUS │
+        ├──────┼──────┼────────┤
+        │ Eng  │ API  │ Active │
+        │      ├──────┤        │
+        │      │ Web  │        │
+        ├──────┤      ├────────┤
+        │ Ops  │      │ Idle   │
+        └──────┴──────┴────────┘
+`,
+		},
+		{
+			name:      "hierarchical",
+			mergeMode: tw.MergeHierarchical,
+			header:    []string{"Region", "City", "Lead"},
+			rows: [][]string{
+				{"EMEA", "Berlin", "Ada"},
+				{"EMEA", "Berlin", "Ben"},
+				{"EMEA", "Paris", "Cam"},
+				{"APAC", "Tokyo", "Dan"},
+			},
+			expected: `
+        ┌────────┬────────┬──────┐
+        │ REGION │  CITY  │ LEAD │
+        ├────────┼────────┼──────┤
+        │ EMEA   │ Berlin │ Ada  │
+        │        │        ├──────┤
+        │        │        │ Ben  │
+        │        ├────────┼──────┤
+        │        │ Paris  │ Cam  │
+        ├────────┼────────┼──────┤
+        │ APAC   │ Tokyo  │ Dan  │
+        └────────┴────────┴──────┘
+`,
+		},
+		{
+			name:      "both horizontal and vertical",
+			mergeMode: tw.MergeBoth,
+			header:    []string{"A", "B", "C"},
+			rows: [][]string{
+				{"same", "same", "1"},
+				{"same", "same", "2"},
+				{"x", "y", "3"},
+			},
+			expected: `
+        ┌──────┬──────┬───┐
+        │  A   │  B   │ C │
+        ├──────┴──────┼───┤
+        │ same        │ 1 │
+        │             ├───┤
+        │             │ 2 │
+        ├──────┬──────┼───┤
+        │ x    │ y    │ 3 │
+        └──────┴──────┴───┘
+`,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			tbl := tablewriter.NewTable(&buf,
+				tablewriter.WithRenderer(renderer.NewOcean()),
+				tablewriter.WithRendition(tw.Rendition{
+					Settings: tw.Settings{
+						Separators: tw.Separators{
+							BetweenRows: tw.On,
+						},
+					},
+				}),
+				tablewriter.WithConfig(tablewriter.Config{
+					Row: tw.CellConfig{
+						Merging: tw.CellMerging{Mode: tc.mergeMode},
+					},
+				}),
+			)
+			tbl.Header(tc.header)
+			if err := tbl.Bulk(tc.rows); err != nil {
+				t.Fatalf("Bulk failed: %v", err)
+			}
+			if err := tbl.Render(); err != nil {
+				t.Fatalf("Render failed: %v", err)
+			}
+			if !visualCheck(t, "OceanVerticalMergeSeparators/"+tc.name, buf.String(), tc.expected) {
+				t.Error(tbl.Debug().String())
+			}
+		})
+	}
+}

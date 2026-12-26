@@ -123,6 +123,7 @@ func (t *Table) Close() error {
 	t.lastRenderedMergeState = nil
 	t.lastRenderedPosition = ""
 	t.streamFooterLines = nil
+	t.streamFooterCounts = nil
 	t.streamFooterMerges = nil
 	// t.streamWidths should persist if we want to make multiple Start/Close calls on same config?
 	// For now, let's assume Start re-evaluates. If widths are from StreamConfig, they'd be reused.
@@ -176,6 +177,7 @@ func (t *Table) Start() error {
 	t.lastRenderedLineContent = nil
 	t.lastRenderedPosition = "" // Reset last rendered position
 	t.streamFooterLines = nil   // Reset footer buffer
+	t.streamFooterCounts = nil  // Reset footer line counts
 	t.streamFooterMerges = nil  // Reset footer merge states
 	t.streamNumCols = 0         // Reset derived column count
 
@@ -222,6 +224,7 @@ func (t *Table) Start() error {
 		t.lastRenderedLineContent = nil
 		t.lastRenderedPosition = ""
 		t.streamFooterLines = nil
+		t.streamFooterCounts = nil
 		t.streamFooterMerges = nil
 		t.streamWidths = tw.NewMapper[int, int]() // Clear any widths that might have been set
 		t.streamNumCols = 0
@@ -415,6 +418,24 @@ func (t *Table) deriveStreamWidths(sampling []string, config tw.CellConfig) {
 			// calculatedWidth = currentTotalPaddingWidth // This would make it just wide enough for padding
 			// For now, let truly empty sample + no min width result in 0.
 			calculatedWidth = 0 // Explicitly set to 0 if it ended up non-positive and no content
+		}
+
+		// The sampled section's own maximum still applies: a column must not
+		// start out wider than ColMaxWidths allows just because the sample
+		// was long. As in batch mode, the per-column value wins over the
+		// global one, and both count the padding.
+		colMax := 0
+		if config.ColMaxWidths.PerColumn != nil {
+			if w, ok := config.ColMaxWidths.PerColumn.OK(i); ok && w > 0 {
+				colMax = w
+			}
+		}
+		if colMax == 0 && config.ColMaxWidths.Global > 0 {
+			colMax = config.ColMaxWidths.Global
+		}
+		if colMax > 0 && calculatedWidth > colMax {
+			t.logger.Debug("streamCalculateWidths: Col %d, CalculatedW=%d exceeds ColMaxWidths %d. Capping.", i, calculatedWidth, colMax)
+			calculatedWidth = colMax
 		}
 
 		t.streamWidths.Set(i, calculatedWidth)
@@ -859,10 +880,39 @@ func (t *Table) streamRenderFooter(processedFooterLines [][]string) error {
 		t.lastRenderedPosition == tw.Header ||
 		t.lastRenderedPosition == tw.Position("separator")
 
+	// A footer that is the first thing rendered still starts the table, so it
+	// gets the top border that a header or a first row would have drawn.
+	if t.lastRenderedPosition == "" && cfg.Borders.Top.Enabled() && cfg.Settings.Lines.ShowTop.Enabled() {
+		t.logger.Debug("streamRenderFooter: Rendering table top border (first element is the footer).")
+		firstFooterLineResp := t.streamBuildCellContexts(
+			tw.Footer, 0, 0, processedFooterLines, t.streamFooterMerges, t.config.Footer,
+		)
+		f.Line(tw.Formatting{
+			Row: tw.RowContext{
+				Widths:       t.streamWidths,
+				ColMaxWidths: tw.CellWidth{PerColumn: t.streamWidths},
+				Next:         firstFooterLineResp.cells,
+				Position:     tw.Footer,
+				Location:     tw.LocationFirst,
+			},
+			Level:    tw.LevelHeader,
+			IsSubRow: false,
+
+			NormalizedWidths: t.streamWidths,
+		})
+	}
+
 	//  Render Row/Footer or Header/Footer Separator Line
 	// This separator is drawn if ShowFooterLine is enabled AND there was content before the footer.
-	// The last rendered position (t.lastRenderedPosition) should be Row or Header or "separator".
-	if hasContentAbove && cfg.Settings.Lines.ShowFooterLine.Enabled() && !hasTopPadding {
+	// The last rendered position (t.lastRenderedPosition) should be Row or Header. A "separator"
+	// is the header line of a table without rows, so no second line is drawn below it.
+	//
+	// A header that no row followed has not drawn its own line yet: that line
+	// waits for the first row. It is drawn here instead, whether or not the
+	// footer line is enabled, as it is when the table is rendered in one go.
+	drawFooterLine := hasContentAbove && t.lastRenderedPosition != tw.Position("separator") && cfg.Settings.Lines.ShowFooterLine.Enabled() && !hasTopPadding
+	drawPendingHeaderLine := t.lastRenderedPosition == tw.Header && cfg.Settings.Lines.ShowHeaderLine.Enabled()
+	if drawFooterLine || drawPendingHeaderLine {
 
 		t.logger.Debug("streamRenderFooter: Rendering Row/Footer or Header/Footer separator line.")
 
@@ -916,6 +966,7 @@ func (t *Table) streamRenderFooter(processedFooterLines [][]string) error {
 			nextResp := t.streamBuildCellContexts(tw.Footer, 0, 0, processedFooterLines, footerMerges, t.config.Footer)
 			resp.nextCells = nextResp.cells
 		}
+		markFillerCells(resp.cells, nil, -1)
 		t.logger.Debug("streamRenderFooter: Rendering footer top padding line: %v (loc: %v)", paddingLine, location)
 		f.Footer([][]string{paddingLine}, tw.Formatting{
 			Row: tw.RowContext{
@@ -945,6 +996,7 @@ func (t *Table) streamRenderFooter(processedFooterLines [][]string) error {
 			footerMerges, // Pass footer-specific merges if calculated and stored
 			t.config.Footer,
 		)
+		markFillerCells(resp.cells, t.streamFooterCounts, i)
 
 		// Special Location logic for the *very last line* of the table if this footer line is it.
 		// This is complex because bottom border might follow.
@@ -984,6 +1036,7 @@ func (t *Table) streamRenderFooter(processedFooterLines [][]string) error {
 	if t.config.Footer.Padding.Global.Bottom != tw.Empty || t.hasPerColumnBottomPadding() {
 		contextCells, formattedPaddingCells := t.footerBottomPaddingCells(footerWidths, footerMerges, t.streamNumCols)
 		paddingCells := t.buildCoreCellContexts(formattedPaddingCells, footerMerges, footerWidths, nil, nil, t.streamNumCols)
+		markFillerCells(paddingCells, nil, -1)
 		t.renderer.Footer([][]string{formattedPaddingCells}, tw.Formatting{
 			Row: tw.RowContext{
 				Widths:       footerWidths,
@@ -1221,9 +1274,11 @@ func (t *Table) streamStoreFooter(footers []string) error {
 		return nil
 	}
 
-	processedFooterLines := t.prepareContent(footers, t.config.Footer, t.streamWidths)
+	processedFooterLines, lineCounts := t.prepareContentLines(footers, t.config.Footer, t.streamWidths)
 	processedFooterLines, t.streamFooterMerges = t.prepareWithMerges(processedFooterLines, t.config.Footer, tw.Footer)
+	coverMovedText(lineCounts, processedFooterLines)
 	t.streamFooterLines = processedFooterLines
+	t.streamFooterCounts = lineCounts
 	t.logger.Debug("streamStoreFooter: Processed and stored footer lines: %d lines. Content: %v", len(t.streamFooterLines), t.streamFooterLines)
 
 	return nil

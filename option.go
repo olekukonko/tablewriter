@@ -37,11 +37,13 @@ func WithAutoHide(state tw.State) Option {
 	}
 }
 
-// WithBehavior applies a behavior configuration to the table.
+// WithBehavior applies a behavior configuration to the table. Settings left unset
+// in behavior keep their current value, as with WithConfig, so the defaults
+// (trimming, struct tags) stay in effect unless they are set explicitly.
 // Logs the change if debugging is enabled.
 func WithBehavior(behavior tw.Behavior) Option {
 	return func(target *Table) {
-		target.config.Behavior = behavior
+		target.config.Behavior = mergeBehavior(target.config.Behavior, behavior)
 		if target.logger != nil {
 			target.logger.Debugf("Option: WithBehavior applied to Table: %+v", behavior)
 		}

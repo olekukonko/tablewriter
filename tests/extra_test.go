@@ -36,6 +36,7 @@ func TestAutoHideColumnPosition(t *testing.T) {
 	}{
 		{"Blueprint", func() tw.Renderer { return renderer.NewBlueprint() }},
 		{"Colorized", func() tw.Renderer { return renderer.NewColorized() }},
+		{"Ocean", func() tw.Renderer { return renderer.NewOcean() }},
 	}
 
 	for _, r := range renderers {
@@ -218,6 +219,7 @@ func TestAutoHideWithMergedCells(t *testing.T) {
 	}{
 		{"Blueprint", func() tw.Renderer { return renderer.NewBlueprint() }},
 		{"Colorized", func() tw.Renderer { return renderer.NewColorized() }},
+		{"Ocean", func() tw.Renderer { return renderer.NewOcean() }},
 	}
 
 	for _, r := range renderers {

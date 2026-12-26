@@ -391,20 +391,19 @@ func (h *HTML) renderRowCell(row []string, cells map[int]tw.CellContext, pos tw.
 	if colIdx < len(row) {
 		originalContent = row[colIdx]
 	}
+	// Terminal escape sequences (colors, hyperlinks) mean nothing in HTML and
+	// would show as stray characters, so only the text they style is kept.
+	if strings.ContainsRune(originalContent, '\x1b') {
+		originalContent = svgANSI.ReplaceAllLiteralString(originalContent, tw.Empty)
+	}
 	processedContent := originalContent
 	containsNewline := strings.Contains(originalContent, "\n")
 
 	if h.config.EscapeContent {
-		if containsNewline {
-			const newlinePlaceholder = "[[--HTML_RENDERER_BR_PLACEHOLDER--]]"
-			tempContent := strings.ReplaceAll(originalContent, "\n", newlinePlaceholder)
-			escapedContent := html.EscapeString(tempContent)
-			processedContent = strings.ReplaceAll(escapedContent, newlinePlaceholder, "<br>")
-		} else {
-			processedContent = html.EscapeString(originalContent)
-		}
-	} else if containsNewline {
-		processedContent = strings.ReplaceAll(originalContent, "\n", "<br>")
+		processedContent = html.EscapeString(originalContent)
+	}
+	if containsNewline {
+		processedContent = strings.ReplaceAll(processedContent, "\n", "<br>")
 	}
 
 	if containsNewline && h.config.AddLinesTag {

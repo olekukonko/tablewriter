@@ -179,7 +179,7 @@ func parseEditorConfig(path string) int {
 
 	scanner := bufio.NewScanner(f)
 	inMatch := false
-	globalWidth := 0
+	indentWidth := 0
 
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
@@ -193,7 +193,7 @@ func parseEditorConfig(path string) int {
 
 			knownExts := []string{".go", ".py", ".js", ".ts", ".java", ".rs"}
 			for _, ext := range knownExts {
-				if strings.Contains(pattern, ext) {
+				if patternHasExt(pattern, ext) {
 					inMatch = true
 					break
 				}
@@ -201,7 +201,7 @@ func parseEditorConfig(path string) int {
 			continue
 		}
 
-		if !inMatch && globalWidth == 0 {
+		if !inMatch {
 			continue
 		}
 
@@ -215,29 +215,46 @@ func parseEditorConfig(path string) int {
 		switch key {
 		case "tab_width":
 			if w, err := strconv.Atoi(val); err == nil && w > 0 {
-				if inMatch {
-					return clamp(w)
-				}
-				if globalWidth == 0 {
-					globalWidth = w
-				}
+				return clamp(w)
 			}
 		case "indent_size":
 			if val == "tab" {
 				continue
 			}
 			if w, err := strconv.Atoi(val); err == nil && w > 0 {
-				if inMatch {
-					return clamp(w)
-				}
-				if globalWidth == 0 {
-					globalWidth = w
+				if indentWidth == 0 {
+					indentWidth = clamp(w)
 				}
 			}
 		}
 	}
 
-	return globalWidth
+	return indentWidth
+}
+
+// patternHasExt reports whether an editorconfig section pattern ends in ext, so
+// that it names files with that extension: "*.js" and "*.{js,py}" do, while
+// "*.json", "*.jsx", "*.js.map" and "*.js-backup" do not. A brace list counts
+// only when it is the last part of the pattern and ext is one of its entries.
+func patternHasExt(pattern, ext string) bool {
+	pattern = strings.TrimSpace(pattern)
+	if strings.HasSuffix(pattern, ext) {
+		return true
+	}
+	if !strings.HasSuffix(pattern, "}") {
+		return false
+	}
+	open := strings.LastIndex(pattern, "{")
+	if open < 1 || pattern[open-1] != '.' {
+		return false
+	}
+	name := strings.TrimPrefix(ext, ".")
+	for _, item := range strings.Split(pattern[open+1:len(pattern)-1], ",") {
+		if strings.TrimSpace(item) == name {
+			return true
+		}
+	}
+	return false
 }
 
 // projectHeuristic returns 4 for known project types.

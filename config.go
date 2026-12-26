@@ -1316,6 +1316,23 @@ func mergeCellPadding(dst, src tw.CellConfig) tw.CellConfig {
 	return dst
 }
 
+// mergeBehavior merges a source Behavior into a destination Behavior. States left
+// unset in the source and an empty tag list keep the destination's value.
+func mergeBehavior(dst, src tw.Behavior) tw.Behavior {
+	dst.AutoHide = mergeState(dst.AutoHide, src.AutoHide)
+	dst.TrimSpace = mergeState(dst.TrimSpace, src.TrimSpace)
+	dst.TrimTab = mergeState(dst.TrimTab, src.TrimTab)
+	dst.TrimLine = mergeState(dst.TrimLine, src.TrimLine)
+	dst.Compact.Merge = mergeState(dst.Compact.Merge, src.Compact.Merge)
+	dst.Header.Hide = mergeState(dst.Header.Hide, src.Header.Hide)
+	dst.Footer.Hide = mergeState(dst.Footer.Hide, src.Footer.Hide)
+	dst.Structs.AutoHeader = mergeState(dst.Structs.AutoHeader, src.Structs.AutoHeader)
+	if len(src.Structs.Tags) > 0 {
+		dst.Structs.Tags = src.Structs.Tags
+	}
+	return dst
+}
+
 // mergeConfig merges a source Config into a destination Config, prioritizing non-default source values.
 // It performs deep merging for complex types like Header, Row, Footer, and Stream.
 func mergeConfig(dst, src Config) Config {
@@ -1324,19 +1341,7 @@ func mergeConfig(dst, src Config) Config {
 	}
 
 	dst.Debug = src.Debug || dst.Debug
-	dst.Behavior.AutoHide = mergeState(dst.Behavior.AutoHide, src.Behavior.AutoHide)
-	dst.Behavior.TrimSpace = mergeState(dst.Behavior.TrimSpace, src.Behavior.TrimSpace)
-	dst.Behavior.TrimTab = mergeState(dst.Behavior.TrimTab, src.Behavior.TrimTab)
-	dst.Behavior.TrimLine = mergeState(dst.Behavior.TrimLine, src.Behavior.TrimLine)
-	dst.Behavior.Compact.Merge = mergeState(dst.Behavior.Compact.Merge, src.Behavior.Compact.Merge)
-	dst.Behavior.Header.Hide = mergeState(dst.Behavior.Header.Hide, src.Behavior.Header.Hide)
-	dst.Behavior.Footer.Hide = mergeState(dst.Behavior.Footer.Hide, src.Behavior.Footer.Hide)
-	dst.Behavior.Structs.AutoHeader = mergeState(dst.Behavior.Structs.AutoHeader, src.Behavior.Structs.AutoHeader)
-
-	// check lent of tags
-	if len(src.Behavior.Structs.Tags) > 0 {
-		dst.Behavior.Structs.Tags = src.Behavior.Structs.Tags
-	}
+	dst.Behavior = mergeBehavior(dst.Behavior, src.Behavior)
 
 	if src.Widths.Global != 0 {
 		dst.Widths.Global = src.Widths.Global

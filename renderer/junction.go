@@ -75,7 +75,6 @@ func (jr *Junction) RenderJunction(leftColIdx, rightColIdx int) string {
 		(jr.ctx.Level == tw.LevelBody && jr.ctx.Row.Location == tw.LocationFirst && len(jr.ctx.Row.Previous) == 0)
 	isBottom := (jr.ctx.Level == tw.LevelFooter && jr.ctx.Row.Location == tw.LocationEnd) ||
 		(jr.ctx.Level == tw.LevelBody && jr.ctx.Row.Location == tw.LocationEnd && !jr.ctx.HasFooter)
-	isPreFooter := jr.ctx.Level == tw.LevelFooter && (jr.ctx.Row.Position == tw.Row || jr.ctx.Row.Position == tw.Header)
 
 	if isTop {
 		if isSpannedNext {
@@ -104,48 +103,6 @@ func (jr *Junction) RenderJunction(leftColIdx, rightColIdx int) string {
 			return jr.borderTint.Apply(symbol)
 		}
 		symbol := jr.sym.BottomMid()
-		return jr.borderTint.Apply(symbol)
-	}
-
-	if isPreFooter {
-		if vPassThruLStrict && vPassThruRStrict {
-			symbol := jr.sym.Column()
-			return jr.separatorTint.Apply(symbol)
-		}
-		if vPassThruLStrict {
-			symbol := jr.sym.MidLeft()
-			return jr.borderTint.Apply(symbol)
-		}
-		if vPassThruRStrict {
-			symbol := jr.sym.MidRight()
-			return jr.borderTint.Apply(symbol)
-		}
-		if mergeCurrentL.Horizontal.Present {
-			if !mergeCurrentL.Horizontal.End && mergeCurrentR.Horizontal.Present && !mergeCurrentR.Horizontal.End {
-				jr.logger.Debugf("Footer separator: H-merge continues from col %d to %d (mid-span), using BottomMid", leftColIdx, rightColIdx)
-				symbol := jr.sym.BottomMid()
-				return jr.borderTint.Apply(symbol)
-			}
-			if !mergeCurrentL.Horizontal.End && mergeCurrentR.Horizontal.Present && mergeCurrentR.Horizontal.End {
-				jr.logger.Debugf("Footer separator: H-merge ends at col %d, using BottomMid", rightColIdx)
-				symbol := jr.sym.BottomMid()
-				return jr.borderTint.Apply(symbol)
-			}
-			if mergeCurrentL.Horizontal.End && !mergeCurrentR.Horizontal.Present {
-				jr.logger.Debugf("Footer separator: H-merge ends at col %d, next col %d not merged, using Center", leftColIdx, rightColIdx)
-				symbol := jr.sym.Center()
-				return jr.borderTint.Apply(symbol)
-			}
-		}
-		if isSpannedNext {
-			symbol := jr.sym.BottomMid()
-			return jr.borderTint.Apply(symbol)
-		}
-		if isSpannedCurrent {
-			symbol := jr.sym.TopMid()
-			return jr.borderTint.Apply(symbol)
-		}
-		symbol := jr.sym.Center()
 		return jr.borderTint.Apply(symbol)
 	}
 

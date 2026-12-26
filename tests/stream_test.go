@@ -1515,3 +1515,56 @@ func TestStreamStartCloseWithoutData(t *testing.T) {
 		t.Errorf("expected no output, got:\n%s", got)
 	}
 }
+
+// A streamed table that only receives a footer must still open with a top
+// border, as it does when it starts with a header or a row.
+func TestStreamFooterOnlyTopBorder(t *testing.T) {
+	render := func(t *testing.T, opts ...tablewriter.Option) string {
+		t.Helper()
+		var buf bytes.Buffer
+		opts = append([]tablewriter.Option{tablewriter.WithStreaming(tw.StreamConfig{Enable: true})}, opts...)
+		st := tablewriter.NewTable(&buf, opts...)
+		if err := st.Start(); err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		st.Footer("Total", "7")
+		if err := st.Close(); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+		return buf.String()
+	}
+
+	t.Run("blueprint", func(t *testing.T) {
+		expected := `
+	┌─────────┬────────┐
+	│   Total │      7 │
+	└─────────┴────────┘
+`
+		if !visualCheck(t, "StreamFooterOnlyTopBorder", render(t), expected) {
+			t.Fail()
+		}
+	})
+
+	t.Run("ocean", func(t *testing.T) {
+		expected := `
+	┌─────────┬────────┐
+	│   Total │      7 │
+	└─────────┴────────┘
+`
+		got := render(t, tablewriter.WithRenderer(renderer.NewOcean()))
+		if !visualCheck(t, "StreamFooterOnlyTopBorderOcean", got, expected) {
+			t.Fail()
+		}
+	})
+
+	t.Run("top border disabled", func(t *testing.T) {
+		expected := `
+	│   Total │      7 │
+	└─────────┴────────┘
+`
+		got := render(t, tablewriter.WithRendition(tw.Rendition{Borders: tw.Border{Top: tw.Off}}))
+		if !visualCheck(t, "StreamFooterOnlyTopBorderDisabled", got, expected) {
+			t.Fail()
+		}
+	})
+}

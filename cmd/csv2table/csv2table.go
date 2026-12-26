@@ -24,8 +24,8 @@ var (
 	fileName     = flag.String("f", "", "Set CSV file path (e.g., sample.csv). If empty and -p is not set, STDIN is used.")
 	header       = flag.Bool("h", true, "Treat the first row as a header.")
 	inferColumns = flag.Bool("infer", true, "Attempt to infer and normalize column counts if CSV rows are ragged. If false, CSV parsing errors on mismatched columns will halt.")
-	// add namespace
-	logger       = ll.Namespace("csv2table").Handler(lh.NewColorizedHandler(os.Stdout))
+	// Log to stderr: stdout carries the table, which is often redirected to a file.
+	logger       = ll.Namespace("csv2table").Handler(lh.NewColorizedHandler(os.Stderr))
 	pipe         = flag.Bool("p", false, "Read CSV data from STDIN (standard input). Overrides -f if both are set.")
 	rendererType = flag.String("renderer", "blueprint", "Set table renderer (blueprint|colorized|markdown|html|svg|ocean).")
 	rowAutoWrap  = flag.String("wrap", "normal", "Set row auto-wrap mode (normal|truncate|break|none).")
@@ -103,7 +103,7 @@ func process(r io.Reader, outputTarget io.Writer) (err error) {
 			return fmt.Errorf("error reading CSV during inference pass: %w", errRead)
 		}
 		if data.Empty() {
-			fmt.Println("No data to display (CSV empty or unreadable in inference pass).")
+			fmt.Fprintln(os.Stderr, "No data to display (CSV empty or unreadable in inference pass).")
 			return nil
 		}
 		logger.Infof("Inferred max columns: %d", data.MaxColumns())
@@ -119,7 +119,7 @@ func process(r io.Reader, outputTarget io.Writer) (err error) {
 				return fmt.Errorf("error reading CSV (ReadAll, no inference): %w.\nIf CSV has ragged rows, try enabling -infer flag", errRead)
 			}
 			if data.Empty() {
-				fmt.Println("No data to display.")
+				fmt.Fprintln(os.Stderr, "No data to display.")
 				return nil
 			}
 			headerRecord = data.Header

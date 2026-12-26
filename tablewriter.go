@@ -46,6 +46,7 @@ type Table struct {
 	streamOutput            *renderOutput                 // Tracks destination write errors during streaming
 	streamWidths            tw.Mapper[int, int]           // Fixed column widths for streaming mode, calculated once
 	streamFooterLines       [][]string                    // Processed footer lines for streaming, stored until Close().
+	streamFooterCounts      []int                         // Lines each footer cell has before it is filled up to the footer height
 	streamFooterMerges      map[int]tw.MergeState         // Horizontal merge states for streaming footer, stored until Close().
 	headerRendered          bool                          // Tracks if header has been rendered in streaming mode
 	firstRowRendered        bool                          // Tracks if the first data row has been rendered in streaming mode
@@ -207,7 +208,9 @@ func (t *Table) Caption(caption tw.Caption) *Table { // This is the one we modif
 		t.logger.Debugf("[Table.Caption] Input Spot was SpotNone, defaulting Spot to SpotBottomCenter (%d)", caption.Spot)
 	}
 
-	if caption.Align == "" || caption.Align == tw.AlignDefault || caption.Align == tw.AlignNone {
+	// tw.AlignDefault is tw.AlignLeft, so it is not a sign that no alignment
+	// was given: only an empty or "none" alignment follows the spot.
+	if caption.Align == "" || caption.Align == tw.AlignNone {
 		caption.Align = captionAlignForSpot(caption.Spot)
 		t.logger.Debugf("[Table.Caption] Input Align was empty/default, defaulting Align to %s for Spot %d", caption.Align, caption.Spot)
 	}
@@ -484,6 +487,7 @@ func (t *Table) Reset() {
 
 	t.streamWidths = tw.NewMapper[int, int]()
 	t.streamFooterLines = nil
+	t.streamFooterCounts = nil
 	t.streamFooterMerges = nil
 	t.headerRendered = false
 	t.firstRowRendered = false
@@ -755,7 +759,7 @@ func (t *Table) printTopBottomCaption(w io.Writer, actualTableWidth int) {
 
 	for i, line := range wrappedCaptionLines {
 		align := t.caption.Align
-		if align == "" || align == tw.AlignDefault || align == tw.AlignNone {
+		if align == "" || align == tw.AlignNone {
 			align = captionAlignForSpot(t.caption.Spot)
 			t.logger.Debugf("[printCaption] Line %d: Alignment defaulted to %s based on Spot %v", i, align, t.caption.Spot)
 		}

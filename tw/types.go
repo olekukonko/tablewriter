@@ -95,10 +95,11 @@ func (a Align) Validate() error {
 
 type Alignment []Align
 
+// Add returns a new Alignment with aligns appended to a. The receiver is not modified.
 func (a Alignment) Add(aligns ...Align) Alignment {
-	aa := make(Alignment, len(aligns))
-	copy(aa, aligns)
-	return aa
+	aa := make(Alignment, len(a), len(a)+len(aligns))
+	copy(aa, a)
+	return append(aa, aligns...)
 }
 
 // Copy creates a new independent copy of the Alignment

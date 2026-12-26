@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"encoding/xml"
 	"errors"
+	"io"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -113,10 +115,11 @@ func TestStreamingFinalizationWriteError(t *testing.T) {
 func TestCSVOutput(t *testing.T) {
 	binary := buildCSV2Table(t)
 	tests := []struct {
-		name  string
-		args  []string
-		stdin string
-		want  []string
+		name       string
+		args       []string
+		stdin      string
+		want       []string
+		wantStderr []string
 	}{
 		{
 			name:  "ascii symbols",
@@ -191,10 +194,10 @@ func TestCSVOutput(t *testing.T) {
 			args:  []string{"-symbols", "nope"},
 			stdin: "Name,Age\nAlice,30\n",
 			want: []string{
-				"Default symbol style 'nope', using default (Light).",
 				"│ NAME  │ AGE │",
 				"│ Alice │ 30  │",
 			},
+			wantStderr: []string{"Default symbol style 'nope', using default (Light)."},
 		},
 	}
 
@@ -214,6 +217,76 @@ func TestCSVOutput(t *testing.T) {
 					t.Fatalf("stdout=%q, want %q", stdout.String(), want)
 				}
 			}
+			for _, want := range tc.wantStderr {
+				if !strings.Contains(stderr.String(), want) {
+					t.Fatalf("stderr=%q, want %q", stderr.String(), want)
+				}
+			}
 		})
 	}
+}
+
+// Log lines used to go to stdout, in front of the table, so redirecting the
+// output of the svg or html renderer to a file gave a file that does not open.
+func TestStdoutCarriesOnlyTheTable(t *testing.T) {
+	binary := buildCSV2Table(t)
+
+	run := func(t *testing.T, stdin string, args ...string) (string, string) {
+		t.Helper()
+		cmd := exec.Command(binary, args...)
+		cmd.Stdin = strings.NewReader(stdin)
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
+		if err := cmd.Run(); err != nil {
+			t.Fatalf("csv2table failed: %v; stdout=%q stderr=%q", err, stdout.String(), stderr.String())
+		}
+		return stdout.String(), stderr.String()
+	}
+
+	t.Run("svg", func(t *testing.T) {
+		stdout, _ := run(t, "name,age\nAlice,30\n", "-p", "-renderer", "svg")
+		if !strings.HasPrefix(stdout, "<svg") {
+			t.Errorf("stdout does not start with the SVG document: %q", stdout)
+		}
+		decoder := xml.NewDecoder(strings.NewReader(stdout))
+		for {
+			if _, err := decoder.Token(); err == io.EOF {
+				break
+			} else if err != nil {
+				t.Fatalf("stdout is not well-formed XML: %v\n%q", err, stdout)
+			}
+		}
+	})
+
+	for _, renderer := range []string{"blueprint", "markdown", "html"} {
+		t.Run(renderer, func(t *testing.T) {
+			variants := [][]string{
+				{"-p", "-renderer", renderer},
+				{"-p", "-renderer", renderer, "-infer=false"},
+			}
+			if renderer != "html" { // html does not support streaming
+				variants = append(variants, []string{"-p", "-renderer", renderer, "-s"})
+			}
+			for _, args := range variants {
+				stdout, _ := run(t, "name,age\nAlice,30\n", args...)
+				if strings.Contains(stdout, "INFO") || strings.Contains(stdout, "[csv2table]") {
+					t.Errorf("%v: log output on stdout: %q", args, stdout)
+				}
+				if !strings.Contains(strings.ToLower(stdout), "alice") {
+					t.Errorf("%v: table missing from stdout: %q", args, stdout)
+				}
+			}
+		})
+	}
+
+	t.Run("no data", func(t *testing.T) {
+		stdout, stderr := run(t, "", "-p", "-renderer", "html")
+		if strings.TrimSpace(stdout) != "" {
+			t.Errorf("stdout = %q, want it empty", stdout)
+		}
+		if !strings.Contains(stderr, "No data to display") {
+			t.Errorf("stderr = %q, want the notice", stderr)
+		}
+	})
 }

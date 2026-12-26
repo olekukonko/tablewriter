@@ -3,6 +3,7 @@ package renderer
 import (
 	"testing"
 
+	"github.com/olekukonko/tablewriter/pkg/twwidth"
 	"github.com/olekukonko/tablewriter/tw"
 )
 
@@ -37,6 +38,32 @@ func TestFormatCellPartsAlignment(t *testing.T) {
 				t.Fatalf("formatCellParts = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestFormatCellPartsMultiCellPadding(t *testing.T) {
+	tests := []struct {
+		name    string
+		padding tw.Padding
+		align   tw.Align
+		want    string
+	}{
+		{"left", tw.Padding{Left: "..", Right: ".."}, tw.AlignLeft, "..ab......"},
+		{"right", tw.Padding{Left: "..", Right: ".."}, tw.AlignRight, "......ab.."},
+		{"center", tw.Padding{Left: "..", Right: ".."}, tw.AlignCenter, "....ab...."},
+		{"right, pad cut short", tw.Padding{Left: "<>", Right: "|"}, tw.AlignRight, "<><><><ab|"},
+		{"right, wide rune", tw.Padding{Left: "\u4e2d", Right: "|"}, tw.AlignRight, "\u4e2d\u4e2d\u4e2d ab|"},
+	}
+	for _, tt := range tests {
+		for _, merge := range []bool{false, true} {
+			got := formatCellParts("ab", 10, tt.padding, tt.align, cellFormatOptions{mergePaddingIntoFill: merge}).String()
+			if w := twwidth.Width(got); w != 10 {
+				t.Errorf("%s (merge=%v): width = %d, want 10 (%q)", tt.name, merge, w, got)
+			}
+			if got != tt.want {
+				t.Errorf("%s (merge=%v): got %q, want %q", tt.name, merge, got, tt.want)
+			}
+		}
 	}
 }
 

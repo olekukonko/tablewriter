@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/olekukonko/errors"
 	"github.com/olekukonko/ll"
@@ -125,6 +126,18 @@ func (t *Table) convertItemToCells(item any) ([]string, error) {
 	if stringer, ok := item.(fmt.Stringer); ok {
 		t.logger.Debugf("convertItemToCells: Item (non-struct, type %T) is fmt.Stringer. Using String().", item)
 		return []string{stringer.String()}, nil
+	}
+
+	// A slice or array that convertSliceToStrings does not list by type, such as
+	// a named slice type, an array or a slice of another element type, is still
+	// a row: one cell per element, like []string and []any.
+	if rv := reflect.ValueOf(item); rv.Kind() == reflect.Slice || rv.Kind() == reflect.Array {
+		cells := make([]string, rv.Len())
+		for i := range cells {
+			cells[i] = t.convertToString(rv.Index(i).Interface())
+		}
+		t.logger.Debugf("convertItemToCells: Item (type %T) is a slice or array. Expanded into %d cells.", item, len(cells))
+		return cells, nil
 	}
 
 	t.logger.Debugf("convertItemToCells: Item (type %T) is a basic type. Treating as single cell via convertToString.", item)
@@ -253,7 +266,9 @@ func (t *Table) convertToString(value any) string {
 			return fmt.Sprintf("[reader error: %v]", err) // Keep fmt.Sprintf for rare error case
 		}
 		if buf.Len() == maxReadSize {
-			buf.WriteString(tw.CharEllipsis)
+			// The cut may fall inside a multi-byte character; drop the
+			// partial bytes so the cell stays valid UTF-8.
+			return trimIncompleteRune(buf.String()) + tw.CharEllipsis
 		}
 		return buf.String()
 	case sql.NullString:
@@ -339,6 +354,22 @@ func (t *Table) convertToString(value any) string {
 	}
 }
 
+// trimIncompleteRune removes a multi-byte character that was cut short at the
+// end of s. Text that ends on a complete character, or that is not UTF-8 to
+// begin with, is returned as it is.
+func trimIncompleteRune(s string) string {
+	for i := 1; i <= utf8.UTFMax && i <= len(s); i++ {
+		if !utf8.RuneStart(s[len(s)-i]) {
+			continue
+		}
+		if !utf8.FullRuneInString(s[len(s)-i:]) {
+			return s[:len(s)-i]
+		}
+		break
+	}
+	return s
+}
+
 // convertSQLNull renders the generic sql.Null[T] like the concrete sql.Null*
 // types handled in convertToString: the wrapped value when Valid, empty
 // otherwise. Without this the struct falls through to fmt and cells show
@@ -376,7 +407,7 @@ func (t *Table) convertToStringer(input any) ([]string, error) {
 		if cachedFunc, ok := t.stringerCache.Get(inputType); ok {
 			t.logger.Debugf("convertToStringer: Cache hit for type %v", inputType)
 			// We can proceed to call it immediately because it's already been validated/cached
-			results := cachedFunc.Call([]reflect.Value{reflect.ValueOf(input)})
+			results := callStringer(cachedFunc, []reflect.Value{reflect.ValueOf(input)})
 			if len(results) == 1 && results[0].Type() == reflect.TypeOf([]string{}) {
 				return results[0].Interface().([]string), nil
 			}
@@ -388,6 +419,7 @@ func (t *Table) convertToStringer(input any) ([]string, error) {
 
 	// Robust type checking for the stringer function
 	validSignature := stringerFuncVal.Kind() == reflect.Func &&
+		!stringerFuncVal.IsNil() &&
 		stringerFuncType.NumIn() == 1 &&
 		stringerFuncType.NumOut() == 1 &&
 		stringerFuncType.Out(0) == reflect.TypeOf([]string{})
@@ -425,7 +457,7 @@ func (t *Table) convertToStringer(input any) ([]string, error) {
 		callArgs = []reflect.Value{reflect.ValueOf(input)}
 	}
 
-	resultValues := stringerFuncVal.Call(callArgs)
+	resultValues := callStringer(stringerFuncVal, callArgs)
 
 	// Add to cache if enabled (not nil) and input type is valid
 	if t.stringerCache != nil && inputType != nil {
@@ -433,6 +465,13 @@ func (t *Table) convertToStringer(input any) ([]string, error) {
 	}
 
 	return resultValues[0].Interface().([]string), nil
+}
+
+func callStringer(fn reflect.Value, args []reflect.Value) []reflect.Value {
+	if fn.Type().IsVariadic() {
+		return fn.CallSlice(args)
+	}
+	return fn.Call(args)
 }
 
 // isNilValue reports whether v is nil or a nil pointer. Calling Format or

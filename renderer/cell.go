@@ -114,6 +114,24 @@ func fitCellWidth(output string, width int, align tw.Align, prependShortfall boo
 	return output
 }
 
+// fillCells repeats pad to exactly width display cells. The pad can be wider than
+// one cell, so the last one may be cut short; cells it can't fill are spaces.
+func fillCells(pad string, width int) string {
+	if width <= 0 {
+		return tw.Empty
+	}
+	padWidth := twwidth.Width(pad)
+	if padWidth <= 0 {
+		return strings.Repeat(tw.Space, width)
+	}
+	fill := strings.Repeat(pad, (width+padWidth-1)/padWidth)
+	if padWidth > 1 {
+		fill = twwidth.Truncate(fill, width)
+		fill += strings.Repeat(tw.Space, max(width-twwidth.Width(fill), 0))
+	}
+	return fill
+}
+
 // formatCellParts lays out a cell's content, padding, and alignment in a
 // shared representation that renderers can color or assemble as needed.
 func formatCellParts(content string, width int, padding tw.Padding, align tw.Align, opts cellFormatOptions) cellParts {
@@ -190,8 +208,8 @@ func formatCellParts(content string, width int, padding tw.Padding, align tw.Ali
 		leftPadWidth:     leftPadWidth,
 		rightPadWidth:    rightPadWidth,
 		leftPad:          leftPadChar,
-		leftFill:         strings.Repeat(leftFillChar, leftFillWidth),
-		rightFill:        strings.Repeat(rightFillChar, rightFillWidth),
+		leftFill:         fillCells(leftFillChar, leftFillWidth),
+		rightFill:        fillCells(rightFillChar, rightFillWidth),
 		rightPad:         rightPadChar,
 		leftRegionWidth:  leftPadWidth + leftFillWidth,
 		rightRegionWidth: rightFillWidth + rightPadWidth,
@@ -201,11 +219,11 @@ func formatCellParts(content string, width int, padding tw.Padding, align tw.Ali
 		switch align {
 		case tw.AlignRight:
 			parts.leftPad = tw.Empty
-			parts.leftFill = strings.Repeat(leftFillChar, leftFillWidth+leftPadWidth)
+			parts.leftFill = fillCells(leftFillChar, leftFillWidth+leftPadWidth)
 		case tw.AlignCenter:
 		default:
 			parts.rightPad = tw.Empty
-			parts.rightFill = strings.Repeat(rightFillChar, rightFillWidth+rightPadWidth)
+			parts.rightFill = fillCells(rightFillChar, rightFillWidth+rightPadWidth)
 		}
 	}
 

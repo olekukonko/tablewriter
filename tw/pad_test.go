@@ -62,3 +62,36 @@ func TestPadAlignment(t *testing.T) {
 		}
 	}
 }
+
+// A wide character that would straddle the last cell is dropped whole, which
+// leaves the truncated text one cell short. Pad still has to return exactly
+// the width it was asked for, or the cell border after it shifts left.
+func TestPadFillsWidthAfterWideTruncation(t *testing.T) {
+	tests := []struct {
+		name  string
+		s     string
+		pad   string
+		width int
+		align Align
+		want  string
+	}{
+		{"left", "\u65e5\u672c", ".", 3, AlignLeft, "\u65e5."},
+		{"right", "\u65e5\u672c", ".", 3, AlignRight, ".\u65e5"},
+		{"center", "\u65e5\u672c", ".", 3, AlignCenter, ".\u65e5"},
+		{"mixed narrow and wide", "ab\u65e5\u672c", ".", 3, AlignLeft, "ab."},
+		{"no room for any character", "\u65e5\u672c", ".", 1, AlignLeft, "."},
+		{"wide text that fits the cut exactly", "\u65e5\u672c\u8a9e", ".", 4, AlignLeft, "\u65e5\u672c"},
+		{"narrow text is only truncated", "abcdef", ".", 3, AlignRight, "abc"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := Pad(tc.s, tc.pad, tc.width, tc.align)
+			if got != tc.want {
+				t.Errorf("Pad(%q, %q, %d, %v) = %q, want %q", tc.s, tc.pad, tc.width, tc.align, got, tc.want)
+			}
+			if w := twwidth.Width(got); w != tc.width {
+				t.Errorf("Pad(%q, %q, %d, %v) is %d cells wide, want %d", tc.s, tc.pad, tc.width, tc.align, w, tc.width)
+			}
+		})
+	}
+}

@@ -5,9 +5,12 @@ import (
 	"errors"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/olekukonko/tablewriter/internal/csvinput"
 )
+
+const utf8BOM = "\ufeff"
 
 // NewCSV Start A new table by importing from a CSV file
 // Takes io.Writer and a CSV file name. An initial UTF-8 byte order mark is ignored.
@@ -30,6 +33,8 @@ func NewCSV(writer io.Writer, fileName string, hasHeader bool, opts ...Option) (
 // NewCSVReader Start a New Table Writer with csv.Reader
 // This enables customisation such as reader.Comma = ';'
 // See http://golang.org/src/pkg/encoding/csv/reader.go?s=3213:3671#L94
+// A UTF-8 byte order mark at the start of the input is not part of the first
+// field and is removed, as NewCSV does.
 func NewCSVReader(writer io.Writer, csvReader *csv.Reader, hasHeader bool, opts ...Option) (*Table, error) {
 	if csvReader == nil {
 		return nil, errors.New("csvReader cannot be nil")
@@ -38,6 +43,16 @@ func NewCSVReader(writer io.Writer, csvReader *csv.Reader, hasHeader bool, opts 
 	// Create a new table instance using the modern API and provided options.
 	// Options configure the table's appearance and behavior (renderer, borders, etc.).
 	t := NewTable(writer, opts...) // Logger setup happens here if WithLogger/WithDebug is passed
+
+	// encoding/csv keeps a byte order mark as the start of the first field.
+	// Only the first record of an unread reader can carry one.
+	atStart := csvReader.InputOffset() == 0
+	stripBOM := func(record []string) {
+		if atStart && len(record) > 0 {
+			record[0] = strings.TrimPrefix(record[0], utf8BOM)
+		}
+		atStart = false
+	}
 
 	// Process header row if specified
 	if hasHeader {
@@ -54,6 +69,7 @@ func NewCSVReader(writer io.Writer, csvReader *csv.Reader, hasHeader bool, opts 
 			t.logger.Errorf("NewCSVReader: Error reading CSV header: %v", err)
 			return nil, err // Return nil *Table on critical read error
 		}
+		stripBOM(headers)
 
 		// Check if the read header is genuinely empty (e.g., a blank line in the CSV)
 		isEmptyHeader := true
@@ -84,6 +100,7 @@ func NewCSVReader(writer io.Writer, csvReader *csv.Reader, hasHeader bool, opts 
 			t.logger.Errorf("NewCSVReader: Error reading CSV record: %v", err)
 			return nil, err // Return nil *Table on critical read error
 		}
+		stripBOM(record)
 
 		// Append the record to the table's internal buffer (for batch rendering).
 		// The Table.Append method handles conversion and storage.
