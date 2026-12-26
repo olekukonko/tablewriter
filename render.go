@@ -279,12 +279,8 @@ func (t *Table) prepareContexts() (*renderContext, *mergeContext, error) {
 
 	t.applyHorizontalMerges(tw.Header, ctx, mctx.headerMerges)
 
-	mergeMode := t.config.Row.Merging.Mode
-	if mergeMode == 0 {
-		mergeMode = t.config.Row.Formatting.MergeMode
-	}
+	mergeMode := effectiveMergeMode(t.config.Row)
 
-	// Now check against the effective mode
 	if mergeMode&tw.MergeVertical != 0 {
 		t.applyVerticalMerges(ctx, mctx)
 	}
