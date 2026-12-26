@@ -383,7 +383,7 @@ func TestSVGHorizontalMergeOverlappingAndNestedSpans(t *testing.T) {
 
 	svg := buf.String()
 	expectedFragments := []string{
-		"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"202.00\" height=\"96.00\"",
+		"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"212.00\" height=\"96.00\"",
 		"<rect x=\"1.00\" y=\"1.00\" width=\"57.00\"",
 		"<rect x=\"59.00\" y=\"1.00\" width=\"78.50\"",
 		"<rect x=\"138.50\" y=\"1.00\" width=\"41.50\"",
@@ -774,5 +774,50 @@ func TestSVGMaxWidth(t *testing.T) {
 	want := []string{"ITEM", "NOTE", "Milk", "a long note that", "", "has to wrap"}
 	if !slices.Equal(svg.Text, want) {
 		t.Errorf("rendered text = %q, want %q", svg.Text, want)
+	}
+}
+
+// TestSVGCellsAfterHorizontalMerge verifies that the cells after a merged cell keep
+// their own text and that their columns are as wide as it needs.
+func TestSVGCellsAfterHorizontalMerge(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf,
+		tablewriter.WithRenderer(renderer.NewSVG(defaultSVGConfigForTests(false))),
+		tablewriter.WithRowMergeMode(tw.MergeHorizontal),
+		tablewriter.WithFooterMergeMode(tw.MergeHorizontal),
+	)
+	if err := table.Append([]string{"Sum", "Sum", "a long description", ""}); err != nil {
+		t.Fatal(err)
+	}
+	table.Footer([]string{"", "Total", "5", ""})
+	if err := table.Render(); err != nil {
+		t.Fatal(err)
+	}
+	expected := `<svg xmlns="http://www.w3.org/2000/svg" width="181.00" height="39.00" font-family="Arial" font-size="10.00">
+<style>text { stroke: none; }</style>
+  <rect x="1.00" y="1.00" width="43.00" height="18.00" fill="#FFF"/>
+  <text x="4.00" y="10.00" fill="#000" text-anchor="start" dominant-baseline="middle">Sum</text>
+  <rect x="45.00" y="1.00" width="114.00" height="18.00" fill="#FFF"/>
+  <text x="48.00" y="10.00" fill="#000" text-anchor="start" dominant-baseline="middle">a long description</text>
+  <rect x="160.00" y="1.00" width="20.00" height="18.00" fill="#FFF"/>
+  <text x="163.00" y="10.00" fill="#000" text-anchor="start" dominant-baseline="middle"></text>
+  <rect x="1.00" y="20.00" width="43.00" height="18.00" fill="#DDD"/>
+  <text x="41.00" y="29.00" fill="#000" text-anchor="end" dominant-baseline="middle">Total</text>
+  <rect x="45.00" y="20.00" width="114.00" height="18.00" fill="#DDD"/>
+  <text x="156.00" y="29.00" fill="#000" text-anchor="end" dominant-baseline="middle">5</text>
+  <rect x="160.00" y="20.00" width="20.00" height="18.00" fill="#DDD"/>
+  <text x="177.00" y="29.00" fill="#000" text-anchor="end" dominant-baseline="middle"></text>
+  <g class="table-borders" stroke="black" stroke-width="1.00" stroke-linecap="square">
+    <line x1="0.50" y1="0.50" x2="180.50" y2="0.50" />
+    <line x1="0.50" y1="19.50" x2="180.50" y2="19.50" />
+    <line x1="0.50" y1="38.50" x2="180.50" y2="38.50" />
+    <line x1="0.50" y1="0.50" x2="0.50" y2="38.50" />
+    <line x1="44.50" y1="0.50" x2="44.50" y2="38.50" />
+    <line x1="159.50" y1="0.50" x2="159.50" y2="38.50" />
+    <line x1="180.50" y1="0.50" x2="180.50" y2="38.50" />
+  </g>
+</svg>`
+	if !visualCheckSVG(t, t.Name(), buf.String(), expected) {
+		t.Error(table.Debug())
 	}
 }
