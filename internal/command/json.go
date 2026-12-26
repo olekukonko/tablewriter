@@ -19,8 +19,10 @@ type jsonField struct {
 
 // ParseJSONTable decodes JSON input into a header and rows. Supported shapes
 // are arrays of objects, arrays of arrays, objects with "headers"/"columns"
-// and "rows", objects with a "data" array, and plain objects.
+// and "rows", objects with a "data" array, and plain objects. A UTF-8 signature
+// at the start of the input is ignored.
 func ParseJSONTable(input string, useHeader bool) ([]string, [][]string, bool, error) {
+	input = strings.TrimPrefix(input, utf8BOM)
 	decoder := json.NewDecoder(strings.NewReader(input))
 	decoder.UseNumber()
 	value, err := decodeJSONValue(decoder)
