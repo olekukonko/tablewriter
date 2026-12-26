@@ -6,6 +6,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/olekukonko/ll"
 
@@ -799,7 +800,7 @@ func (s *SVG) renderVisualLine(visualLineData []string, ctx tw.Formatting, posit
 		if strings.ContainsRune(textToRender, '\x1b') {
 			textToRender = svgANSI.ReplaceAllLiteralString(textToRender, "")
 		}
-		escapedCell := html.EscapeString(textToRender)
+		escapedCell := html.EscapeString(svgValidText(textToRender))
 		fmt.Fprintf(&s.svgElements, `  <text x="%.2f" y="%.2f" fill="%s" text-anchor="%s" dominant-baseline="middle">%s</text>%s`,
 			textX, textY, html.EscapeString(textColor), cellTextAnchor, escapedCell, "\n")
 		currentX += rectWidth + s.config.StrokeWidth
@@ -819,4 +820,50 @@ func (s *SVG) storeVisualLine(sectionIdx int, lineData []string, ctx tw.Formatti
 	s.allVisualLineCtx[sectionIdx] = append(s.allVisualLineCtx[sectionIdx], ctx)
 	hasCurrent := ctx.Row.Current != nil
 	s.debug("Stored line in section %d, has context: %v", sectionIdx, hasCurrent)
+}
+
+// svgValidText removes the characters XML 1.0 does not allow in a document,
+// even when escaped: C0 controls other than tab, line feed and carriage
+// return, U+FFFE, U+FFFF and invalid UTF-8. A single one makes the whole SVG
+// unreadable for XML parsers.
+func svgValidText(s string) string {
+	valid := func(r rune) bool {
+		switch {
+		case r == '\t', r == '\n', r == '\r':
+			return true
+		case r < 0x20, r == 0xFFFE, r == 0xFFFF:
+			return false
+		}
+		return true
+	}
+	clean := true
+	for i, r := range s {
+		if !valid(r) {
+			clean = false
+			break
+		}
+		if r == utf8.RuneError {
+			if _, size := utf8.DecodeRuneInString(s[i:]); size == 1 {
+				clean = false
+				break
+			}
+		}
+	}
+	if clean {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i, r := range s {
+		if !valid(r) {
+			continue
+		}
+		if r == utf8.RuneError {
+			if _, size := utf8.DecodeRuneInString(s[i:]); size == 1 {
+				continue
+			}
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
