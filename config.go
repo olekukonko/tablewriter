@@ -1316,7 +1316,6 @@ func mergeCellPadding(dst, src tw.CellConfig) tw.CellConfig {
 	return dst
 }
 
-// mergeConfig merges a source Config into a destination Config, prioritizing non-default source values.
 // mergeBehavior merges a source Behavior into a destination Behavior. States left
 // unset in the source and an empty tag list keep the destination's value.
 func mergeBehavior(dst, src tw.Behavior) tw.Behavior {
@@ -1334,6 +1333,7 @@ func mergeBehavior(dst, src tw.Behavior) tw.Behavior {
 	return dst
 }
 
+// mergeConfig merges a source Config into a destination Config, prioritizing non-default source values.
 // It performs deep merging for complex types like Header, Row, Footer, and Stream.
 func mergeConfig(dst, src Config) Config {
 	if src.MaxWidth != 0 {
