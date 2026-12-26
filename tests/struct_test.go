@@ -799,14 +799,22 @@ func TestStructAlignmentOverrides(t *testing.T) {
 		Amount int `tw:"align=right,header_align=left"`
 	}
 	table.Header("Amount")
-	if err := table.Append(item{42}); err != nil {
-		t.Fatal(err)
+	// The first value makes the column wider than the header and the row checked below.
+	for _, amount := range []int{1234567890, 42} {
+		if err := table.Append(item{amount}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := table.Render(); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(buf.String(), "│     42 │") {
-		t.Errorf("expected right-aligned amount, got\n%s", buf.String())
+	for _, tt := range []struct{ name, line string }{
+		{"left-aligned header", "│ AMOUNT     │"},
+		{"right-aligned row", "│         42 │"},
+	} {
+		if !strings.Contains(buf.String(), tt.line+"\n") {
+			t.Errorf("expected %s %q, got\n%s", tt.name, tt.line, buf.String())
+		}
 	}
 	if defaults[0] != tw.AlignCenter {
 		t.Errorf("WithAlignment input changed to %v", defaults)
