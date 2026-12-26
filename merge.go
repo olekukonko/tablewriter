@@ -48,11 +48,7 @@ func (t *Table) applyFooterLeadMerge(position tw.Position, content [][]string, r
 // No return value.
 func (t *Table) applyHierarchicalMerges(ctx *renderContext, mctx *mergeContext) {
 	// First, ensure we should even run this logic.
-	// Check both the new CellMerging struct and the deprecated Formatting field.
-	mergeMode := t.config.Row.Merging.Mode
-	if mergeMode == 0 {
-		mergeMode = t.config.Row.Formatting.MergeMode
-	}
+	mergeMode := effectiveMergeMode(t.config.Row)
 	if !(mergeMode&tw.MergeHierarchical != 0) {
 		return
 	}
@@ -204,11 +200,7 @@ func (t *Table) applyHorizontalMerges(position tw.Position, ctx *renderContext, 
 // No return value.
 func (t *Table) applyVerticalMerges(ctx *renderContext, mctx *mergeContext) {
 	// First, ensure we should even run this logic.
-	// Check both the new CellMerging struct and the deprecated Formatting field.
-	mergeMode := t.config.Row.Merging.Mode
-	if mergeMode == 0 {
-		mergeMode = t.config.Row.Formatting.MergeMode
-	}
+	mergeMode := effectiveMergeMode(t.config.Row)
 	if !(mergeMode&tw.MergeVertical != 0) {
 		return
 	}
@@ -482,7 +474,7 @@ func (t *Table) prepareFooter(ctx *renderContext, mctx *mergeContext) {
 		return
 	}
 
-	t.logger.Debugf("Preparing footer with merge mode: %d", t.config.Footer.Formatting.MergeMode)
+	t.logger.Debugf("Preparing footer with merge mode: %d", effectiveMergeMode(t.config.Footer))
 
 	globalLimitActive := t.effectiveMaxWidth() > 0
 	var footerContent [][]string
@@ -507,8 +499,9 @@ func (t *Table) prepareFooter(ctx *renderContext, mctx *mergeContext) {
 // Parameters include content, config, and position (Header, Row, Footer).
 // Returns processed lines, merge states, and horizontal merge map.
 func (t *Table) prepareWithMerges(content [][]string, config tw.CellConfig, position tw.Position) ([][]string, map[int]tw.MergeState) {
+	mergeMode := effectiveMergeMode(config)
 	t.logger.Call(func(l *ll.Logger) {
-		l.Debugf("PrepareWithMerges START: position=%s, mergeMode=%d", position, config.Formatting.MergeMode)
+		l.Debugf("PrepareWithMerges START: position=%s, mergeMode=%d", position, mergeMode)
 	})
 	if len(content) == 0 {
 		t.logger.Debugf("PrepareWithMerges END: No content.")
@@ -544,7 +537,7 @@ func (t *Table) prepareWithMerges(content [][]string, config tw.CellConfig, posi
 		result[i] = padLine(content[i], numCols)
 	}
 
-	if config.Formatting.MergeMode&tw.MergeHorizontal != 0 {
+	if mergeMode&tw.MergeHorizontal != 0 {
 		t.logger.Debugf("Checking for horizontal merges (logical cell comparison) for %d visual lines, %d columns", len(content), numCols)
 
 		t.applyFooterLeadMerge(position, content, result, numCols, mergeMap, horzMergeMap)

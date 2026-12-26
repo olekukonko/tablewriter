@@ -14,7 +14,7 @@ import (
 func (t *Table) analyzeHeaderMergeSpans(ctx *renderContext) map[int]int {
 	// Analyze header merges for optimization
 	var headerMergeSpans map[int]int
-	if t.config.Header.Formatting.MergeMode&tw.MergeHorizontal != 0 && len(ctx.headerLines) > 0 {
+	if effectiveMergeMode(t.config.Header)&tw.MergeHorizontal != 0 && len(ctx.headerLines) > 0 {
 		headerMergeSpans = make(map[int]int)
 		visitedCols := make(map[int]bool)
 		firstHeaderLine := ctx.headerLines[0]
@@ -292,7 +292,7 @@ func (t *Table) computeNaturalColumnWidths(ctx *renderContext, headerMergeSpans 
 			maxRowFooterWidth := tw.Max(t.rowWidths.Get(i), t.footerWidths.Get(i))
 			headerCellOriginalWidth := t.headerWidths.Get(i)
 			if t.config.Behavior.Compact.Merge.Enabled() &&
-				t.config.Header.Formatting.MergeMode&tw.MergeHorizontal != 0 &&
+				effectiveMergeMode(t.config.Header)&tw.MergeHorizontal != 0 &&
 				headerMergeSpans != nil {
 				isColInHeaderMerge := false
 				for startCol, span := range headerMergeSpans {
@@ -390,7 +390,7 @@ func (t *Table) ensureStreamWidthsCalculated(sampleData []string, sectionConfig 
 func (t *Table) expandMergedHeaderWidths(ctx *renderContext, naturalColumnWidths tw.Mapper[int, int], headerMergeSpans map[int]int) tw.Mapper[int, int] {
 	// Expand columns for merged header content if needed
 	workingWidths := naturalColumnWidths.Clone()
-	if t.config.Header.Formatting.MergeMode&tw.MergeHorizontal != 0 && headerMergeSpans != nil {
+	if effectiveMergeMode(t.config.Header)&tw.MergeHorizontal != 0 && headerMergeSpans != nil {
 		if span, isOneBigMerge := headerMergeSpans[0]; isOneBigMerge && span == ctx.numCols && ctx.numCols > 0 {
 			var firstHeaderCellLogicalContentBuilder strings.Builder
 			for _, hLine := range ctx.headerLines {
