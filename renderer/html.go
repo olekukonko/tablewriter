@@ -467,6 +467,11 @@ func (h *HTML) renderRowCell(originalContent string, cellCtx tw.CellContext, isH
 	}
 
 	// Process content
+	// Terminal escape sequences (colors, hyperlinks) mean nothing in HTML and
+	// would show as stray characters, so only the text they style is kept.
+	if strings.ContainsRune(originalContent, '\x1b') {
+		originalContent = svgANSI.ReplaceAllLiteralString(originalContent, tw.Empty)
+	}
 	processedContent = originalContent
 	containsNewline := strings.Contains(originalContent, "\n")
 
