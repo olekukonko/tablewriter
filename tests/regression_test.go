@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/olekukonko/tablewriter"
@@ -448,6 +449,42 @@ func TestWrapNormalSplitsWordsWiderThanColumn(t *testing.T) {
 				t.Fatalf("cell content was lost: got %q, want %q; table:\n%s", got, want, buf.String())
 			}
 		})
+	}
+}
+
+// Regression Test
+// A short word before a word of more than 46340 columns made Render run forever
+// in twwarp.WrapWords when the table had a max width.
+func TestWrapNormalVeryLongWord(t *testing.T) {
+	const length = 50000
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf, tablewriter.WithMaxWidth(80))
+	if err := table.Append([]string{"1", "token: " + strings.Repeat("x", length)}); err != nil {
+		t.Fatal(err)
+	}
+
+	done := make(chan error, 1)
+	go func() { done <- table.Render() }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Render failed: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Render did not return")
+	}
+
+	out := buf.String()
+	if !strings.Contains(out, "token:") {
+		t.Error("the short word did not reach the output")
+	}
+	if got := strings.Count(out, "x"); got != length {
+		t.Errorf("got %d characters of the long word, want %d", got, length)
+	}
+	for i, line := range strings.Split(out, "\n") {
+		if width := twwidth.Width(line); width > 80 {
+			t.Fatalf("line %d is %d columns wide, exceeding 80", i+1, width)
+		}
 	}
 }
 

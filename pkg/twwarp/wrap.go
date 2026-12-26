@@ -8,7 +8,6 @@
 package twwarp
 
 import (
-	"math"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -165,9 +164,6 @@ func WrapWords(words []string, spc, lim, pen int) [][]string {
 	}
 	nbrk := make([]int, n)
 	cost := make([]int, n)
-	for i := range cost {
-		cost[i] = math.MaxInt32
-	}
 	remainderLen := lengths[n-1] // Uses updated lengths
 	for i := n - 1; i >= 0; i-- {
 		if i < n-1 {
@@ -189,7 +185,8 @@ func WrapWords(words []string, spc, lim, pen int) [][]string {
 			if phraseLen > lim {
 				c += pen // too-long lines get a worse penalty
 			}
-			if c < cost[i] {
+			// the first break is always taken, so cost[i] needs no initial value
+			if j == i+1 || c < cost[i] {
 				cost[i] = c
 				nbrk[i] = j
 			}
