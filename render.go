@@ -1,7 +1,9 @@
 package tablewriter
 
 import (
+	"fmt"
 	"io"
+	"reflect"
 	"strings"
 
 	"github.com/olekukonko/errors"
@@ -336,10 +338,34 @@ func (t *Table) processVariadic(elements []any) []any {
 			copy(out, v)
 			return out
 		}
+		if out, ok := unpackCells(elements[0]); ok {
+			t.logger.Debugf("Detected single %T argument. Unpacking it.", elements[0])
+			return out
+		}
 	}
 
 	t.logger.Debugf("Input has multiple elements or single non-slice. Using variadic elements as-is.")
 	return elements
+}
+
+// unpackCells returns the elements of a slice or array as separate cells, so
+// that Header and Footer read []int, []float64, an array or a named slice type
+// the way Append does. A value that formats itself and a []byte, which is
+// text, stay one cell.
+func unpackCells(value any) ([]any, bool) {
+	switch value.(type) {
+	case nil, []byte, tw.Formatter, fmt.Stringer:
+		return nil, false
+	}
+	rv := reflect.ValueOf(value)
+	if rv.Kind() != reflect.Slice && rv.Kind() != reflect.Array {
+		return nil, false
+	}
+	out := make([]any, rv.Len())
+	for i := range out {
+		out[i] = rv.Index(i).Interface()
+	}
+	return out, true
 }
 
 // render generates the table output using the configured renderer.
