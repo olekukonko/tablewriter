@@ -207,6 +207,14 @@ func (t *Table) Start() error {
 	// The table width is only known once the renderer writes, so the writer is
 	// wrapped to place the caption around the streamed output.
 	output := &renderOutput{writer: t.writer}
+	// Counters see everything the stream writes, as they do in a batch render.
+	if len(t.counters) > 0 {
+		allWriters := []io.Writer{t.writer}
+		for _, c := range t.counters {
+			allWriters = append(allWriters, c)
+		}
+		output.writer = io.MultiWriter(allWriters...)
+	}
 	t.streamOutput = output
 	t.streamCaption = &streamCaptionWriter{t: t, w: output}
 	err := t.renderer.Start(t.streamCaption)
