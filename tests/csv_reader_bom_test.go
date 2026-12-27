@@ -52,6 +52,22 @@ func TestNewCSVReaderIgnoresBOM(t *testing.T) {
 	})
 
 	// U+FEFF further into the input is data (a zero width no-break space).
+	t.Run("after skipped lines", func(t *testing.T) {
+		var buf bytes.Buffer
+		reader := csv.NewReader(strings.NewReader("# comment\n\n" + bom + "a\n"))
+		reader.Comment = '#'
+		table, err := tablewriter.NewCSVReader(&buf, reader, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := table.Render(); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(buf.String(), bom+"a") {
+			t.Errorf("U+FEFF after skipped lines was removed:\n%q", buf.String())
+		}
+	})
+
 	t.Run("only at the start", func(t *testing.T) {
 		var buf bytes.Buffer
 		reader := csv.NewReader(strings.NewReader("skipped\n" + bom + "a\n"))
