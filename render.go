@@ -417,6 +417,14 @@ func (t *Table) render() error {
 	isTopOrBottomCaption := hasCaption &&
 		(t.caption.Spot >= tw.SpotTopLeft && t.caption.Spot <= tw.SpotBottomRight)
 
+	// HTML has an element for the caption, inside the table. Let such a renderer
+	// write it instead of printing plain text above or below the output.
+	captionRenderer, rendersCaption := t.renderer.(interface{ WriteCaption(tw.Caption) error })
+	rendersCaption = rendersCaption && isTopOrBottomCaption
+	if rendersCaption {
+		isTopOrBottomCaption = false
+	}
+
 	var tableStringBuffer *strings.Builder
 	finalWriter := t.writer
 	targetWriter := finalWriter
@@ -442,6 +450,13 @@ func (t *Table) render() error {
 	if err := ctx.renderer.Start(t.writer); err != nil {
 		t.logger.Errorf("Renderer Start() error: %v", err)
 		return errors.Newf("renderer start failed").Wrap(err)
+	}
+
+	if rendersCaption {
+		if err := captionRenderer.WriteCaption(t.caption); err != nil {
+			t.logger.Errorf("Renderer WriteCaption() error: %v", err)
+			return errors.Newf("failed to render caption").Wrap(err)
+		}
 	}
 
 	// A zero width can also come from WithColumnWidths. Let renderers that
