@@ -232,6 +232,33 @@ func TestWrapStringWithSpacesMultiByteLastWord(t *testing.T) {
 	}
 }
 
+func TestWrapStringWithSpacesLeadingSpaces(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		in      string
+		lim     int
+		want    []string
+		wantLim int
+	}{
+		{"leading spaces reduce line budget", "    hello world foo bar", 10, []string{"    hello", "    world", "    foo", "    bar"}, 10},
+		{"trailing spaces do not move a word", "  hello world   ", 13, []string{"  hello world   "}, 13},
+		{"leading spaces wider than limit", "      foo bar", 4, []string{"      foo", "      bar"}, 9},
+		{"leading spaces plus long word raises limit", "    abcdefgh ij", 10, []string{"    abcdefgh", "    ij"}, 12},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, lim := WrapStringWithSpaces(tc.in, tc.lim)
+			if !reflect.DeepEqual(got, tc.want) || lim != tc.wantLim {
+				t.Errorf("WrapStringWithSpaces(%q, %d) = (%q, %d), want (%q, %d)", tc.in, tc.lim, got, lim, tc.want, tc.wantLim)
+			}
+			for _, line := range got {
+				if w := twwidth.Width(strings.TrimRight(line, " ")); w > lim {
+					t.Errorf("line %q has width %d, exceeds returned limit %d", line, w, lim)
+				}
+			}
+		})
+	}
+}
+
 func TestWrapWords(t *testing.T) {
 	long := strings.Repeat("x", 50000)
 	wide := strings.Repeat("あ", 25000)

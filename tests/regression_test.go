@@ -402,6 +402,29 @@ func TestWrapNormalKeepsMultiByteLastWord(t *testing.T) {
 	}
 }
 
+// Regression Test: leading spaces under TrimSpace=Off must count toward the
+// column width budget so trailing words are not truncated by the renderer.
+func TestWrapNormalIndentedCellFitsColumn(t *testing.T) {
+	var buf bytes.Buffer
+	widths := tw.NewMapper[int, int]()
+	widths.Set(0, 12)
+	table := tablewriter.NewTable(&buf, tablewriter.WithConfig(tablewriter.Config{
+		Behavior: tw.Behavior{TrimSpace: tw.Off, TrimTab: tw.On},
+		Widths:   tw.CellWidth{PerColumn: widths},
+		Row:      tw.CellConfig{Formatting: tw.CellFormatting{AutoWrap: tw.WrapNormal}},
+	}))
+	table.Header("Item")
+	table.Append("    hello world foo bar")
+	if err := table.Render(); err != nil {
+		t.Fatalf("Render failed: %v", err)
+	}
+	for _, word := range []string{"hello", "world", "foo", "bar"} {
+		if !strings.Contains(buf.String(), word) {
+			t.Fatalf("word %q was lost in rendered table:\n%s", word, buf.String())
+		}
+	}
+}
+
 // Regression Test
 // splitLongWords (used by WrapNormal when a word is wider than the column)
 // broke a coloured word into pieces that each lacked either the SGR open or
