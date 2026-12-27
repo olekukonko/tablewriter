@@ -7,12 +7,64 @@ import (
 	"testing"
 )
 
+// JSON saved with a UTF-8 signature used to be detected as CSV, and failed
+// with "invalid character 'ï'" when the format was given as json.
+func TestJSONInputWithBOM(t *testing.T) {
+	const input = "\ufeff[{\"id\": 1, \"name\": \"alice\"}]"
+
+	if got := ResolveInputFormat("auto", input); got != "json" {
+		t.Errorf("ResolveInputFormat(auto) = %q, want json", got)
+	}
+	if got := ResolveInputFormat("auto", "\ufeff \n{\"a\": 1}"); got != "json" {
+		t.Errorf("ResolveInputFormat(auto) with space after the signature = %q, want json", got)
+	}
+	if got := ResolveInputFormat("auto", "\ufeffa,b\n1,2\n"); got != "csv" {
+		t.Errorf("ResolveInputFormat(auto) for CSV = %q, want csv", got)
+	}
+
+	for _, format := range []string{"auto", "json"} {
+		result, err := ParseInput(input, InputConfig{Format: format, HasHeader: true})
+		if err != nil {
+			t.Fatalf("ParseInput(%s): %v", format, err)
+		}
+		if result.Format != "json" {
+			t.Errorf("ParseInput(%s) format = %q, want json", format, result.Format)
+		}
+		if want := []string{"id", "name"}; !reflect.DeepEqual(result.Data.Header, want) {
+			t.Errorf("ParseInput(%s) header = %q, want %q", format, result.Data.Header, want)
+		}
+		if want := [][]string{{"1", "alice"}}; !reflect.DeepEqual(result.Data.Rows, want) {
+			t.Errorf("ParseInput(%s) rows = %q, want %q", format, result.Data.Rows, want)
+		}
+	}
+
+	// Only a leading signature is dropped.
+	if _, _, _, err := ParseJSONTable("[1]\ufeff", false); err == nil {
+		t.Error("a trailing U+FEFF was accepted")
+	}
+}
+
 func TestNormalizeJSONError(t *testing.T) {
 	if got := normalizeJSONError(io.ErrUnexpectedEOF).Error(); got != "unexpected end of JSON input" {
 		t.Fatalf("normalizeJSONError(ErrUnexpectedEOF) = %q", got)
 	}
 	if got := normalizeJSONError(io.EOF).Error(); got != "EOF" {
 		t.Fatalf("normalizeJSONError(EOF) = %q, want EOF preserved", got)
+	}
+}
+
+func TestParseJSONTableAcceptsNestingUpToTheLimit(t *testing.T) {
+	// The outer array and its row are two levels; the cell holds the rest.
+	nested := strings.Repeat("[", maxJSONDepth-2) + strings.Repeat("]", maxJSONDepth-2)
+	_, rows, _, err := ParseJSONTable("[["+nested+"]]", false)
+	if err != nil {
+		t.Fatalf("nesting of %d levels was rejected: %v", maxJSONDepth, err)
+	}
+	if len(rows) != 1 || len(rows[0]) != 1 || rows[0][0] != nested {
+		t.Errorf("cell was not kept as written")
+	}
+	if _, _, _, err := ParseJSONTable("[[["+nested+"]]]", false); err == nil {
+		t.Errorf("nesting of %d levels was accepted", maxJSONDepth+1)
 	}
 }
 
@@ -45,6 +97,81 @@ func TestParseJSONTableErrors(t *testing.T) {
 				t.Fatalf("ParseJSONTable() error=%q, want %q", err, tc.wantErr)
 			}
 		})
+	}
+}
+
+func TestParseJSONTableNestedStringEscapes(t *testing.T) {
+	_, rows, _, err := ParseJSONTable(`[[["a\"b\\c\nd", "é"]]]`, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := [][]string{{`["a\"b\\c\nd","é"]`}}
+	if !reflect.DeepEqual(rows, want) {
+		t.Errorf("rows = %q, want %q", rows, want)
+	}
+}
+
+// Nested values are shown as JSON text. They used to be re-encoded through a
+// map, which sorted the keys and turned <, > and & into \u003c style escapes.
+func TestParseJSONTableNestedValues(t *testing.T) {
+	input := `[{
+		"name": "alice",
+		"link": {"url": "https://example.com/?a=1&b=2", "label": "<home>"},
+		"tags": ["x<y", {"z": 1, "a": null}, true, 1.50],
+		"empty": {}
+	}]`
+
+	header, rows, _, err := ParseJSONTable(input, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantHeader := []string{"name", "link", "tags", "empty"}
+	if !reflect.DeepEqual(header, wantHeader) {
+		t.Fatalf("header = %q, want %q", header, wantHeader)
+	}
+	want := [][]string{{
+		"alice",
+		`{"url":"https://example.com/?a=1&b=2","label":"<home>"}`,
+		`["x<y",{"z":1,"a":null},true,1.50]`,
+		`{}`,
+	}}
+	if !reflect.DeepEqual(rows, want) {
+		t.Errorf("rows =\n%q\nwant\n%q", rows, want)
+	}
+}
+
+// Each level of nesting is a call on the stack. Input nested millions of
+// levels deep used to exhaust it, which ends the process and cannot be
+// recovered from.
+func TestParseJSONTableRejectsExcessiveNesting(t *testing.T) {
+	for _, tc := range []struct{ name, open, close string }{
+		{"arrays", "[", "]"},
+		{"objects", `{"a":`, "}"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const depth = 5_000_000
+			input := strings.Repeat(tc.open, depth) + "1" + strings.Repeat(tc.close, depth)
+			_, _, _, err := ParseJSONTable(input, true)
+			if err == nil {
+				t.Fatal("expected an error for deeply nested input")
+			}
+			if !strings.Contains(err.Error(), "nested more than 10000 levels") {
+				t.Errorf("error = %q, want it to name the nesting limit", err)
+			}
+		})
+	}
+}
+
+func TestParseJSONTableRepeatedKey(t *testing.T) {
+	for _, input := range []string{
+		`{"id":1,"name":"Jane","id":2}`,
+		`[{"id":1,"name":"Jane","id":2}]`,
+		`{"rows":[],"rows":[{"id":2,"name":"Jane"}]}`,
+	} {
+		headers, rows, _, err := ParseJSONTable(input, false)
+		if err != nil || !reflect.DeepEqual(headers, []string{"id", "name"}) || !reflect.DeepEqual(rows, [][]string{{"2", "Jane"}}) {
+			t.Errorf("%s gave %v, %v, %v", input, headers, rows, err)
+		}
 	}
 }
 

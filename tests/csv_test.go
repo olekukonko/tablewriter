@@ -1,4 +1,4 @@
-package tests // Use _test package to test as a user
+package tests
 
 import (
 	"bytes"
@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/olekukonko/tablewriter"
-	"github.com/olekukonko/tablewriter/renderer" // For direct renderer use if needed
+	"github.com/olekukonko/tablewriter/renderer"
 	"github.com/olekukonko/tablewriter/tw"
 )
 
@@ -77,6 +77,83 @@ func TestAppendReusedRowSlice(t *testing.T) {
 	}
 }
 
+// A caller-supplied csv.Reader does not skip a UTF-8 byte order mark, so it
+// used to end up in the first cell and widen the first column.
+func TestNewCSVReaderIgnoresBOM(t *testing.T) {
+	const bom = "\ufeff"
+
+	t.Run("header", func(t *testing.T) {
+		var buf bytes.Buffer
+		reader := csv.NewReader(strings.NewReader(bom + "id,name\n1,alice\n"))
+		table, err := tablewriter.NewCSVReader(&buf, reader, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		table.Render()
+
+		if strings.Contains(buf.String(), bom) {
+			t.Errorf("output still contains the byte order mark:\n%q", buf.String())
+		}
+		expected := `
+	┌────┬───────┐
+	│ ID │ NAME  │
+	├────┼───────┤
+	│ 1  │ alice │
+	└────┴───────┘
+`
+		visualCheck(t, "CSVReaderBOMHeader", buf.String(), expected)
+	})
+
+	t.Run("no header", func(t *testing.T) {
+		var buf bytes.Buffer
+		reader := csv.NewReader(strings.NewReader(bom + "1;alice\n2;bob\n"))
+		reader.Comma = ';'
+		table, err := tablewriter.NewCSVReader(&buf, reader, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		table.Render()
+
+		if strings.Contains(buf.String(), bom) {
+			t.Errorf("output still contains the byte order mark:\n%q", buf.String())
+		}
+	})
+
+	// U+FEFF further into the input is data (a zero width no-break space).
+	t.Run("after skipped lines", func(t *testing.T) {
+		var buf bytes.Buffer
+		reader := csv.NewReader(strings.NewReader("# comment\n\n" + bom + "a\n"))
+		reader.Comment = '#'
+		table, err := tablewriter.NewCSVReader(&buf, reader, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := table.Render(); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(buf.String(), bom+"a") {
+			t.Errorf("U+FEFF after skipped lines was removed:\n%q", buf.String())
+		}
+	})
+
+	t.Run("only at the start", func(t *testing.T) {
+		var buf bytes.Buffer
+		reader := csv.NewReader(strings.NewReader("skipped\n" + bom + "a\n"))
+		if _, err := reader.Read(); err != nil {
+			t.Fatal(err)
+		}
+		table, err := tablewriter.NewCSVReader(&buf, reader, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		table.Render()
+
+		if !strings.Contains(buf.String(), bom+"a") {
+			t.Errorf("U+FEFF after the first record was removed:\n%q", buf.String())
+		}
+	})
+}
+
 func TestNewCSVReaderReuseRecord(t *testing.T) {
 	var buf bytes.Buffer
 	csvReader := getCSVReaderFromString(csvTestData)
@@ -102,6 +179,30 @@ func TestNewCSVReaderReuseRecord(t *testing.T) {
 `
 	if !visualCheck(t, "NewCSVReaderReuseRecord", buf.String(), expected) {
 		t.Log(table.Debug())
+	}
+}
+
+func TestNewCSVUTF8BOM(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "sheet.csv")
+	if err := os.WriteFile(file, []byte("\ufeff\"Product\",\"Colour\"\nTea,Green\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	table, err := tablewriter.NewCSV(&buf, file, true)
+	if err != nil {
+		t.Fatalf("could not read exported CSV: %v", err)
+	}
+	if err := table.Render(); err != nil {
+		t.Fatal(err)
+	}
+	got := buf.String()
+	for _, want := range []string{"PRODUCT", "COLOUR", "Tea", "Green"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("rendered table does not contain %q:\n%s", want, got)
+		}
+	}
+	if strings.ContainsRune(got, '\ufeff') {
+		t.Errorf("unexpected UTF-8 signature in output: %q", got)
 	}
 }
 
@@ -402,29 +503,5 @@ func TestTable_Options_WithRendition_PartialUpdate(t *testing.T) {
 		}
 	} else {
 		t.Logf("Renderer is not *renderer.Blueprint, skipping detailed internal config check. Type is %T", table.Renderer())
-	}
-}
-
-func TestNewCSVUTF8BOM(t *testing.T) {
-	file := filepath.Join(t.TempDir(), "sheet.csv")
-	if err := os.WriteFile(file, []byte("\ufeff\"Product\",\"Colour\"\nTea,Green\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	var buf bytes.Buffer
-	table, err := tablewriter.NewCSV(&buf, file, true)
-	if err != nil {
-		t.Fatalf("could not read exported CSV: %v", err)
-	}
-	if err := table.Render(); err != nil {
-		t.Fatal(err)
-	}
-	got := buf.String()
-	for _, want := range []string{"PRODUCT", "COLOUR", "Tea", "Green"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("rendered table does not contain %q:\n%s", want, got)
-		}
-	}
-	if strings.ContainsRune(got, '\ufeff') {
-		t.Errorf("unexpected UTF-8 signature in output: %q", got)
 	}
 }
