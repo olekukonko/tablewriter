@@ -44,6 +44,20 @@ func (r *streamCloseWriteRenderer) Start(w io.Writer) error {
 	return r.Renderer.Start(w)
 }
 
+type streamMaxWidthItem struct {
+	ID   int
+	Note string `tw:"max_width=10"`
+}
+
+type streamByteCounter struct{ n int }
+
+func (c *streamByteCounter) Total() int { return c.n }
+
+func (c *streamByteCounter) Write(p []byte) (int, error) {
+	c.n += len(p)
+	return len(p), nil
+}
+
 // createStreamTable creates a TableStream with the  renderer for testing.
 func createStreamTable(t *testing.T, w *bytes.Buffer, opts ...tablewriter.Option) *tablewriter.Table {
 	t.Helper()
@@ -57,6 +71,54 @@ func newStreamingTable(w io.Writer, opts ...tablewriter.Option) *tablewriter.Tab
 	}
 	allOpts = append(allOpts, opts...)
 	return tablewriter.NewTable(w, allOpts...)
+}
+
+// streamRows renders the rows in streaming mode, without a header, so that
+// the column widths come from the first row.
+func streamRows(t *testing.T, rows []any, opts ...tablewriter.Option) string {
+	t.Helper()
+	var buf bytes.Buffer
+	opts = append(opts, tablewriter.WithStreaming(tw.StreamConfig{Enable: true}))
+	table := tablewriter.NewTable(&buf, opts...)
+	if err := table.Start(); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	for _, row := range rows {
+		if err := table.Append(row); err != nil {
+			t.Fatalf("Append: %v", err)
+		}
+	}
+	if err := table.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	return buf.String()
+}
+
+// Batch mode is the reference: the same options give the same cells there.
+func TestBatchColumnMaxWidthReference(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf, tablewriter.WithRowMaxWidth(10))
+	if err := table.Append("1", "a rather long note here"); err != nil {
+		t.Fatalf("Append: %v", err)
+	}
+	if err := table.Append("2", "short"); err != nil {
+		t.Fatalf("Append: %v", err)
+	}
+	if err := table.Render(); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	expected := `
+┌───┬──────────┐
+│ 1 │ a rather │
+│   │ long     │
+│   │ note     │
+│   │ here     │
+│ 2 │ short    │
+└───┴──────────┘
+`
+	if !visualCheck(t, "batch reference", buf.String(), expected) {
+		t.Error(buf.String())
+	}
 }
 
 func TestBorders(t *testing.T) {
@@ -425,6 +487,49 @@ func TestStreamClosePropagatesWriteErrors(t *testing.T) {
 	}
 }
 
+// Counters follow a streamed table as they follow a rendered one.
+func TestStreamCountersSeeOutput(t *testing.T) {
+	renderers := map[string]func() tw.Renderer{
+		"blueprint": func() tw.Renderer { return renderer.NewBlueprint() },
+		"ocean":     func() tw.Renderer { return renderer.NewOcean() },
+		"markdown":  func() tw.Renderer { return renderer.NewMarkdown() },
+	}
+	for name, newRenderer := range renderers {
+		for _, spot := range []tw.Spot{tw.SpotNone, tw.SpotTopCenter, tw.SpotBottomLeft} {
+			t.Run(name, func(t *testing.T) {
+				var buf bytes.Buffer
+				bytesSeen := &streamByteCounter{}
+				table := tablewriter.NewTable(&buf,
+					tablewriter.WithRenderer(newRenderer()),
+					tablewriter.WithLineCounter(),
+					tablewriter.WithCounters(bytesSeen),
+					tablewriter.WithStreaming(tw.StreamConfig{Enable: true}))
+				if spot != tw.SpotNone {
+					table.Caption(tw.Caption{Text: "caption", Spot: spot})
+				}
+				if err := table.Start(); err != nil {
+					t.Fatalf("Start: %v", err)
+				}
+				table.Header("name", "count")
+				if err := table.Append("alice", "1\n2"); err != nil {
+					t.Fatalf("Append: %v", err)
+				}
+				table.Footer("total", "3")
+				if err := table.Close(); err != nil {
+					t.Fatalf("Close: %v", err)
+				}
+
+				if want := strings.Count(buf.String(), "\n"); want == 0 || table.Lines() != want {
+					t.Errorf("Lines() = %d, want %d\n%s", table.Lines(), want, buf.String())
+				}
+				if bytesSeen.Total() != buf.Len() {
+					t.Errorf("byte counter = %d, want %d", bytesSeen.Total(), buf.Len())
+				}
+			})
+		}
+	}
+}
+
 // TestStreamCustomPadding tests streaming table with custom padding.
 func TestStreamCustomPadding(t *testing.T) {
 	var buf bytes.Buffer
@@ -607,6 +712,59 @@ func TestStreamFooterMergeHorizontal(t *testing.T) {
 	}
 }
 
+// A streamed table that only receives a footer must still open with a top
+// border, as it does when it starts with a header or a row.
+func TestStreamFooterOnlyTopBorder(t *testing.T) {
+	render := func(t *testing.T, opts ...tablewriter.Option) string {
+		t.Helper()
+		var buf bytes.Buffer
+		opts = append([]tablewriter.Option{tablewriter.WithStreaming(tw.StreamConfig{Enable: true})}, opts...)
+		st := tablewriter.NewTable(&buf, opts...)
+		if err := st.Start(); err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		st.Footer("Total", "7")
+		if err := st.Close(); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+		return buf.String()
+	}
+
+	t.Run("blueprint", func(t *testing.T) {
+		expected := `
+	┌─────────┬────────┐
+	│   Total │      7 │
+	└─────────┴────────┘
+`
+		if !visualCheck(t, "StreamFooterOnlyTopBorder", render(t), expected) {
+			t.Fail()
+		}
+	})
+
+	t.Run("ocean", func(t *testing.T) {
+		expected := `
+	┌─────────┬────────┐
+	│   Total │      7 │
+	└─────────┴────────┘
+`
+		got := render(t, tablewriter.WithRenderer(renderer.NewOcean()))
+		if !visualCheck(t, "StreamFooterOnlyTopBorderOcean", got, expected) {
+			t.Fail()
+		}
+	})
+
+	t.Run("top border disabled", func(t *testing.T) {
+		expected := `
+	│   Total │      7 │
+	└─────────┴────────┘
+`
+		got := render(t, tablewriter.WithRendition(tw.Rendition{Borders: tw.Border{Top: tw.Off}}))
+		if !visualCheck(t, "StreamFooterOnlyTopBorderDisabled", got, expected) {
+			t.Fail()
+		}
+	})
+}
+
 func TestStreamFooterTopPaddingMatchesBatch(t *testing.T) {
 	cfg := tablewriter.Config{
 		Footer: tw.CellConfig{
@@ -701,6 +859,85 @@ func TestStreamFormating(t *testing.T) {
 	}
 }
 
+func TestStreamHeaderMergeHorizontal(t *testing.T) {
+	t.Run("basic", func(t *testing.T) {
+		var buf bytes.Buffer
+		st := tablewriter.NewTable(&buf,
+			tablewriter.WithConfig(tablewriter.Config{
+				Header: tw.CellConfig{
+					Merging: tw.CellMerging{Mode: tw.MergeHorizontal},
+				},
+				Widths: tw.CellWidth{
+					PerColumn: tw.NewMapper[int, int]().Set(0, 7).Set(1, 7).Set(2, 7),
+				},
+			}),
+			tablewriter.WithStreaming(tw.StreamConfig{Enable: true}),
+		)
+		if err := st.Start(); err != nil {
+			t.Fatalf("Start failed: %v", err)
+		}
+		st.Header("Name", "Name", "n")
+		if err := st.Append([]string{"Alice", "Smith", "1"}); err != nil {
+			t.Fatalf("Append failed: %v", err)
+		}
+		if err := st.Close(); err != nil {
+			t.Fatalf("Close failed: %v", err)
+		}
+
+		expected := `
+			┌───────────────┬───────┐
+			│     NAME      │   N   │
+			├───────┬───────┼───────┤
+			│ Alice │ Smith │ 1     │
+			└───────┴───────┴───────┘
+		`
+		if !visualCheck(t, "StreamHeaderMergeHorizontal/basic", buf.String(), expected) {
+			t.Fail()
+		}
+	})
+
+	t.Run("with_padding", func(t *testing.T) {
+		var buf bytes.Buffer
+		st := tablewriter.NewTable(&buf,
+			tablewriter.WithConfig(tablewriter.Config{
+				Header: tw.CellConfig{
+					Merging: tw.CellMerging{Mode: tw.MergeHorizontal},
+					Padding: tw.CellPadding{
+						Global: tw.Padding{Top: " ", Bottom: " ", Left: " ", Right: " "},
+					},
+				},
+				Widths: tw.CellWidth{
+					PerColumn: tw.NewMapper[int, int]().Set(0, 7).Set(1, 7).Set(2, 7),
+				},
+			}),
+			tablewriter.WithStreaming(tw.StreamConfig{Enable: true}),
+		)
+		if err := st.Start(); err != nil {
+			t.Fatalf("Start failed: %v", err)
+		}
+		st.Header("Name", "Name", "n")
+		if err := st.Append([]string{"Alice", "Smith", "1"}); err != nil {
+			t.Fatalf("Append failed: %v", err)
+		}
+		if err := st.Close(); err != nil {
+			t.Fatalf("Close failed: %v", err)
+		}
+
+		expected := `
+			┌───────────────┬───────┐
+			│               │       │
+			│     NAME      │   N   │
+			│               │       │
+			├───────┬───────┼───────┤
+			│ Alice │ Smith │ 1     │
+			└───────┴───────┴───────┘
+		`
+		if !visualCheck(t, "StreamHeaderMergeHorizontal/with_padding", buf.String(), expected) {
+			t.Fail()
+		}
+	})
+}
+
 func TestStreamHeaderWriteErrorReportedByAppend(t *testing.T) {
 	broken := errors.New("output unavailable")
 	w := &failingTableWriter{failAt: 1, err: broken}
@@ -721,6 +958,56 @@ func TestStreamHeaderWriteErrorReportedByAppend(t *testing.T) {
 	if err := table.Close(); !errors.Is(err, broken) {
 		t.Fatalf("Close() error=%v, want %v", err, broken)
 	}
+}
+
+// A column maximum limits the width a streamed table gives the column, as it
+// does when the table is rendered in one go.
+func TestStreamHonoursColumnMaxWidth(t *testing.T) {
+	rows := []any{
+		[]string{"1", "a rather long note here"},
+		[]string{"2", "short"},
+	}
+	const capped = `
+┌────────┬──────────┐
+│ 1      │ a rather │
+│        │ long     │
+│        │ note     │
+│        │ here     │
+│ 2      │ short    │
+└────────┴──────────┘
+`
+	t.Run("per column", func(t *testing.T) {
+		out := streamRows(t, rows, tablewriter.WithConfig(
+			tablewriter.NewConfigBuilder().ForColumn(1).WithMaxWidth(10).Build().Build()))
+		if !visualCheck(t, "per column", out, capped) {
+			t.Error(out)
+		}
+	})
+
+	t.Run("row maximum", func(t *testing.T) {
+		out := streamRows(t, rows, tablewriter.WithRowMaxWidth(10))
+		if !visualCheck(t, "row maximum", out, capped) {
+			t.Error(out)
+		}
+	})
+
+	t.Run("struct tag", func(t *testing.T) {
+		out := streamRows(t, []any{
+			streamMaxWidthItem{1, "a rather long note here"},
+			streamMaxWidthItem{2, "short"},
+		})
+		if !visualCheck(t, "struct tag", out, capped) {
+			t.Error(out)
+		}
+	})
+
+	t.Run("maximum above the content changes nothing", func(t *testing.T) {
+		with := streamRows(t, rows, tablewriter.WithRowMaxWidth(60))
+		without := streamRows(t, rows)
+		if with != without {
+			t.Errorf("a maximum wider than the content changed the table:\n%s\nwant:\n%s", with, without)
+		}
+	})
 }
 
 func TestStreamMaxWidth(t *testing.T) {
@@ -954,6 +1241,84 @@ func TestStreamOnlyHeaderNoHeaderLine(t *testing.T) {
 	}
 }
 
+func TestStreamPartialPerColumnWidths(t *testing.T) {
+	tests := []struct {
+		name     string
+		widths   tw.CellWidth
+		header   []string
+		rows     [][]string
+		expected string
+	}{
+		{
+			name:   "middle column fixed with header",
+			widths: tw.CellWidth{PerColumn: tw.NewMapper[int, int]().Set(1, 10)},
+			header: []string{"ID", "Desc", "Status"},
+			rows:   [][]string{{"1", "alpha", "OK"}},
+			expected: `
+				┌────────┬──────────┬──────────┐
+				│   ID   │   DESC   │  STATUS  │
+				├────────┼──────────┼──────────┤
+				│ 1      │ alpha    │ OK       │
+				└────────┴──────────┴──────────┘
+			`,
+		},
+		{
+			name:   "first column fixed without header",
+			widths: tw.CellWidth{PerColumn: tw.NewMapper[int, int]().Set(0, 6)},
+			rows:   [][]string{{"A1", "beta", "READY"}},
+			expected: `
+				┌──────┬────────┬─────────┐
+				│ A1   │ beta   │ READY   │
+				└──────┴────────┴─────────┘
+			`,
+		},
+		{
+			// The global width limits the table even when every column is set in PerColumn.
+			name: "global width applies with full PerColumn",
+			widths: tw.CellWidth{
+				Global:    20,
+				PerColumn: tw.NewMapper[int, int]().Set(0, 12).Set(1, 12).Set(2, 12),
+			},
+			header: []string{"ID", "Desc", "Status"},
+			rows:   [][]string{{"1", "alpha", "OK"}},
+			expected: `
+				┌──────┬─────┬─────┐
+				│  ID  │ DE… │ ST… │
+				├──────┼─────┼─────┤
+				│ 1    │ alp │ OK  │
+				│      │ ha  │     │
+				└──────┴─────┴─────┘
+			`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			st := createStreamTable(t, &buf, tablewriter.WithConfig(tablewriter.Config{
+				Stream: tw.StreamConfig{Enable: true},
+				Widths: tt.widths,
+			}))
+			if err := st.Start(); err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			if tt.header != nil {
+				st.Header(tt.header)
+			}
+			for _, row := range tt.rows {
+				if err := st.Append(row); err != nil {
+					t.Fatalf("Append: %v", err)
+				}
+			}
+			if err := st.Close(); err != nil {
+				t.Fatalf("Close: %v", err)
+			}
+			if !visualCheck(t, "StreamPartialPerColumnWidths/"+tt.name, buf.String(), tt.expected) {
+				t.Fail()
+			}
+		})
+	}
+}
+
 func TestStreamRowMergeUsesPreparedContent(t *testing.T) {
 	cfg := tablewriter.Config{
 		Behavior: tw.Behavior{TrimSpace: tw.On},
@@ -1088,6 +1453,25 @@ func TestStreamSlowOutput(t *testing.T) {
 	err = st.Close()
 	if err != nil {
 		t.Fatalf("Close failed: %v", err)
+	}
+}
+
+// Widths are derived from the first data, so a stream that never receives any
+// has no columns and must not draw a lone border.
+func TestStreamStartCloseWithoutData(t *testing.T) {
+	var buf bytes.Buffer
+	st := createStreamTable(t, &buf, tablewriter.WithConfig(tablewriter.Config{
+		Stream: tw.StreamConfig{Enable: true},
+		Widths: tw.CellWidth{PerColumn: tw.NewMapper[int, int]().Set(0, 6).Set(1, 6)},
+	}))
+	if err := st.Start(); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if got := buf.String(); got != "" {
+		t.Errorf("expected no output, got:\n%s", got)
 	}
 }
 
@@ -1313,6 +1697,27 @@ func TestStreamWithFooterAlign(t *testing.T) {
 	}
 }
 
+// Without a counter the stream is written as before.
+func TestStreamWithoutCounters(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf, tablewriter.WithStreaming(tw.StreamConfig{Enable: true}))
+	if err := table.Start(); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if err := table.Append("a", "b"); err != nil {
+		t.Fatalf("Append: %v", err)
+	}
+	if err := table.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if table.Lines() != -1 {
+		t.Errorf("Lines() = %d, want -1 without a line counter", table.Lines())
+	}
+	if strings.Count(buf.String(), "\n") != 3 {
+		t.Errorf("unexpected output:\n%s", buf.String())
+	}
+}
+
 func TestStreamWriteErrorBeforeCloseError(t *testing.T) {
 	writeErr := errors.New("write failed")
 	closeErr := errors.New("close failed")
@@ -1338,233 +1743,4 @@ func TestStreamWriteErrorBeforeCloseError(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestStreamHeaderMergeHorizontal(t *testing.T) {
-	t.Run("basic", func(t *testing.T) {
-		var buf bytes.Buffer
-		st := tablewriter.NewTable(&buf,
-			tablewriter.WithConfig(tablewriter.Config{
-				Header: tw.CellConfig{
-					Merging: tw.CellMerging{Mode: tw.MergeHorizontal},
-				},
-				Widths: tw.CellWidth{
-					PerColumn: tw.NewMapper[int, int]().Set(0, 7).Set(1, 7).Set(2, 7),
-				},
-			}),
-			tablewriter.WithStreaming(tw.StreamConfig{Enable: true}),
-		)
-		if err := st.Start(); err != nil {
-			t.Fatalf("Start failed: %v", err)
-		}
-		st.Header("Name", "Name", "n")
-		if err := st.Append([]string{"Alice", "Smith", "1"}); err != nil {
-			t.Fatalf("Append failed: %v", err)
-		}
-		if err := st.Close(); err != nil {
-			t.Fatalf("Close failed: %v", err)
-		}
-
-		expected := `
-			┌───────────────┬───────┐
-			│     NAME      │   N   │
-			├───────┬───────┼───────┤
-			│ Alice │ Smith │ 1     │
-			└───────┴───────┴───────┘
-		`
-		if !visualCheck(t, "StreamHeaderMergeHorizontal/basic", buf.String(), expected) {
-			t.Fail()
-		}
-	})
-
-	t.Run("with_padding", func(t *testing.T) {
-		var buf bytes.Buffer
-		st := tablewriter.NewTable(&buf,
-			tablewriter.WithConfig(tablewriter.Config{
-				Header: tw.CellConfig{
-					Merging: tw.CellMerging{Mode: tw.MergeHorizontal},
-					Padding: tw.CellPadding{
-						Global: tw.Padding{Top: " ", Bottom: " ", Left: " ", Right: " "},
-					},
-				},
-				Widths: tw.CellWidth{
-					PerColumn: tw.NewMapper[int, int]().Set(0, 7).Set(1, 7).Set(2, 7),
-				},
-			}),
-			tablewriter.WithStreaming(tw.StreamConfig{Enable: true}),
-		)
-		if err := st.Start(); err != nil {
-			t.Fatalf("Start failed: %v", err)
-		}
-		st.Header("Name", "Name", "n")
-		if err := st.Append([]string{"Alice", "Smith", "1"}); err != nil {
-			t.Fatalf("Append failed: %v", err)
-		}
-		if err := st.Close(); err != nil {
-			t.Fatalf("Close failed: %v", err)
-		}
-
-		expected := `
-			┌───────────────┬───────┐
-			│               │       │
-			│     NAME      │   N   │
-			│               │       │
-			├───────┬───────┼───────┤
-			│ Alice │ Smith │ 1     │
-			└───────┴───────┴───────┘
-		`
-		if !visualCheck(t, "StreamHeaderMergeHorizontal/with_padding", buf.String(), expected) {
-			t.Fail()
-		}
-	})
-}
-
-func TestStreamPartialPerColumnWidths(t *testing.T) {
-	tests := []struct {
-		name     string
-		widths   tw.CellWidth
-		header   []string
-		rows     [][]string
-		expected string
-	}{
-		{
-			name:   "middle column fixed with header",
-			widths: tw.CellWidth{PerColumn: tw.NewMapper[int, int]().Set(1, 10)},
-			header: []string{"ID", "Desc", "Status"},
-			rows:   [][]string{{"1", "alpha", "OK"}},
-			expected: `
-				┌────────┬──────────┬──────────┐
-				│   ID   │   DESC   │  STATUS  │
-				├────────┼──────────┼──────────┤
-				│ 1      │ alpha    │ OK       │
-				└────────┴──────────┴──────────┘
-			`,
-		},
-		{
-			name:   "first column fixed without header",
-			widths: tw.CellWidth{PerColumn: tw.NewMapper[int, int]().Set(0, 6)},
-			rows:   [][]string{{"A1", "beta", "READY"}},
-			expected: `
-				┌──────┬────────┬─────────┐
-				│ A1   │ beta   │ READY   │
-				└──────┴────────┴─────────┘
-			`,
-		},
-		{
-			// The global width limits the table even when every column is set in PerColumn.
-			name: "global width applies with full PerColumn",
-			widths: tw.CellWidth{
-				Global:    20,
-				PerColumn: tw.NewMapper[int, int]().Set(0, 12).Set(1, 12).Set(2, 12),
-			},
-			header: []string{"ID", "Desc", "Status"},
-			rows:   [][]string{{"1", "alpha", "OK"}},
-			expected: `
-				┌──────┬─────┬─────┐
-				│  ID  │ DE… │ ST… │
-				├──────┼─────┼─────┤
-				│ 1    │ alp │ OK  │
-				│      │ ha  │     │
-				└──────┴─────┴─────┘
-			`,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			var buf bytes.Buffer
-			st := createStreamTable(t, &buf, tablewriter.WithConfig(tablewriter.Config{
-				Stream: tw.StreamConfig{Enable: true},
-				Widths: tt.widths,
-			}))
-			if err := st.Start(); err != nil {
-				t.Fatalf("Start: %v", err)
-			}
-			if tt.header != nil {
-				st.Header(tt.header)
-			}
-			for _, row := range tt.rows {
-				if err := st.Append(row); err != nil {
-					t.Fatalf("Append: %v", err)
-				}
-			}
-			if err := st.Close(); err != nil {
-				t.Fatalf("Close: %v", err)
-			}
-			if !visualCheck(t, "StreamPartialPerColumnWidths/"+tt.name, buf.String(), tt.expected) {
-				t.Fail()
-			}
-		})
-	}
-}
-
-// Widths are derived from the first data, so a stream that never receives any
-// has no columns and must not draw a lone border.
-func TestStreamStartCloseWithoutData(t *testing.T) {
-	var buf bytes.Buffer
-	st := createStreamTable(t, &buf, tablewriter.WithConfig(tablewriter.Config{
-		Stream: tw.StreamConfig{Enable: true},
-		Widths: tw.CellWidth{PerColumn: tw.NewMapper[int, int]().Set(0, 6).Set(1, 6)},
-	}))
-	if err := st.Start(); err != nil {
-		t.Fatalf("Start: %v", err)
-	}
-	if err := st.Close(); err != nil {
-		t.Fatalf("Close: %v", err)
-	}
-	if got := buf.String(); got != "" {
-		t.Errorf("expected no output, got:\n%s", got)
-	}
-}
-
-// A streamed table that only receives a footer must still open with a top
-// border, as it does when it starts with a header or a row.
-func TestStreamFooterOnlyTopBorder(t *testing.T) {
-	render := func(t *testing.T, opts ...tablewriter.Option) string {
-		t.Helper()
-		var buf bytes.Buffer
-		opts = append([]tablewriter.Option{tablewriter.WithStreaming(tw.StreamConfig{Enable: true})}, opts...)
-		st := tablewriter.NewTable(&buf, opts...)
-		if err := st.Start(); err != nil {
-			t.Fatalf("Start: %v", err)
-		}
-		st.Footer("Total", "7")
-		if err := st.Close(); err != nil {
-			t.Fatalf("Close: %v", err)
-		}
-		return buf.String()
-	}
-
-	t.Run("blueprint", func(t *testing.T) {
-		expected := `
-	┌─────────┬────────┐
-	│   Total │      7 │
-	└─────────┴────────┘
-`
-		if !visualCheck(t, "StreamFooterOnlyTopBorder", render(t), expected) {
-			t.Fail()
-		}
-	})
-
-	t.Run("ocean", func(t *testing.T) {
-		expected := `
-	┌─────────┬────────┐
-	│   Total │      7 │
-	└─────────┴────────┘
-`
-		got := render(t, tablewriter.WithRenderer(renderer.NewOcean()))
-		if !visualCheck(t, "StreamFooterOnlyTopBorderOcean", got, expected) {
-			t.Fail()
-		}
-	})
-
-	t.Run("top border disabled", func(t *testing.T) {
-		expected := `
-	│   Total │      7 │
-	└─────────┴────────┘
-`
-		got := render(t, tablewriter.WithRendition(tw.Rendition{Borders: tw.Border{Top: tw.Off}}))
-		if !visualCheck(t, "StreamFooterOnlyTopBorderDisabled", got, expected) {
-			t.Fail()
-		}
-	})
 }

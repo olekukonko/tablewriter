@@ -34,6 +34,25 @@ func (db *dummyDatabase) fetchEmployees() []Employee {
 	return db.records
 }
 
+type autoHeaderPerson struct {
+	Name string `json:"name"`
+	Age  int    `json:"age"`
+}
+
+func autoHeaderTable(t *testing.T, rows any) string {
+	t.Helper()
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf,
+		tablewriter.WithBehavior(tw.Behavior{Structs: tw.Struct{AutoHeader: tw.On}}))
+	if err := table.Bulk(rows); err != nil {
+		t.Fatal(err)
+	}
+	if err := table.Render(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.String()
+}
+
 // employeeStringer converts an Employee struct to a slice of strings for table rendering.
 func employeeStringer(e interface{}) []string {
 	emp, ok := e.(Employee)
@@ -47,6 +66,23 @@ func employeeStringer(e interface{}) []string {
 		emp.Department,
 		strconv.FormatFloat(emp.Salary, 'f', 2, 64),
 	}
+}
+
+// Rows that are not structs still get no header.
+func TestAutoHeaderIgnoresNonStructRows(t *testing.T) {
+	got := autoHeaderTable(t, [][]string{{"a", "b"}})
+	visualCheck(t, "string rows", got, `
+┌───┬───┐
+│ a │ b │
+└───┴───┘
+`)
+	got = autoHeaderTable(t, []any{[]string{"a", "b"}, autoHeaderPerson{Name: "Bob", Age: 24}})
+	visualCheck(t, "string row first", got, `
+┌─────┬────┐
+│ a   │ b  │
+│ Bob │ 24 │
+└─────┴────┘
+`)
 }
 
 func TestAutoHeaderScenarios(t *testing.T) {
@@ -359,6 +395,74 @@ func TestAutoHeaderScenarios(t *testing.T) {
 				t.Logf("Failed visual check. Output generated:\n%s", buf.String())
 			}
 		})
+	}
+}
+
+// Bulk read the headers from the first row only. A nil pointer there has no
+// fields to read, so the whole table lost its header although every other row
+// was a struct.
+func TestAutoHeaderWithNilFirstRow(t *testing.T) {
+	got := autoHeaderTable(t, []*autoHeaderPerson{nil, {Name: "Alice", Age: 30}})
+	visualCheck(t, "nil first pointer", got, `
+┌───────┬─────┐
+│ NAME  │ AGE │
+├───────┼─────┤
+│       │     │
+│ Alice │ 30  │
+└───────┴─────┘
+`)
+
+	got = autoHeaderTable(t, []any{nil, (*autoHeaderPerson)(nil), autoHeaderPerson{Name: "Bob", Age: 24}})
+	visualCheck(t, "nil first in []any", got, `
+┌──────┬─────┐
+│ NAME │ AGE │
+├──────┼─────┤
+│      │     │
+│      │     │
+│ Bob  │ 24  │
+└──────┴─────┘
+`)
+}
+
+// When every row is nil the headers come from the type the slice holds.
+func TestAutoHeaderWithOnlyNilRows(t *testing.T) {
+	got := autoHeaderTable(t, []*autoHeaderPerson{nil})
+	visualCheck(t, "only nil rows", got, `
+┌──────┬─────┐
+│ NAME │ AGE │
+├──────┼─────┤
+│      │     │
+└──────┴─────┘
+`)
+}
+
+func TestStructAlignmentOverrides(t *testing.T) {
+	var buf bytes.Buffer
+	defaults := tw.Alignment{tw.AlignCenter}
+	table := tablewriter.NewTable(&buf, tablewriter.WithAlignment(defaults))
+	type item struct {
+		Amount int `tw:"align=right,header_align=left"`
+	}
+	table.Header("Amount")
+	// The first value makes the column wider than the header and the row checked below.
+	for _, amount := range []int{1234567890, 42} {
+		if err := table.Append(item{amount}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := table.Render(); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct{ name, line string }{
+		{"left-aligned header", "│ AMOUNT     │"},
+		{"right-aligned row", "│         42 │"},
+	} {
+		if !strings.Contains(buf.String(), tt.line+"\n") {
+			t.Errorf("expected %s %q, got\n%s", tt.name, tt.line, buf.String())
+		}
+	}
+	if defaults[0] != tw.AlignCenter {
+		t.Errorf("WithAlignment input changed to %v", defaults)
 	}
 }
 
@@ -789,36 +893,6 @@ func TestTwTagSkipDoesNotLeakConfigToNextColumn(t *testing.T) {
 		if a == tw.AlignRight {
 			t.Fatalf("column %d unexpectedly inherited the skipped field's right alignment: %#v", i, cfg.Row.Alignment.PerColumn)
 		}
-	}
-}
-
-func TestStructAlignmentOverrides(t *testing.T) {
-	var buf bytes.Buffer
-	defaults := tw.Alignment{tw.AlignCenter}
-	table := tablewriter.NewTable(&buf, tablewriter.WithAlignment(defaults))
-	type item struct {
-		Amount int `tw:"align=right,header_align=left"`
-	}
-	table.Header("Amount")
-	// The first value makes the column wider than the header and the row checked below.
-	for _, amount := range []int{1234567890, 42} {
-		if err := table.Append(item{amount}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := table.Render(); err != nil {
-		t.Fatal(err)
-	}
-	for _, tt := range []struct{ name, line string }{
-		{"left-aligned header", "│ AMOUNT     │"},
-		{"right-aligned row", "│         42 │"},
-	} {
-		if !strings.Contains(buf.String(), tt.line+"\n") {
-			t.Errorf("expected %s %q, got\n%s", tt.name, tt.line, buf.String())
-		}
-	}
-	if defaults[0] != tw.AlignCenter {
-		t.Errorf("WithAlignment input changed to %v", defaults)
 	}
 }
 
