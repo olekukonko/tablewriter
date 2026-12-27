@@ -562,19 +562,17 @@ func (t *Table) buildAligns(config tw.CellConfig) map[int]tw.Align {
 	effectiveGlobalAlign := config.Formatting.Alignment
 	if effectiveGlobalAlign == tw.Empty || effectiveGlobalAlign == tw.Skip {
 		effectiveGlobalAlign = config.Alignment.Global
-		if config.Formatting.Alignment != tw.Empty && config.Formatting.Alignment != tw.Skip {
-			t.logger.Warnf("Using deprecated CellFormatting.Alignment (%s). Migrate to CellConfig.Alignment.Global.", config.Formatting.Alignment)
-		}
+	} else {
+		t.logger.Warnf("Using deprecated CellFormatting.Alignment (%s). Migrate to CellConfig.Alignment.Global.", config.Formatting.Alignment)
 	}
 
 	// Use per-column alignments, preferring deprecated ColumnAligns
 	effectivePerColumn := config.ColumnAligns
-	if len(effectivePerColumn) == 0 && len(config.Alignment.PerColumn) > 0 {
+	if len(effectivePerColumn) > 0 {
+		t.logger.Warnf("Using deprecated CellConfig.ColumnAligns (%v). Migrate to CellConfig.Alignment.PerColumn.", config.ColumnAligns)
+	} else if len(config.Alignment.PerColumn) > 0 {
 		effectivePerColumn = make([]tw.Align, len(config.Alignment.PerColumn))
 		copy(effectivePerColumn, config.Alignment.PerColumn)
-		if len(config.ColumnAligns) > 0 {
-			t.logger.Warnf("Using deprecated CellConfig.ColumnAligns (%v). Migrate to CellConfig.Alignment.PerColumn.", config.ColumnAligns)
-		}
 	}
 
 	// Log input for debugging
