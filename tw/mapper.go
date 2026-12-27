@@ -54,24 +54,44 @@ func NewMapper[K comparable, V any]() Mapper[K, V] {
 	return make(Mapper[K, V])
 }
 
-// NewMapperFromPairs creates a Mapper from alternating key-value pairs
+// NewMapperFromPairs creates a Mapper from alternating key-value pairs.
+// A pair whose key or value is of another type is left out. An untyped nil
+// stands for the zero value of a type that can be nil, such as an interface,
+// a pointer or a slice.
 func NewMapperFromPairs[K comparable, V any](pairs ...any) Mapper[K, V] {
 	m := make(Mapper[K, V])
 	for i := 0; i < len(pairs); i += 2 {
 		if i+1 >= len(pairs) {
 			break
 		}
-		k, ok := pairs[i].(K)
+		k, ok := pairAs[K](pairs[i])
 		if !ok {
 			continue
 		}
-		v, ok := pairs[i+1].(V)
+		v, ok := pairAs[V](pairs[i+1])
 		if !ok {
 			continue
 		}
 		m[k] = v
 	}
 	return m
+}
+
+// pairAs returns item as a T. An untyped nil carries no type, so a type
+// assertion on it always fails: it is accepted when T can hold nil.
+func pairAs[T any](item any) (T, bool) {
+	if v, ok := item.(T); ok {
+		return v, true
+	}
+	var zero T
+	if item != nil {
+		return zero, false
+	}
+	switch reflect.TypeOf((*T)(nil)).Elem().Kind() {
+	case reflect.Interface, reflect.Pointer, reflect.Map, reflect.Slice, reflect.Func, reflect.Chan:
+		return zero, true
+	}
+	return zero, false
 }
 
 // NewMapperWithKeys creates a Mapper with the given keys and zero values
