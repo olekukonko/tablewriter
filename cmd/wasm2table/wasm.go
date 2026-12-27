@@ -68,6 +68,8 @@ func processCSV(this js.Value, args []js.Value) interface{} {
 		Warnf:       warn,
 	})
 
+	command.WarnUnknownCellFlags(alignStr, rowAutoWrapStr, warn)
+
 	tableOpts := []tablewriter.Option{
 		tablewriter.WithDebug(false),
 		tablewriter.WithHeaderConfig(command.HeaderCellConfig(alignStr, rowAutoWrapStr)),
