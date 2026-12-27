@@ -1,6 +1,10 @@
 package tablewriter
 
-import "github.com/olekukonko/tablewriter/tw"
+import (
+	"slices"
+
+	"github.com/olekukonko/tablewriter/tw"
+)
 
 func captionAlignForSpot(spot tw.Spot) tw.Align {
 	switch spot {
@@ -11,6 +15,30 @@ func captionAlignForSpot(spot tw.Spot) tw.Align {
 	default:
 		return tw.AlignCenter
 	}
+}
+
+// cloneCellConfig returns cfg with per-column slices and maps of its own.
+// The table writes into them, for one when a row's struct tags set a column's
+// width, padding or alignment, and a config handed to an option belongs to the
+// caller, who may give it to other tables as well.
+func cloneCellConfig(cfg tw.CellConfig) tw.CellConfig {
+	cfg.Padding.PerColumn = clonePerColumn(cfg.Padding.PerColumn)
+	cfg.Alignment.PerColumn = clonePerColumn(cfg.Alignment.PerColumn)
+	cfg.ColumnAligns = clonePerColumn(cfg.ColumnAligns)
+	cfg.Filter.PerColumn = clonePerColumn(cfg.Filter.PerColumn)
+	cfg.Callbacks.PerColumn = clonePerColumn(cfg.Callbacks.PerColumn)
+	if cfg.ColMaxWidths.PerColumn != nil {
+		cfg.ColMaxWidths.PerColumn = cfg.ColMaxWidths.PerColumn.Clone()
+	}
+	if cfg.Merging.ByColumnIndex != nil {
+		cfg.Merging.ByColumnIndex = cfg.Merging.ByColumnIndex.Clone()
+	}
+	return cfg
+}
+
+// clonePerColumn returns a copy of per-column settings; nil stays nil.
+func clonePerColumn[T any](perColumn []T) []T {
+	return slices.Clone(perColumn)
 }
 
 // effectiveMergeMode returns the merge mode of a section: Merging.Mode when it
