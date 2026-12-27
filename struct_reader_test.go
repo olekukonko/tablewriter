@@ -5,6 +5,7 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/olekukonko/tablewriter/tw"
@@ -148,6 +149,118 @@ func TestReaderCellProbeErrors(t *testing.T) {
 		want := strings.Repeat("c", 511) + tw.CharEllipsis
 		if got := table.convertToString(r); got != want {
 			t.Errorf("got %q, want %q", got, want)
+		}
+	})
+}
+
+// gatedStreamReader supplies 512 bytes without EOF. Its next read waits until
+// the test releases it with either another byte or an error.
+type gatedStreamReader struct {
+	data         string
+	reads        int
+	probeStarted chan struct{}
+	release      chan struct{}
+	next         string
+	nextErr      error
+}
+
+func (r *gatedStreamReader) Read(p []byte) (int, error) {
+	r.reads++
+	switch r.reads {
+	case 1:
+		return copy(p, r.data), nil
+	case 2:
+		close(r.probeStarted)
+		<-r.release
+		return copy(p, r.next), r.nextErr
+	default:
+		return 0, io.EOF
+	}
+}
+
+// Distinguishing an exact fit from truncated input requires waiting when a
+// stream has supplied 512 bytes without reporting EOF.
+func TestReaderCellStreamingBoundary(t *testing.T) {
+	const timeout = 5 * time.Second
+	data := strings.Repeat("a", 512)
+	boom := errors.New("stream failed")
+
+	tests := []struct {
+		name    string
+		next    string
+		nextErr error
+		want    string
+	}{
+		{name: "later EOF", nextErr: io.EOF, want: data},
+		{name: "later byte", next: "b", want: data + tw.CharEllipsis},
+		{name: "later error", nextErr: boom, want: data + tw.CharEllipsis},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			table := NewTable(io.Discard)
+			r := &gatedStreamReader{
+				data:         data,
+				probeStarted: make(chan struct{}),
+				release:      make(chan struct{}),
+				next:         tt.next,
+				nextErr:      tt.nextErr,
+			}
+			done := make(chan string, 1)
+			go func() { done <- table.convertToString(r) }()
+
+			released := false
+			release := func() {
+				if !released {
+					released = true
+					close(r.release)
+				}
+			}
+			t.Cleanup(release)
+
+			select {
+			case <-r.probeStarted:
+			case got := <-done:
+				t.Fatalf("conversion returned %q before checking for more input", got)
+			case <-time.After(timeout):
+				t.Fatal("timed out waiting for the probe read")
+			}
+
+			select {
+			case got := <-done:
+				t.Fatalf("conversion returned %q while the stream was blocked", got)
+			case <-time.After(20 * time.Millisecond):
+			}
+
+			release()
+			select {
+			case got := <-done:
+				if got != tt.want {
+					t.Errorf("got %q, want %q", got, tt.want)
+				}
+			case <-time.After(timeout):
+				t.Fatal("timed out waiting for conversion after releasing the stream")
+			}
+			if r.reads != 2 {
+				t.Errorf("Read called %d times, want 2", r.reads)
+			}
+		})
+	}
+
+	t.Run("512 bytes and EOF in one read", func(t *testing.T) {
+		table := NewTable(io.Discard)
+		r := &scriptedReader{
+			chunks: []struct {
+				data string
+				err  error
+			}{
+				{data: data, err: io.EOF},
+			},
+		}
+		if got := table.convertToString(r); got != data {
+			t.Errorf("got %q, want %q", got, data)
+		}
+		if r.idx != 1 {
+			t.Errorf("Read called %d times, want 1", r.idx)
 		}
 	})
 }
