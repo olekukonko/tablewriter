@@ -198,6 +198,7 @@ func (c *Colorized) Line(ctx tw.Formatting) {
 		suffix = jr.RenderRight(originalLastColIdx)
 	}
 
+	columnWidth := twwidth.Width(c.config.Symbols.Column())
 	line := renderHorizontalLine(horizontalLineSpec{
 		jr:                jr,
 		keys:              effectiveKeys,
@@ -206,9 +207,20 @@ func (c *Colorized) Line(ctx tw.Formatting) {
 		suffix:            suffix,
 		separatorsEnabled: c.config.Settings.Separators.BetweenColumns.Enabled(),
 		newline:           c.newLine,
-		segment: func(_ int, currentColIdx, colWidth int) string {
+		segment: func(keyIndex, currentColIdx, colWidth int) string {
 			jr.colIdx = currentColIdx
 			segment := jr.GetSegment()
+			// A corner wider than the column symbol takes its extra cells
+			// from the segment beside it, so the line stays as wide as the rows.
+			if keyIndex == 0 && c.config.Borders.Left.Enabled() {
+				colWidth -= twwidth.Width(prefix) - columnWidth
+			}
+			if keyIndex == len(effectiveKeys)-1 && c.config.Borders.Right.Enabled() {
+				colWidth -= twwidth.Width(suffix) - columnWidth
+			}
+			if colWidth < 0 {
+				colWidth = 0
+			}
 			c.logger.Debugf("Line: Drawing segment for Effective colIdx=%d, segment='%s', width=%d", currentColIdx, segment, colWidth)
 
 			if segment == tw.Empty {
@@ -259,6 +271,15 @@ func (c *Colorized) Line(ctx tw.Formatting) {
 				jr.colIdx = originalPrecedingCol
 				junction := jr.RenderJunction(originalPrecedingCol, nextVisibleColIdx)
 				c.logger.Debugf("Line: Junction between visible %d (orig preceding %d) and next visible %d: '%s'", currentColIdx, originalPrecedingCol, nextVisibleColIdx, junction)
+				// The rows draw the column symbol here: a junction of another
+				// width gives way to the center symbol, or to the column symbol.
+				if twwidth.Width(junction) != columnWidth {
+					junction = c.config.Symbols.Center()
+					if twwidth.Width(junction) != columnWidth {
+						junction = c.config.Symbols.Column()
+					}
+					junction = c.config.Border.Apply(junction)
+				}
 				return junction
 			}
 			c.logger.Debugf("Line: Could not determine original preceding column for junction before visible %d", nextVisibleColIdx)
