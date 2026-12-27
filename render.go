@@ -1234,9 +1234,6 @@ func (t *Table) wrapCellLines(cellContent string, config tw.CellConfig, effectiv
 					// Split the long words and wrap again.
 					wrapped, _ = wrap(twwarp.SplitLongWords(line, effectiveContentMaxWidth), effectiveContentMaxWidth)
 				}
-				if len(wrapped) > 1 && strings.Contains(line, "\x1b]8;") {
-					twwarp.BalanceWrappedLinks(wrapped)
-				}
 				finalLinesForCell = append(finalLinesForCell, wrapped...)
 			case tw.WrapTruncate:
 				if twwidth.Width(line) > effectiveContentMaxWidth {
@@ -1273,8 +1270,11 @@ func (t *Table) wrapCellLines(cellContent string, config tw.CellConfig, effectiv
 		}
 	}
 
-	// Balance SGR sequences across every physical line of the cell, whether
-	// the break came from wrapping or from a newline in the cell itself.
+	// Balance OSC 8 links and SGR sequences across every physical line of the
+	// cell, whether the break came from wrapping or from a newline.
+	if len(finalLinesForCell) > 1 && strings.Contains(cellContent, "\x1b]8;") {
+		twwarp.BalanceWrappedLinks(finalLinesForCell)
+	}
 	twwarp.BalanceWrappedSGR(finalLinesForCell)
 	return finalLinesForCell
 }
