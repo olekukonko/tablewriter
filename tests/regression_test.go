@@ -238,6 +238,49 @@ func TestWrapNormalKeepsHyperlinksInsideCells(t *testing.T) {
 	}
 }
 
+func TestWrapBreakAndNewlinesKeepHyperlinksInsideCells(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		wrap     int
+		maxWidth int
+		term     string
+		text     string
+		pieces   []string
+	}{
+		{"WrapBreak ST", tw.WrapBreak, 20, "\x1b\\", "ABCDEFGHIJKLMNOPQRST", []string{"ABCDEFG↩", "HIJKLMN↩", "OPQRST"}},
+		{"WrapBreak BEL", tw.WrapBreak, 20, "\x07", "ABCDEFGHIJKLMNOPQRST", []string{"ABCDEFG↩", "HIJKLMN↩", "OPQRST"}},
+		{"explicit newlines", tw.WrapNormal, 0, "\x1b\\", "alpha beta\ngamma delta", []string{"alpha beta", "gamma delta"}},
+		{"explicit newlines WrapNone", tw.WrapNone, 0, "\x07", "alpha beta\ngamma delta", []string{"alpha beta", "gamma delta"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			open := "\x1b]8;id=7;https://example.com" + tt.term
+			end := "\x1b]8;;" + tt.term
+			var buf bytes.Buffer
+			table := tablewriter.NewTable(&buf, tablewriter.WithConfig(tablewriter.Config{
+				MaxWidth: tt.maxWidth,
+				Row:      tw.CellConfig{Formatting: tw.CellFormatting{AutoWrap: tt.wrap}},
+			}))
+			if err := table.Append([]string{open + tt.text + end, "plain"}); err != nil {
+				t.Fatal(err)
+			}
+			if err := table.Render(); err != nil {
+				t.Fatal(err)
+			}
+			out := buf.String()
+			for i, line := range strings.Split(out, "\n") {
+				if strings.Count(line, open) != strings.Count(line, end) {
+					t.Errorf("line %d has unbalanced OSC 8 link: %q", i, line)
+				}
+			}
+			for _, piece := range tt.pieces {
+				if !strings.Contains(out, open+piece+end) {
+					t.Errorf("expected link around %q only: %q", piece, out)
+				}
+			}
+		})
+	}
+}
+
 // Regression Test
 // The last word of a cell that ends in a multi-byte character followed by
 // spaces. The byte index of the last non-space rune points at its first byte,
