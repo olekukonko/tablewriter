@@ -548,10 +548,22 @@ func (t *Table) prepareWithMerges(content [][]string, config tw.CellConfig, posi
 
 		t.applyFooterLeadMerge(position, content, result, numCols, mergeMap, horzMergeMap)
 
+		// ByColumnIndex limits merging to the columns it lists, as it does for
+		// vertical and hierarchical merges. A column that is not listed keeps
+		// its own cell: it neither starts a span nor joins one.
+		mergeColumnMapper := config.Merging.ByColumnIndex
+		if mergeColumnMapper.Len() == 0 {
+			mergeColumnMapper = nil // nil or empty means all columns
+		}
+
 		// Standard horizontal merge logic based on full logical cell content
 		col := 0
 		for col < numCols {
 			if horzMergeMap[col] { // If already part of a footer lead-merge, skip
+				col++
+				continue
+			}
+			if mergeColumnMapper != nil && !mergeColumnMapper.Has(col) {
 				col++
 				continue
 			}
@@ -566,6 +578,9 @@ func (t *Table) prepareWithMerges(content [][]string, config tw.CellConfig, posi
 			span := 1
 			for nextCol := col + 1; nextCol < numCols; nextCol++ {
 				if horzMergeMap[nextCol] { // Don't merge into an already merged (e.g. footer lead) column
+					break
+				}
+				if mergeColumnMapper != nil && !mergeColumnMapper.Has(nextCol) {
 					break
 				}
 				nextLogicalCellTrimmed := t.Trimmer(cellText(content, nextCol))
