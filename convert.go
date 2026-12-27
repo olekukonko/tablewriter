@@ -1,6 +1,7 @@
 package tablewriter
 
 import (
+	"bytes"
 	"database/sql"
 	"fmt"
 	"io"
@@ -261,17 +262,31 @@ func (t *Table) convertToString(value any) string {
 	case io.Reader:
 		const maxReadSize = 512
 		var buf strings.Builder
-		_, err := io.CopyN(&buf, v, maxReadSize+1)
+		_, err := io.CopyN(&buf, v, maxReadSize)
 		if err != nil && err != io.EOF {
-			if buf.Len() >= maxReadSize {
-				return trimIncompleteRune(buf.String()[:maxReadSize]) + tw.CharEllipsis
-			}
 			return fmt.Sprintf("[reader error: %v]", err) // Keep fmt.Sprintf for rare error case
 		}
-		if buf.Len() > maxReadSize {
+		if buf.Len() == maxReadSize {
+			// A further Read may block on a stream or consume another byte.
+			// Only concrete, finite in-memory readers can tell us whether
+			// the preview exhausted their contents without reading again.
+			switch r := v.(type) {
+			case *strings.Reader:
+				if r.Len() == 0 {
+					return buf.String()
+				}
+			case *bytes.Reader:
+				if r.Len() == 0 {
+					return buf.String()
+				}
+			case *bytes.Buffer:
+				if r.Len() == 0 {
+					return buf.String()
+				}
+			}
 			// The cut may fall inside a multi-byte character; drop the
 			// partial bytes so the cell stays valid UTF-8.
-			return trimIncompleteRune(buf.String()[:maxReadSize]) + tw.CharEllipsis
+			return trimIncompleteRune(buf.String()) + tw.CharEllipsis
 		}
 		return buf.String()
 	case sql.NullString:

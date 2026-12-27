@@ -1,11 +1,11 @@
 package tablewriter
 
 import (
+	"bytes"
 	"errors"
 	"io"
 	"strings"
 	"testing"
-	"time"
 	"unicode/utf8"
 
 	"github.com/olekukonko/tablewriter/tw"
@@ -69,198 +69,114 @@ func TestReaderCellTruncationKeepsValidUTF8(t *testing.T) {
 	})
 }
 
-type scriptedReader struct {
-	chunks []struct {
-		data string
-		err  error
-	}
-	idx int
+// boundaryReader reports terminalErr with the last bytes, if any. A later
+// Read is allowed for the short-input cases, but must not happen at the limit.
+type boundaryReader struct {
+	data        string
+	terminalErr error
+	reads       int
 }
 
-func (r *scriptedReader) Read(p []byte) (int, error) {
-	if r.idx >= len(r.chunks) {
-		return 0, io.EOF
-	}
-	c := r.chunks[r.idx]
-	r.idx++
-	n := copy(p, c.data)
-	return n, c.err
-}
-
-func TestReaderCellProbeErrors(t *testing.T) {
-	table := NewTable(io.Discard)
-	boom := errors.New("boom")
-
-	t.Run("error on probe after 512 bytes keeps preview with ellipsis", func(t *testing.T) {
-		r := &scriptedReader{
-			chunks: []struct {
-				data string
-				err  error
-			}{
-				{data: strings.Repeat("a", 512)},
-				{data: "", err: boom},
-			},
-		}
-		want := strings.Repeat("a", 512) + tw.CharEllipsis
-		if got := table.convertToString(r); got != want {
-			t.Errorf("got %q, want %q", got, want)
-		}
-	})
-
-	t.Run("error returned with 513th byte keeps trimmed preview with ellipsis", func(t *testing.T) {
-		r := &scriptedReader{
-			chunks: []struct {
-				data string
-				err  error
-			}{
-				{data: strings.Repeat("b", 511) + "\xc3\xa9\x21", err: boom},
-			},
-		}
-		want := strings.Repeat("b", 511) + tw.CharEllipsis
-		if got := table.convertToString(r); got != want {
-			t.Errorf("got %q, want %q", got, want)
-		}
-	})
-
-	t.Run("error before 512 bytes returns reader error", func(t *testing.T) {
-		r := &scriptedReader{
-			chunks: []struct {
-				data string
-				err  error
-			}{
-				{data: "partial", err: boom},
-			},
-		}
-		want := "[reader error: boom]"
-		if got := table.convertToString(r); got != want {
-			t.Errorf("got %q, want %q", got, want)
-		}
-	})
-
-	t.Run("incomplete UTF-8 rune spanning byte 512 is trimmed", func(t *testing.T) {
-		r := &scriptedReader{
-			chunks: []struct {
-				data string
-				err  error
-			}{
-				{data: strings.Repeat("c", 511) + "\xc3\xa9"},
-			},
-		}
-		want := strings.Repeat("c", 511) + tw.CharEllipsis
-		if got := table.convertToString(r); got != want {
-			t.Errorf("got %q, want %q", got, want)
-		}
-	})
-}
-
-// gatedStreamReader supplies 512 bytes without EOF. Its next read waits until
-// the test releases it with either another byte or an error.
-type gatedStreamReader struct {
-	data         string
-	reads        int
-	probeStarted chan struct{}
-	release      chan struct{}
-	next         string
-	nextErr      error
-}
-
-func (r *gatedStreamReader) Read(p []byte) (int, error) {
+func (r *boundaryReader) Read(p []byte) (int, error) {
 	r.reads++
-	switch r.reads {
-	case 1:
-		return copy(p, r.data), nil
-	case 2:
-		close(r.probeStarted)
-		<-r.release
-		return copy(p, r.next), r.nextErr
-	default:
+	if len(r.data) == 0 {
 		return 0, io.EOF
 	}
+	n := copy(p, r.data)
+	r.data = r.data[n:]
+	if len(r.data) == 0 {
+		return n, r.terminalErr
+	}
+	return n, nil
 }
 
-// Distinguishing an exact fit from truncated input requires waiting when a
-// stream has supplied 512 bytes without reporting EOF.
 func TestReaderCellStreamingBoundary(t *testing.T) {
-	const timeout = 5 * time.Second
 	data := strings.Repeat("a", 512)
 	boom := errors.New("stream failed")
-
 	tests := []struct {
-		name    string
-		next    string
-		nextErr error
-		want    string
+		name        string
+		data        string
+		terminalErr error
+		want        string
+		wantReads   int
+		remaining   string
 	}{
-		{name: "later EOF", nextErr: io.EOF, want: data},
-		{name: "later byte", next: "b", want: data + tw.CharEllipsis},
-		{name: "later error", nextErr: boom, want: data + tw.CharEllipsis},
+		{"511 bytes then EOF", data[:511], nil, data[:511], 2, ""},
+		{"511 bytes with EOF", data[:511], io.EOF, data[:511], 1, ""},
+		{"511 bytes with error", data[:511], boom, "[reader error: stream failed]", 1, ""},
+		{"512 bytes without EOF", data, nil, data + tw.CharEllipsis, 1, ""},
+		{"512 bytes with EOF", data, io.EOF, data + tw.CharEllipsis, 1, ""},
+		{"512 bytes with error", data, boom, data + tw.CharEllipsis, 1, ""},
+		{"513 bytes without EOF", data + "b", nil, data + tw.CharEllipsis, 1, "b"},
+		{"UTF-8 crossing limit", data[:511] + "é", nil, data[:511] + tw.CharEllipsis, 1, "\xa9"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			r := &boundaryReader{data: tt.data, terminalErr: tt.terminalErr}
 			table := NewTable(io.Discard)
-			r := &gatedStreamReader{
-				data:         data,
-				probeStarted: make(chan struct{}),
-				release:      make(chan struct{}),
-				next:         tt.next,
-				nextErr:      tt.nextErr,
+			if err := table.Append([]any{r}); err != nil {
+				t.Fatal(err)
 			}
-			done := make(chan string, 1)
-			go func() { done <- table.convertToString(r) }()
-
-			released := false
-			release := func() {
-				if !released {
-					released = true
-					close(r.release)
-				}
+			if got := table.rows[0][0]; got != tt.want {
+				t.Errorf("got %q, want %q", got, tt.want)
 			}
-			t.Cleanup(release)
-
-			select {
-			case <-r.probeStarted:
-			case got := <-done:
-				t.Fatalf("conversion returned %q before checking for more input", got)
-			case <-time.After(timeout):
-				t.Fatal("timed out waiting for the probe read")
-			}
-
-			select {
-			case got := <-done:
-				t.Fatalf("conversion returned %q while the stream was blocked", got)
-			case <-time.After(20 * time.Millisecond):
-			}
-
-			release()
-			select {
-			case got := <-done:
-				if got != tt.want {
-					t.Errorf("got %q, want %q", got, tt.want)
-				}
-			case <-time.After(timeout):
-				t.Fatal("timed out waiting for conversion after releasing the stream")
-			}
-			if r.reads != 2 {
-				t.Errorf("Read called %d times, want 2", r.reads)
+			if r.reads != tt.wantReads || r.data != tt.remaining {
+				t.Errorf("Read called %d times, remaining %q; want %d, %q", r.reads, r.data, tt.wantReads, tt.remaining)
 			}
 		})
 	}
+}
 
-	t.Run("512 bytes and EOF in one read", func(t *testing.T) {
-		table := NewTable(io.Discard)
-		r := &scriptedReader{
-			chunks: []struct {
-				data string
-				err  error
-			}{
-				{data: data, err: io.EOF},
-			},
-		}
-		if got := table.convertToString(r); got != data {
-			t.Errorf("got %q, want %q", got, data)
-		}
-		if r.idx != 1 {
-			t.Errorf("Read called %d times, want 1", r.idx)
-		}
-	})
+func TestReaderCellKnownFiniteBoundary(t *testing.T) {
+	type finiteReader interface {
+		io.Reader
+		Len() int
+	}
+	constructors := map[string]func(string) finiteReader{
+		"strings.Reader": func(s string) finiteReader { return strings.NewReader(s) },
+		"bytes.Reader":   func(s string) finiteReader { return bytes.NewReader([]byte(s)) },
+		"bytes.Buffer":   func(s string) finiteReader { return bytes.NewBufferString(s) },
+	}
+	data := strings.Repeat("é", 256)
+	for name, newReader := range constructors {
+		t.Run(name, func(t *testing.T) {
+			for _, suffix := range []string{"", "b"} {
+				t.Run("suffix="+suffix, func(t *testing.T) {
+					// Exercise the remaining length, not the original size.
+					r := newReader("x" + data + suffix)
+					if n, err := r.Read(make([]byte, 1)); n != 1 || err != nil {
+						t.Fatalf("unexpected prefix read: %d, %v", n, err)
+					}
+					table := NewTable(io.Discard)
+					want := data
+					if suffix != "" {
+						want += tw.CharEllipsis
+					}
+					if err := table.Append([]any{r}); err != nil {
+						t.Fatal(err)
+					}
+					if got := table.rows[0][0]; got != want {
+						t.Errorf("got %q, want %q", got, want)
+					}
+					if got := r.Len(); got != len(suffix) {
+						t.Errorf("remaining %d, want %d", got, len(suffix))
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestReaderCellUnknownLengthWrapper(t *testing.T) {
+	// Even a wrapper exposing Len is not a recognized concrete reader type.
+	type wrapper struct{ *strings.Reader }
+	data := strings.Repeat("x", 512)
+	r := wrapper{strings.NewReader(data)}
+	table := NewTable(io.Discard)
+	if err := table.Append([]any{r}); err != nil {
+		t.Fatal(err)
+	}
+	if got := table.rows[0][0]; got != data+tw.CharEllipsis {
+		t.Errorf("got %q, want %q", got, data+tw.CharEllipsis)
+	}
 }
