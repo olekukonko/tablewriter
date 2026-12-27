@@ -274,3 +274,39 @@ func renderHorizontalLine(spec horizontalLineSpec) string {
 	line.WriteString(spec.newline)
 	return line.String()
 }
+
+// fillLineSegment draws the part of a horizontal line that spans one column:
+// the row symbol repeated to exactly width cells. A symbol wider than one cell,
+// or made of several characters, is cut where it does not fit and the rest is
+// padded, so the line is as wide as the rows. An empty symbol draws spaces.
+func fillLineSegment(symbol string, width int) string {
+	if width <= 0 {
+		return tw.Empty
+	}
+	if symbol == tw.Empty {
+		return strings.Repeat(tw.Space, width)
+	}
+	symbolWidth := twwidth.Width(symbol)
+	if symbolWidth <= 0 {
+		symbolWidth = 1
+	}
+	segment := strings.Repeat(symbol, max(width/symbolWidth, 1))
+	if twwidth.Width(segment) > width {
+		segment = twwidth.Truncate(segment, width)
+	}
+	return tw.PadRight(segment, tw.Space, width)
+}
+
+// fitLineJunction returns a junction as wide as the column symbol the rows
+// draw in the same place: the junction itself when it fits, else the center
+// symbol, else the column symbol.
+func fitLineJunction(symbols tw.Symbols, junction string) string {
+	columnWidth := twwidth.Width(symbols.Column())
+	if twwidth.Width(junction) == columnWidth {
+		return junction
+	}
+	if center := symbols.Center(); twwidth.Width(center) == columnWidth {
+		return center
+	}
+	return symbols.Column()
+}
