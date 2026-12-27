@@ -318,6 +318,12 @@ func (t *Table) computeNaturalColumnWidths(ctx *renderContext, headerMergeSpans 
 }
 
 func (t *Table) contentWidths(ctx *renderContext) {
+	// The widths belong to this render. Whatever an earlier render measured
+	// may no longer be there: a header can be replaced, padding changed.
+	t.headerWidths = tw.NewMapper[int, int]()
+	t.rowWidths = tw.NewMapper[int, int]()
+	t.footerWidths = tw.NewMapper[int, int]()
+
 	// Compute content-based widths for each section
 	for _, lines := range ctx.headerLines {
 		t.updateWidths(lines, t.headerWidths, t.config.Header.Padding)
