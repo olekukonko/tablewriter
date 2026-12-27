@@ -2,6 +2,7 @@ package tablewriter
 
 import (
 	"reflect"
+	"slices"
 
 	"github.com/olekukonko/ll"
 
@@ -17,9 +18,9 @@ type Option func(target *Table)
 // Logs the change if debugging is enabled.
 func WithAlignment(alignment tw.Alignment) Option {
 	return func(target *Table) {
-		target.config.Header.Alignment.PerColumn = alignment
-		target.config.Row.Alignment.PerColumn = alignment
-		target.config.Footer.Alignment.PerColumn = alignment
+		target.config.Header.Alignment.PerColumn = slices.Clone(alignment)
+		target.config.Row.Alignment.PerColumn = slices.Clone(alignment)
+		target.config.Footer.Alignment.PerColumn = slices.Clone(alignment)
 		if target.logger != nil {
 			target.logger.Debugf("Option: WithAlignment applied to Table: %+v", alignment)
 		}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"database/sql"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -788,5 +789,66 @@ func TestTwTagSkipDoesNotLeakConfigToNextColumn(t *testing.T) {
 		if a == tw.AlignRight {
 			t.Fatalf("column %d unexpectedly inherited the skipped field's right alignment: %#v", i, cfg.Row.Alignment.PerColumn)
 		}
+	}
+}
+
+func TestStructAlignmentOverrides(t *testing.T) {
+	var buf bytes.Buffer
+	defaults := tw.Alignment{tw.AlignCenter}
+	table := tablewriter.NewTable(&buf, tablewriter.WithAlignment(defaults))
+	type item struct {
+		Amount int `tw:"align=right,header_align=left"`
+	}
+	table.Header("Amount")
+	// The first value makes the column wider than the header and the row checked below.
+	for _, amount := range []int{1234567890, 42} {
+		if err := table.Append(item{amount}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := table.Render(); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct{ name, line string }{
+		{"left-aligned header", "│ AMOUNT     │"},
+		{"right-aligned row", "│         42 │"},
+	} {
+		if !strings.Contains(buf.String(), tt.line+"\n") {
+			t.Errorf("expected %s %q, got\n%s", tt.name, tt.line, buf.String())
+		}
+	}
+	if defaults[0] != tw.AlignCenter {
+		t.Errorf("WithAlignment input changed to %v", defaults)
+	}
+}
+
+func TestWithAlignmentKeepsSectionsIndependent(t *testing.T) {
+	sections := []struct {
+		name      string
+		alignment func(cfg *tablewriter.Config) tw.Alignment
+	}{
+		{"header", func(cfg *tablewriter.Config) tw.Alignment { return cfg.Header.Alignment.PerColumn }},
+		{"row", func(cfg *tablewriter.Config) tw.Alignment { return cfg.Row.Alignment.PerColumn }},
+		{"footer", func(cfg *tablewriter.Config) tw.Alignment { return cfg.Footer.Alignment.PerColumn }},
+	}
+	for _, changed := range sections {
+		t.Run(changed.name, func(t *testing.T) {
+			table := tablewriter.NewTable(&bytes.Buffer{},
+				tablewriter.WithAlignment(tw.Alignment{tw.AlignCenter, tw.AlignCenter}))
+			table.Configure(func(cfg *tablewriter.Config) {
+				changed.alignment(cfg)[0] = tw.AlignRight
+			})
+
+			cfg := table.Config()
+			for _, section := range sections {
+				want := tw.Alignment{tw.AlignCenter, tw.AlignCenter}
+				if section.name == changed.name {
+					want[0] = tw.AlignRight
+				}
+				if got := section.alignment(&cfg); !slices.Equal(got, want) {
+					t.Errorf("after changing the %s: %s alignment = %v, want %v", changed.name, section.name, got, want)
+				}
+			}
+		})
 	}
 }
