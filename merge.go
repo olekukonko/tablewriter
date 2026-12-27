@@ -1,6 +1,7 @@
 package tablewriter
 
 import (
+	"math"
 	"strings"
 
 	"github.com/olekukonko/ll"
@@ -417,7 +418,8 @@ func (t *Table) finalizeHierarchicalMergeBlock(ctx *renderContext, mctx *mergeCo
 }
 
 // horizontalMergedWidths returns a copy of baseWidths with horizontal merge
-// spans applied.
+// spans applied. Columns without a width are not drawn and have no separator, so
+// a merged cell is as wide as the visible columns it covers.
 func (t *Table) horizontalMergedWidths(baseWidths tw.Mapper[int, int], mergeStates map[int]tw.MergeState, numCols int) tw.Mapper[int, int] {
 	adjusted := tw.NewMapper[int, int]()
 	for i := 0; i < numCols; i++ {
@@ -447,10 +449,14 @@ func (t *Table) horizontalMergedWidths(baseWidths tw.Mapper[int, int], mergeStat
 		totalWidth := 0
 		span := state.Horizontal.Span
 		for i := 0; i < span && col+i < numCols; i++ {
-			totalWidth += baseWidths.Get(col + i)
-			if i > 0 && separatorWidth > 0 {
+			width := baseWidths.Get(col + i)
+			if width <= 0 {
+				continue
+			}
+			if totalWidth > 0 {
 				totalWidth += separatorWidth
 			}
+			totalWidth += width
 		}
 		adjusted.Set(col, totalWidth)
 		processed[col] = true
@@ -460,6 +466,73 @@ func (t *Table) horizontalMergedWidths(baseWidths tw.Mapper[int, int], mergeStat
 		}
 	}
 	return adjusted
+}
+
+// hideEmptyColumns takes the width of the columns that AutoHide hides. Merged
+// header and footer cells stay as wide as the visible columns they cover.
+func (t *Table) hideEmptyColumns(ctx *renderContext, mctx *mergeContext) {
+	// The row widths are the plain column widths, without header or footer merges.
+	widths := ctx.widths[tw.Row]
+	visible, total := 0, 0
+	for col := 0; col < ctx.numCols; col++ {
+		if ctx.emptyColumns[col] {
+			t.logger.Debugf("AutoHide: Hiding column %d by setting width to 0.", col)
+			widths.Set(col, 0)
+		}
+		if width := widths.Get(col); width > 0 {
+			visible++
+			total += width
+		}
+	}
+	room := math.MaxInt // how much wider the table may get
+	if limit := t.effectiveMaxWidth(); limit > 0 {
+		room = limit - total - t.bordersWidth(visible)
+	}
+	room = t.fitTextOfHiddenColumns(ctx, ctx.headerLines, mctx.headerMerges, t.config.Header.Padding, room)
+	t.fitTextOfHiddenColumns(ctx, ctx.footerLines, mctx.footerMerges, t.config.Footer.Padding, room)
+
+	ctx.widths[tw.Header] = t.horizontalMergedWidths(widths, mctx.headerMerges, ctx.numCols)
+	ctx.widths[tw.Footer] = t.horizontalMergedWidths(widths, mctx.footerMerges, ctx.numCols)
+}
+
+// fitTextOfHiddenColumns widens a visible column under each merged cell that
+// needs the room of a hidden column for its text, such as a footer whose "TOTAL"
+// stands in a hidden column. The columns grow by at most room in total, and the
+// room that is left is returned.
+func (t *Table) fitTextOfHiddenColumns(ctx *renderContext, lines [][]string, merges map[int]tw.MergeState, padding tw.CellPadding, room int) int {
+	widths := ctx.widths[tw.Row]
+	for col := 0; col < ctx.numCols; col++ {
+		merge := merges[col].Horizontal
+		if !merge.Present || !merge.Start {
+			continue
+		}
+		coversHidden := false
+		target := -1 // the last visible column whose width is not set by the user
+		for i := col; i < min(col+merge.Span, ctx.numCols); i++ {
+			if ctx.emptyColumns[i] {
+				coversHidden = true
+			} else if _, fixed := t.config.Widths.PerColumn.OK(i); !fixed {
+				target = i
+			}
+		}
+		if !coversHidden || target < 0 {
+			continue
+		}
+		textWidth := 0
+		for _, line := range lines {
+			if col < len(line) {
+				textWidth = max(textWidth, twwidth.Width(line[col]))
+			}
+		}
+		pad := resolveCellPadding(padding, col)
+		missing := textWidth + twwidth.Width(pad.Left) + twwidth.Width(pad.Right) -
+			t.horizontalMergedWidths(widths, merges, ctx.numCols).Get(col)
+		if missing = min(missing, room); missing > 0 {
+			widths.Set(target, widths.Get(target)+missing)
+			room -= missing
+		}
+	}
+	return room
 }
 
 // prepareFooter processes footer content and applies merges.

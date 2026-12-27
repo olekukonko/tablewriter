@@ -62,19 +62,7 @@ func (t *Table) applyGlobalWidthConstraints(ctx *renderContext, workingWidths tw
 		finalWidths.Each(func(_, w int) { currentSumOfFinalColWidths += w })
 
 		// Factor in the actual Outer Borders to the total physical width
-		numSeparators := 0
-		if t.renderer != nil {
-			rCfg := t.renderer.Config()
-			if rCfg.Settings.Separators.BetweenColumns.Enabled() && ctx.numCols > 1 {
-				numSeparators += (ctx.numCols - 1) * twwidth.Width(rCfg.Symbols.Column())
-			}
-			if rCfg.Borders.Left.Enabled() {
-				numSeparators += twwidth.Width(rCfg.Symbols.Column())
-			}
-			if rCfg.Borders.Right.Enabled() {
-				numSeparators += twwidth.Width(rCfg.Symbols.Column())
-			}
-		}
+		numSeparators := t.bordersWidth(ctx.numCols)
 
 		totalCurrentTablePhysicalWidth := currentSumOfFinalColWidths + numSeparators
 		if totalCurrentTablePhysicalWidth > globalLimit {
@@ -352,6 +340,26 @@ func (t *Table) contentWidths(ctx *renderContext) {
 	}
 	ctx.logger.Debugf("Content-based widths: header=%v, row=%v, footer=%v", t.headerWidths, t.rowWidths, t.footerWidths)
 
+}
+
+// bordersWidth returns the width of the outer borders and of the separators
+// between numCols columns.
+func (t *Table) bordersWidth(numCols int) int {
+	if t.renderer == nil {
+		return 0
+	}
+	rCfg := t.renderer.Config()
+	count := 0
+	if rCfg.Settings.Separators.BetweenColumns.Enabled() && numCols > 1 {
+		count += numCols - 1
+	}
+	if rCfg.Borders.Left.Enabled() {
+		count++
+	}
+	if rCfg.Borders.Right.Enabled() {
+		count++
+	}
+	return count * twwidth.Width(rCfg.Symbols.Column())
 }
 
 // effectiveMaxWidth returns Widths.Global when set, otherwise MaxWidth.

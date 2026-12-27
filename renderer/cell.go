@@ -15,11 +15,7 @@ type horizontalMergeWidthOptions struct {
 	// separatorWidth is the display width of a column separator. Zero
 	// disables separator accounting.
 	separatorWidth int
-	// separatorAfterZeroWidth counts a separator before a zero-width column.
-	// When false, separators are only counted before columns with a positive
-	// width.
-	separatorAfterZeroWidth bool
-	clampNegative           bool
+	clampNegative  bool
 }
 
 // cellFormatOptions controls the renderer-specific parts of shared cell
@@ -232,9 +228,10 @@ func formatCellParts(content string, width int, padding tw.Padding, align tw.Ali
 
 // horizontalMergeWidth returns the combined display width of a horizontal
 // merge starting at start and spanning span columns, including the separators
-// between the merged columns.
+// between the merged columns. Zero-width columns are hidden and have no separator.
 func horizontalMergeWidth(widths tw.Mapper[int, int], start, span int, opts horizontalMergeWidthOptions) int {
 	total := 0
+	hasVisible := false
 	for k := 0; k < span; k++ {
 		col := start + k
 		if opts.columnLimit > 0 && col >= opts.columnLimit {
@@ -244,10 +241,14 @@ func horizontalMergeWidth(widths tw.Mapper[int, int], start, span int, opts hori
 		if opts.clampNegative && w < 0 {
 			w = 0
 		}
-		total += w
-		if k > 0 && opts.separatorWidth > 0 && (opts.separatorAfterZeroWidth || w > 0) {
+		if w == 0 {
+			continue
+		}
+		if hasVisible {
 			total += opts.separatorWidth
 		}
+		total += w
+		hasVisible = true
 	}
 	return total
 }
