@@ -348,6 +348,20 @@ func (t *Table) processVariadic(elements []any) []any {
 func (t *Table) render() error {
 	t.ensureInitialized()
 
+	// Header and Footer drop their content while the section is hidden. A
+	// section that was hidden only after its content was set is left out here
+	// instead, and comes back if it is shown again.
+	if t.config.Behavior.Header.Hide.Enabled() && len(t.rawHeaders) > 0 {
+		hiddenHeaders := t.rawHeaders
+		t.rawHeaders = nil
+		defer func() { t.rawHeaders = hiddenHeaders }()
+	}
+	if t.config.Behavior.Footer.Hide.Enabled() && len(t.rawFooters) > 0 {
+		hiddenFooters := t.rawFooters
+		t.rawFooters = nil
+		defer func() { t.rawFooters = hiddenFooters }()
+	}
+
 	// Save the original writer and schedule its restoration upon function exit.
 	// This guarantees the table's writer is restored even if errors occur.
 	originalWriter := t.writer
