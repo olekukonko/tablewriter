@@ -37,13 +37,13 @@ func (t *Table) appendPreparedCell(result [][]string, finalLinesForCell []string
 }
 
 // determineLocation determines the boundary location for a line.
-// Parameters include lineIdx, totalLines, topPad, and bottomPad.
+// Parameters include lineIdx, totalLines, hasTopPad, and hasBottomPad.
 // Returns a tw.Location indicating First, Middle, or End.
-func (t *Table) determineLocation(lineIdx, totalLines int, topPad, bottomPad string) tw.Location {
-	if lineIdx == 0 && topPad == tw.Empty {
+func (t *Table) determineLocation(lineIdx, totalLines int, hasTopPad, hasBottomPad bool) tw.Location {
+	if lineIdx == 0 && !hasTopPad {
 		return tw.LocationFirst
 	}
-	if lineIdx == totalLines-1 && bottomPad == tw.Empty {
+	if lineIdx == totalLines-1 && !hasBottomPad {
 		return tw.LocationEnd
 	}
 	return tw.LocationMiddle
@@ -537,9 +537,9 @@ func (t *Table) renderBetweenRowsSeparator(ctx *renderContext, mctx *mergeContex
 			nextRowActualLines := ctx.rowLines[nextRowIdx]
 			nextRowMerges := mctx.rowMerges[nextRowIdx]
 
-			if t.config.Row.Padding.Global.Top != tw.Empty {
+			if padChars := topPadding(t.config.Row.Padding, ctx.numCols); padChars != nil {
 				hctxNext.lineIdx = -1
-				hctxNext.line = t.buildPaddingLineContents(t.config.Row.Padding.Global.Top, ctx.widths[tw.Row], ctx.numCols, nextRowMerges)
+				hctxNext.line = t.buildPaddingLine(padChars, ctx.widths[tw.Row], ctx.numCols, nextRowMerges)
 			} else if len(nextRowActualLines) > 0 {
 				hctxNext.lineIdx = 0
 				hctxNext.line = padLine(nextRowActualLines[0], ctx.numCols)
@@ -582,7 +582,8 @@ func (t *Table) renderFooter(ctx *renderContext, mctx *mergeContext) error {
 	cfg := ctx.cfg
 
 	hasContent := len(ctx.footerLines) > 0
-	hasTopPadding := t.config.Footer.Padding.Global.Top != tw.Empty
+	topPadChars := topPadding(t.config.Footer.Padding, ctx.numCols)
+	hasTopPadding := topPadChars != nil
 	hasBottomPaddingConfig := t.config.Footer.Padding.Global.Bottom != tw.Empty || t.hasPerColumnBottomPadding()
 	hasAnyFooterElement := hasContent || hasTopPadding || hasBottomPaddingConfig
 
@@ -752,7 +753,7 @@ func (t *Table) renderFooter(ctx *renderContext, mctx *mergeContext) error {
 		} else {
 			hctx.location = tw.LocationMiddle
 		}
-		hctx.line = t.buildPaddingLineContents(t.config.Footer.Padding.Global.Top, ctx.widths[tw.Footer], ctx.numCols, mctx.footerMerges)
+		hctx.line = t.buildPaddingLine(topPadChars, ctx.widths[tw.Footer], ctx.numCols, mctx.footerMerges)
 		ctx.logger.Debugf("Calling renderPadding for Footer Top Padding line: %v (loc: %v)", hctx.line, hctx.location)
 		t.renderPadding(ctx, mctx, hctx)
 	}
@@ -896,9 +897,11 @@ func (t *Table) renderHeader(ctx *renderContext, mctx *mergeContext) error {
 		})
 	}
 
-	if t.config.Header.Padding.Global.Top != tw.Empty {
+	topPadChars := topPadding(t.config.Header.Padding, ctx.numCols)
+	bottomPadChars := bottomPadding(t.config.Header.Padding, ctx.numCols)
+	if topPadChars != nil {
 		hctx.location = tw.LocationFirst
-		hctx.line = t.buildPaddingLineContents(t.config.Header.Padding.Global.Top, ctx.widths[tw.Header], ctx.numCols, mctx.headerMerges)
+		hctx.line = t.buildPaddingLine(topPadChars, ctx.widths[tw.Header], ctx.numCols, mctx.headerMerges)
 		t.renderPadding(ctx, mctx, hctx)
 	}
 
@@ -906,7 +909,7 @@ func (t *Table) renderHeader(ctx *renderContext, mctx *mergeContext) error {
 		hctx.rowIdx = 0
 		hctx.lineIdx = i
 		hctx.line = padLine(line, ctx.numCols)
-		hctx.location = t.determineLocation(i, len(ctx.headerLines), t.config.Header.Padding.Global.Top, t.config.Header.Padding.Global.Bottom)
+		hctx.location = t.determineLocation(i, len(ctx.headerLines), topPadChars != nil, bottomPadChars != nil)
 
 		ctx.logger.Debug("Executing header callbacks for line %d", i)
 		invokeCellCallbacks(t.config.Header.Callbacks, ctx.numCols)
@@ -914,9 +917,9 @@ func (t *Table) renderHeader(ctx *renderContext, mctx *mergeContext) error {
 		t.renderLine(ctx, mctx, hctx, colAligns, colPadding)
 	}
 
-	if t.config.Header.Padding.Global.Bottom != tw.Empty {
+	if bottomPadChars != nil {
 		hctx.location = tw.LocationEnd
-		hctx.line = t.buildPaddingLineContents(t.config.Header.Padding.Global.Bottom, ctx.widths[tw.Header], ctx.numCols, mctx.headerMerges)
+		hctx.line = t.buildPaddingLine(bottomPadChars, ctx.widths[tw.Header], ctx.numCols, mctx.headerMerges)
 		t.renderPadding(ctx, mctx, hctx)
 	}
 
@@ -988,21 +991,15 @@ func (t *Table) renderLine(ctx *renderContext, mctx *mergeContext, hctx *helperC
 	f := ctx.renderer
 
 	isPaddingLine := false
-	sectionConfig := t.config.Row
 	switch hctx.position {
 	case tw.Header:
-		sectionConfig = t.config.Header
-		isPaddingLine = (hctx.lineIdx == -1 && sectionConfig.Padding.Global.Top != tw.Empty) ||
-			(hctx.lineIdx == len(ctx.headerLines) && sectionConfig.Padding.Global.Bottom != tw.Empty)
+		isPaddingLine = hctx.lineIdx == -1 || hctx.lineIdx == len(ctx.headerLines)
 	case tw.Footer:
-		sectionConfig = t.config.Footer
-		isPaddingLine = (hctx.lineIdx == -1 && sectionConfig.Padding.Global.Top != tw.Empty) ||
-			(hctx.lineIdx == len(ctx.footerLines) && (sectionConfig.Padding.Global.Bottom != tw.Empty || t.hasPerColumnBottomPadding()))
+		isPaddingLine = hctx.lineIdx == -1 || hctx.lineIdx == len(ctx.footerLines)
 		markFillerCells(resp.cells, ctx.footerCounts, hctx.lineIdx)
 	case tw.Row:
 		if hctx.rowIdx >= 0 && hctx.rowIdx < len(ctx.rowLines) {
-			isPaddingLine = (hctx.lineIdx == -1 && sectionConfig.Padding.Global.Top != tw.Empty) ||
-				(hctx.lineIdx == len(ctx.rowLines[hctx.rowIdx]) && sectionConfig.Padding.Global.Bottom != tw.Empty)
+			isPaddingLine = hctx.lineIdx == -1 || hctx.lineIdx == len(ctx.rowLines[hctx.rowIdx])
 			markFillerCells(resp.cells, ctx.rowLineCounts[hctx.rowIdx], hctx.lineIdx)
 		}
 	}
@@ -1076,8 +1073,10 @@ func (t *Table) renderRow(ctx *renderContext, mctx *mergeContext) error {
 
 	t.renderRowsTopBorder(ctx, mctx)
 
+	rowTopPadChars := topPadding(t.config.Row.Padding, ctx.numCols)
+	rowBottomPadChars := bottomPadding(t.config.Row.Padding, ctx.numCols)
 	for i, lines := range ctx.rowLines {
-		rowHasTopPadding := t.config.Row.Padding.Global.Top != tw.Empty
+		rowHasTopPadding := rowTopPadChars != nil
 		if rowHasTopPadding {
 			hctx.rowIdx = i
 			hctx.lineIdx = -1
@@ -1086,13 +1085,13 @@ func (t *Table) renderRow(ctx *renderContext, mctx *mergeContext) error {
 			} else {
 				hctx.location = tw.LocationMiddle
 			}
-			hctx.line = t.buildPaddingLineContents(t.config.Row.Padding.Global.Top, ctx.widths[tw.Row], ctx.numCols, mctx.rowMerges[i])
+			hctx.line = t.buildPaddingLine(rowTopPadChars, ctx.widths[tw.Row], ctx.numCols, mctx.rowMerges[i])
 			ctx.logger.Debug("Calling renderPadding for Row Top Padding (row %d): %v (loc: %v)", i, hctx.line, hctx.location)
 			t.renderPadding(ctx, mctx, hctx)
 		}
 
 		footerExists := t.hasFooterElements()
-		rowHasBottomPadding := t.config.Row.Padding.Global.Bottom != tw.Empty
+		rowHasBottomPadding := rowBottomPadChars != nil
 		isLastRow := i == len(ctx.rowLines)-1
 
 		for j, visualLineData := range lines {
@@ -1144,7 +1143,7 @@ func (t *Table) renderRow(ctx *renderContext, mctx *mergeContext) error {
 			} else {
 				hctx.location = tw.LocationMiddle
 			}
-			hctx.line = t.buildPaddingLineContents(t.config.Row.Padding.Global.Bottom, ctx.widths[tw.Row], ctx.numCols, mctx.rowMerges[i])
+			hctx.line = t.buildPaddingLine(rowBottomPadChars, ctx.widths[tw.Row], ctx.numCols, mctx.rowMerges[i])
 			ctx.logger.Debug("Calling renderPadding for Row Bottom Padding (row %d): %v (loc: %v)", i, hctx.line, hctx.location)
 			t.renderPadding(ctx, mctx, hctx)
 		}

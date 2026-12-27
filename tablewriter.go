@@ -649,7 +649,7 @@ func (t *Table) getLevel(position tw.Position) tw.Level {
 // Returns true if footer has content or padding, false otherwise.
 func (t *Table) hasFooterElements() bool {
 	hasContent := len(t.rawFooters) > 0 || len(t.footers) > 0
-	hasTopPadding := t.config.Footer.Padding.Global.Top != tw.Empty
+	hasTopPadding := topPadding(t.config.Footer.Padding, max(1, len(t.config.Footer.Padding.PerColumn))) != nil
 	hasBottomPaddingConfig := t.config.Footer.Padding.Global.Bottom != tw.Empty || t.hasPerColumnBottomPadding()
 	return hasContent || hasTopPadding || hasBottomPaddingConfig
 }

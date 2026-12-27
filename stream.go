@@ -601,13 +601,12 @@ func (t *Table) streamAppendRow(row interface{}) error {
 		return nil
 	}
 
-	rowHasTopPadding := t.config.Row.Padding.Global.Top != tw.Empty
-	if rowHasTopPadding {
+	if padChars := topPadding(t.config.Row.Padding, t.streamNumCols); padChars != nil {
 		location := tw.LocationMiddle
 		if !t.headerRendered && !t.firstRowRendered && t.lastRenderedLineContent == nil {
 			location = tw.LocationFirst
 		}
-		t.streamRenderRowPadding(t.config.Row.Padding.Global.Top, rowMerges, processedRowLines, location)
+		t.streamRenderRowPadding(padChars, rowMerges, processedRowLines, location)
 	}
 
 	totalRowLines := len(processedRowLines)
@@ -647,8 +646,8 @@ func (t *Table) streamAppendRow(row interface{}) error {
 		t.recordStreamLine(resp, tw.Row)
 	}
 
-	if t.config.Row.Padding.Global.Bottom != tw.Empty {
-		t.streamRenderRowPadding(t.config.Row.Padding.Global.Bottom, rowMerges, nil, tw.LocationMiddle)
+	if padChars := bottomPadding(t.config.Row.Padding, t.streamNumCols); padChars != nil {
+		t.streamRenderRowPadding(padChars, rowMerges, nil, tw.LocationMiddle)
 	}
 
 	if !t.firstRowRendered {
@@ -875,7 +874,8 @@ func (t *Table) streamRenderFooter(processedFooterLines [][]string) error {
 	cfg := t.renderer.Config()
 	footerMerges := t.streamFooterMerges
 	footerWidths := t.horizontalMergedWidths(t.streamWidths, footerMerges, t.streamNumCols)
-	hasTopPadding := t.config.Footer.Padding.Global.Top != tw.Empty
+	topPadChars := topPadding(t.config.Footer.Padding, t.streamNumCols)
+	hasTopPadding := topPadChars != nil
 	hasContentAbove := t.lastRenderedPosition == tw.Row ||
 		t.lastRenderedPosition == tw.Header ||
 		t.lastRenderedPosition == tw.Position("separator")
@@ -959,7 +959,7 @@ func (t *Table) streamRenderFooter(processedFooterLines [][]string) error {
 		if hasContentAbove && cfg.Settings.Lines.ShowFooterLine.Enabled() {
 			location = tw.LocationMiddle
 		}
-		paddingLine := t.buildPaddingLineContents(t.config.Footer.Padding.Global.Top, footerWidths, t.streamNumCols, footerMerges)
+		paddingLine := t.buildPaddingLine(topPadChars, footerWidths, t.streamNumCols, footerMerges)
 		resp := t.streamBuildCellContexts(tw.Footer, 0, 0, [][]string{paddingLine}, footerMerges, t.config.Footer)
 		resp.location = location
 		if len(processedFooterLines) > 0 {
@@ -1212,8 +1212,8 @@ func (t *Table) streamRenderHeaderTopBorder(processedHeaderLines [][]string, hea
 	}
 }
 
-func (t *Table) streamRenderRowPadding(padChar string, rowMerges map[int]tw.MergeState, nextLines [][]string, location tw.Location) {
-	paddingLine := t.buildPaddingLineContents(padChar, t.streamWidths, t.streamNumCols, rowMerges)
+func (t *Table) streamRenderRowPadding(padChars []string, rowMerges map[int]tw.MergeState, nextLines [][]string, location tw.Location) {
+	paddingLine := t.buildPaddingLine(padChars, t.streamWidths, t.streamNumCols, rowMerges)
 	resp := t.streamBuildCellContexts(tw.Row, 0, 0, [][]string{paddingLine}, rowMerges, t.config.Row)
 	resp.location = location
 	markFillerCells(resp.cells, nil, -1)
