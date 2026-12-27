@@ -64,22 +64,24 @@ func (c *LRU[K, V]) Add(key K, value V) (evicted bool) {
 		return false
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
-
 	if e, ok := c.items[key]; ok {
 		e.value = value
 		c.moveToFront(e)
+		c.mu.Unlock()
 		return false
 	}
 
+	var old *entry[K, V]
 	if len(c.items) >= c.size {
-		c.removeOldest()
-		evicted = true
+		old = c.removeOldest()
+		evicted = old != nil
 	}
 
 	e := &entry[K, V]{key: key, value: value}
 	c.addToFront(e)
 	c.items[key] = e
+	c.mu.Unlock()
+	c.notifyEvict(old)
 	return evicted
 }
 
@@ -122,31 +124,46 @@ func (c *LRU[K, V]) GetOrCompute(key K, compute func() V) V {
 	}
 
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if e, ok := c.items[key]; ok {
 		c.moveToFront(e)
 		c.hits.Add(1)
-		return e.value
+		value := e.value
+		c.mu.Unlock()
+		return value
 	}
 
 	c.misses.Add(1)
-	value := compute() // expensive work only on real miss
+	value := func() V {
+		// Keep the lock held while computing so concurrent callers do
+		// not duplicate the work, but release it if compute panics.
+		defer func() {
+			if r := recover(); r != nil {
+				c.mu.Unlock()
+				panic(r)
+			}
+		}()
+		return compute() // expensive work only on real miss
+	}()
 
 	// Double-check: someone might have added it while computing
 	if e, ok := c.items[key]; ok {
 		e.value = value
 		c.moveToFront(e)
+		c.mu.Unlock()
 		return value
 	}
 
 	// Evict if needed
+	var old *entry[K, V]
 	if len(c.items) >= c.size {
-		c.removeOldest()
+		old = c.removeOldest()
 	}
 
 	e := &entry[K, V]{key: key, value: value}
 	c.addToFront(e)
 	c.items[key] = e
+	c.mu.Unlock()
+	c.notifyEvict(old)
 	return value
 }
 
@@ -184,10 +201,11 @@ func (c *LRU[K, V]) Purge() {
 		return
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
+	var evicted []*entry[K, V]
 	if c.onEvict != nil {
-		for key, e := range c.items {
-			c.onEvict(key, e.value)
+		evicted = make([]*entry[K, V], 0, len(c.items))
+		for _, e := range c.items {
+			evicted = append(evicted, e)
 		}
 	}
 	c.items = make(map[K]*entry[K, V], c.size)
@@ -195,6 +213,10 @@ func (c *LRU[K, V]) Purge() {
 	c.tail = nil
 	c.hits.Store(0)
 	c.misses.Store(0)
+	c.mu.Unlock()
+	for _, e := range evicted {
+		c.notifyEvict(e)
+	}
 }
 
 // Remove deletes a key from the cache.
@@ -223,17 +245,13 @@ func (c *LRU[K, V]) RemoveOldest() (key K, value V, ok bool) {
 		return
 	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	if c.tail == nil {
+	old := c.removeOldest()
+	c.mu.Unlock()
+	if old == nil {
 		return
 	}
-
-	key = c.tail.key
-	value = c.tail.value
-
-	c.removeOldest()
-	return key, value, true
+	c.notifyEvict(old)
+	return old.key, old.value, true
 }
 
 // addToFront adds an entry to the front of the list.
@@ -275,16 +293,23 @@ func (c *LRU[K, V]) removeNode(e *entry[K, V]) {
 	e.next = nil
 }
 
-// removeOldest removes the tail entry (LRU).
-// Calls onEvict if set and deletes from map.
-func (c *LRU[K, V]) removeOldest() {
+// removeOldest removes the tail entry (LRU) and deletes it from the map.
+// The caller must hold the lock and pass the returned entry to notifyEvict
+// after releasing it, so the callback may use the cache itself.
+func (c *LRU[K, V]) removeOldest() *entry[K, V] {
 	if c.tail == nil {
-		return
+		return nil
 	}
 	e := c.tail
-	if c.onEvict != nil {
-		c.onEvict(e.key, e.value)
-	}
 	c.removeNode(e)
 	delete(c.items, e.key)
+	return e
+}
+
+// notifyEvict calls onEvict for an evicted entry. It must be called
+// without the cache lock held.
+func (c *LRU[K, V]) notifyEvict(e *entry[K, V]) {
+	if e != nil && c.onEvict != nil {
+		c.onEvict(e.key, e.value)
+	}
 }

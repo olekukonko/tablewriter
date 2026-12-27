@@ -306,3 +306,42 @@ func TestPurgePanicReleasesLock(t *testing.T) {
 	}
 	cache.mu.Unlock()
 }
+
+func TestEvictCallbackCanUseCache(t *testing.T) {
+	var cache *LRU[string, int]
+	evicted := []string{}
+	cache = NewLRUEvict(1, func(key string, value int) {
+		// The callback must not run under the cache lock: using the
+		// cache here would otherwise deadlock.
+		_ = cache.Len()
+		evicted = append(evicted, key)
+	})
+	run := func(name string, fn func()) {
+		t.Helper()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			fn()
+		}()
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Fatalf("%s deadlocked in the eviction callback", name)
+		}
+	}
+	cache.Add("a", 1)
+	run("Add", func() { cache.Add("b", 2) })                                         // evicts a
+	run("GetOrCompute", func() { cache.GetOrCompute("c", func() int { return 3 }) }) // evicts b
+	run("RemoveOldest", func() { cache.RemoveOldest() })                             // evicts c
+	cache.Add("d", 4)
+	run("Purge", cache.Purge) // evicts d
+	if got, want := evicted, []string{"a", "b", "c", "d"}; len(got) != len(want) {
+		t.Fatalf("evicted %v, want %v", got, want)
+	} else {
+		for i := range want {
+			if got[i] != want[i] {
+				t.Fatalf("evicted %v, want %v", got, want)
+			}
+		}
+	}
+}
