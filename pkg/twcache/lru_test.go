@@ -345,3 +345,38 @@ func TestEvictCallbackCanUseCache(t *testing.T) {
 		}
 	}
 }
+
+func TestUnhashableKeyPanicReleasesLock(t *testing.T) {
+	cache := NewLRU[any, int](2)
+	cache.Add("a", 1)
+
+	mustPanic := func(name string, fn func()) {
+		t.Helper()
+		defer func() {
+			if recover() == nil {
+				t.Fatalf("%s with unhashable key did not panic", name)
+			}
+		}()
+		fn()
+	}
+	// An unhashable dynamic key panics during map access; the lock
+	// must be released so the cache stays usable afterwards.
+	mustPanic("Add", func() { cache.Add([]int{1, 2}, 2) })
+	mustPanic("GetOrCompute", func() {
+		cache.GetOrCompute([]int{1, 2}, func() int { return 2 })
+	})
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		cache.Add("b", 2)
+		if v, ok := cache.Get("a"); !ok || v != 1 {
+			t.Errorf("Get(a) = %v, %v; want 1, true", v, ok)
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("cache deadlocked after unhashable-key panic: lock not released")
+	}
+}
