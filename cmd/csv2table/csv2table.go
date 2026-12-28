@@ -60,6 +60,8 @@ func process(r io.Reader, outputTarget io.Writer) (err error) {
 		Warnf:       logger.Warnf,
 	})
 
+	command.WarnUnknownCellFlags(*align, *rowAutoWrap, logger.Warnf)
+
 	// Table Options & Creation
 	calculatedMaxWidth := 0
 	if *tableMaxWidth > 0 {

@@ -13,6 +13,15 @@ func captionAlignForSpot(spot tw.Spot) tw.Align {
 	}
 }
 
+// effectiveMergeMode returns the merge mode of a section: Merging.Mode when it
+// is set, otherwise the deprecated Formatting.MergeMode.
+func effectiveMergeMode(cfg tw.CellConfig) int {
+	if cfg.Merging.Mode != tw.MergeNone {
+		return cfg.Merging.Mode
+	}
+	return cfg.Formatting.MergeMode
+}
+
 // fitCells pads or truncates cells to exactly numCols.
 func fitCells(cells []string, numCols int) []string {
 	if numCols <= 0 {

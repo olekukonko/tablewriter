@@ -2,15 +2,214 @@ package tests
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/olekukonko/tablewriter"
 	"github.com/olekukonko/tablewriter/pkg/twwidth"
+	"github.com/olekukonko/tablewriter/renderer"
 	"github.com/olekukonko/tablewriter/tw"
 )
+
+type failingTableWriter struct {
+	bytes.Buffer
+	failAt int
+	calls  int
+	err    error
+	short  bool
+}
+
+func (w *failingTableWriter) Total() int { return w.Len() }
+
+func (w *failingTableWriter) Write(p []byte) (int, error) {
+	w.calls++
+	if w.failAt > 0 && w.calls >= w.failAt {
+		if w.short {
+			return len(p) - 1, nil
+		}
+		return 0, w.err
+	}
+	return w.Buffer.Write(p)
+}
+
+// A cleanup error must not hide an earlier failure to write the table.
+type closeErrorRenderer struct {
+	tw.Renderer
+	err error
+}
+
+func (r closeErrorRenderer) Close() error {
+	_ = r.Renderer.Close()
+	return r.err
+}
+
+// A table that has only a footer draws its own top border. When the footer
+// starts with a horizontal merge, the border still has to branch where the
+// footer's remaining columns begin, exactly as the bottom border does.
+func TestFooterOnlyMergedTopBorder(t *testing.T) {
+	cases := []struct {
+		name   string
+		footer []string
+		top    string
+		bottom string
+	}{
+		{"merge at the start", []string{"a", "a", "c"}, "┌───────┬───┐", "└───────┴───┘"},
+		{"merge at the end", []string{"a", "c", "c"}, "┌───┬───────┐", "└───┴───────┘"},
+		{"merge in the middle", []string{"x", "a", "a", "c"}, "┌───┬───────┬───┐", "└───┴───────┴───┘"},
+		{"two merges", []string{"a", "a", "c", "c"}, "┌───────┬───────┐", "└───────┴───────┘"},
+		{"everything merged", []string{"a", "a", "a"}, "┌───────────┐", "└───────────┘"},
+		{"nothing merged", []string{"a", "b", "c"}, "┌───┬───┬───┐", "└───┴───┴───┘"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			table := tablewriter.NewTable(&buf, tablewriter.WithFooterMergeMode(tw.MergeHorizontal))
+			table.Footer(tc.footer)
+			if err := table.Render(); err != nil {
+				t.Fatalf("Render: %v", err)
+			}
+			lines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
+			if len(lines) != 3 {
+				t.Fatalf("expected 3 lines, got %d:\n%s", len(lines), buf.String())
+			}
+			if lines[0] != tc.top {
+				t.Errorf("top border = %q, want %q\n%s", lines[0], tc.top, buf.String())
+			}
+			if lines[2] != tc.bottom {
+				t.Errorf("bottom border = %q, want %q\n%s", lines[2], tc.bottom, buf.String())
+			}
+		})
+	}
+}
+
+// Regression Test
+// Without rows, one line must separate the header from the footer.
+func TestLineBetweenHeaderAndFooterWithoutRows(t *testing.T) {
+	t.Run("plain", func(t *testing.T) {
+		var buf bytes.Buffer
+		table := tablewriter.NewTable(&buf)
+		table.Header([]string{"Item", "Price"})
+		table.Footer([]string{"Total", "0"})
+		if err := table.Render(); err != nil {
+			t.Fatalf("Render failed: %v", err)
+		}
+
+		expected := `
+	┌───────┬───────┐
+	│ ITEM  │ PRICE │
+	├───────┼───────┤
+	│ Total │     0 │
+	└───────┴───────┘
+`
+		if !visualCheck(t, "LineBetweenHeaderAndFooter", buf.String(), expected) {
+			t.Error(table.Debug())
+		}
+	})
+
+	t.Run("merged cells", func(t *testing.T) {
+		var buf bytes.Buffer
+		table := tablewriter.NewTable(&buf,
+			tablewriter.WithHeaderMergeMode(tw.MergeHorizontal),
+			tablewriter.WithFooterMergeMode(tw.MergeHorizontal),
+		)
+		table.Header([]string{"Item", "Item", "Price"})
+		table.Footer([]string{"", "Total", "0"})
+		if err := table.Render(); err != nil {
+			t.Fatalf("Render failed: %v", err)
+		}
+
+		expected := `
+	┌──────────────┬───────┐
+	│     ITEM     │ PRICE │
+	├──────────────┼───────┤
+	│        Total │     0 │
+	└──────────────┴───────┘
+`
+		if !visualCheck(t, "LineBetweenMergedHeaderAndFooter", buf.String(), expected) {
+			t.Error(table.Debug())
+		}
+	})
+
+	t.Run("header line disabled", func(t *testing.T) {
+		var buf bytes.Buffer
+		table := tablewriter.NewTable(&buf, tablewriter.WithRendition(tw.Rendition{
+			Settings: tw.Settings{Lines: tw.Lines{ShowHeaderLine: tw.Off}},
+		}))
+		table.Header([]string{"Item", "Price"})
+		table.Footer([]string{"Total", "0"})
+		if err := table.Render(); err != nil {
+			t.Fatalf("Render failed: %v", err)
+		}
+
+		expected := `
+	┌───────┬───────┐
+	│ ITEM  │ PRICE │
+	├───────┼───────┤
+	│ Total │     0 │
+	└───────┴───────┘
+`
+		if !visualCheck(t, "LineBetweenHeaderAndFooterHeaderLineOff", buf.String(), expected) {
+			t.Error(table.Debug())
+		}
+	})
+
+	t.Run("streaming with the footer set first", func(t *testing.T) {
+		var buf bytes.Buffer
+		table := tablewriter.NewTable(&buf, tablewriter.WithStreaming(tw.StreamConfig{Enable: true}))
+		if err := table.Start(); err != nil {
+			t.Fatalf("Start failed: %v", err)
+		}
+		table.Footer([]string{"Total", "0"})
+		table.Header([]string{"Item", "Price"})
+		if err := table.Close(); err != nil {
+			t.Fatalf("Close failed: %v", err)
+		}
+
+		expected := `
+	┌─────────┬────────┐
+	│  ITEM   │ PRICE  │
+	├─────────┼────────┤
+	│   Total │      0 │
+	└─────────┴────────┘
+`
+		if !visualCheck(t, "StreamLineBetweenHeaderAndFooter", buf.String(), expected) {
+			t.Error(table.Debug())
+		}
+	})
+}
+
+// Regression Test
+// A padding string wider than one cell must not push aligned text out of the cell.
+func TestMultiCharacterPaddingKeepsAlignedContent(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf,
+		tablewriter.WithPadding(tw.Padding{Left: "..", Right: ".."}),
+		tablewriter.WithRowAlignment(tw.AlignRight),
+	)
+	table.Append([]string{"Apples", "3000"})
+	table.Append([]string{"Fig", "26"})
+	table.Footer([]string{"Total", "3026"})
+	if err := table.Render(); err != nil {
+		t.Fatalf("Render failed: %v", err)
+	}
+
+	expected := `
+	┌──────────┬────────┐
+	│..Apples..│..3000..│
+	│.....Fig..│....26..│
+	├──────────┼────────┤
+	│...Total..│..3026..│
+	└──────────┴────────┘
+`
+	if !visualCheck(t, "MultiCharacterPaddingKeepsAlignedContent", buf.String(), expected) {
+		t.Error(table.Debug())
+	}
+}
 
 // / Regression Test
 // https://github.com/olekukonko/tablewriter/pull/335
@@ -53,23 +252,384 @@ func TestPR335AutoFormatWrapBreakPreservesContentAtGlobalWidth20(t *testing.T) {
 	}
 }
 
-func TestWrapBreakKeepsGraphemes(t *testing.T) {
-	for _, cluster := range []string{"👨‍👩‍👧‍👦", "👍🏽", "🇮🇳", "e\u0301"} {
-		for _, width := range []int{3, 4} {
-			t.Run(fmt.Sprintf("%s/width%d", cluster, width), func(t *testing.T) {
-				var buf bytes.Buffer
-				table := tablewriter.NewTable(&buf, tablewriter.WithRowAutoWrap(tw.WrapBreak), tablewriter.WithRowMaxWidth(width))
-				if err := table.Append([]string{cluster + "abc"}); err != nil {
-					t.Fatal(err)
-				}
-				if err := table.Render(); err != nil {
-					t.Fatal(err)
-				}
-				if !strings.Contains(buf.String(), cluster) {
-					t.Fatalf("grapheme %q was split; table:\n%s", cluster, buf.String())
-				}
-			})
+func TestRenderPropagatesCounterErrors(t *testing.T) {
+	broken := errors.New("counter failed")
+	for _, short := range []bool{false, true} {
+		counter := &failingTableWriter{failAt: 1, err: broken, short: short}
+		table := tablewriter.NewTable(io.Discard, tablewriter.WithCounters(counter))
+		table.Header("name")
+		if err := table.Append("test"); err != nil {
+			t.Fatal(err)
 		}
+		want := broken
+		if short {
+			want = io.ErrShortWrite
+		}
+		if err := table.Render(); !errors.Is(err, want) {
+			t.Errorf("Render() error=%v, want %v", err, want)
+		}
+		if counter.calls != 1 {
+			t.Errorf("counter called %d times, want stop at first failure", counter.calls)
+		}
+	}
+}
+
+func TestRenderPropagatesWriteErrors(t *testing.T) {
+	broken := errors.New("output unavailable")
+	for _, kind := range []string{"blueprint", "markdown", "html", "svg"} {
+		for _, caption := range []tw.Spot{tw.SpotNone, tw.SpotTopLeft, tw.SpotBottomLeft} {
+			for _, short := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/caption=%d/short=%t", kind, caption, short), func(t *testing.T) {
+					w := &failingTableWriter{failAt: 2, err: broken, short: short}
+					var opts []tablewriter.Option
+					switch kind {
+					case "markdown":
+						opts = append(opts, tablewriter.WithRenderer(renderer.NewMarkdown()))
+					case "html":
+						opts = append(opts, tablewriter.WithRenderer(renderer.NewHTML()))
+					case "svg":
+						opts = append(opts, tablewriter.WithRenderer(renderer.NewSVG()))
+					}
+					table := tablewriter.NewTable(w, opts...)
+					table.Header("name")
+					if err := table.Append("test"); err != nil {
+						t.Fatal(err)
+					}
+					if caption != tw.SpotNone {
+						table.Caption(tw.Caption{Text: "caption", Spot: caption})
+					}
+					// SVG emits its complete document in one write.
+					if kind == "svg" {
+						w.failAt = 1
+					}
+					want := broken
+					if short {
+						want = io.ErrShortWrite
+					}
+					if err := table.Render(); !errors.Is(err, want) {
+						t.Fatalf("Render() error=%v, want %v", err, want)
+					}
+					if w.calls != w.failAt {
+						t.Fatalf("writer called %d times, want stop at %d", w.calls, w.failAt)
+					}
+					// Each Render must use a fresh error state and retain the caller's writer.
+					w.failAt = 0
+					w.Buffer.Reset()
+					if err := table.Render(); err != nil {
+						t.Fatalf("retry Render: %v", err)
+					}
+					if w.Len() == 0 {
+						t.Fatal("retry produced no output")
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestRenderWriteErrorBeforeCloseError(t *testing.T) {
+	writeErr := errors.New("write failed")
+	closeErr := errors.New("close failed")
+	for _, failAt := range []int{0, 1} {
+		w := &failingTableWriter{failAt: failAt, err: writeErr}
+		r := closeErrorRenderer{Renderer: renderer.NewBlueprint(), err: closeErr}
+		table := tablewriter.NewTable(w, tablewriter.WithRenderer(r))
+		table.Header("name")
+		if err := table.Append("test"); err != nil {
+			t.Fatal(err)
+		}
+		want := closeErr
+		if failAt > 0 {
+			want = writeErr
+		}
+		if err := table.Render(); !errors.Is(err, want) {
+			t.Errorf("Render error=%v, want %v", err, want)
+		}
+	}
+}
+
+// In streaming mode the header line waits for the first row. When no row comes
+// and a footer follows the header directly, the line still has to be drawn,
+// also when the footer line itself is switched off.
+func TestStreamHeaderLineBeforeFooterWithoutRows(t *testing.T) {
+	widths := func() tw.Mapper[int, int] {
+		m := tw.NewMapper[int, int]()
+		m.Set(0, 8)
+		m.Set(1, 8)
+		return m
+	}
+	noFooterLine := tw.Rendition{Settings: tw.Settings{Lines: tw.Lines{ShowFooterLine: tw.Off}}}
+	noHeaderLine := tw.Rendition{Settings: tw.Settings{Lines: tw.Lines{ShowHeaderLine: tw.Off, ShowFooterLine: tw.Off}}}
+
+	cases := []struct {
+		name string
+		opts func() []tablewriter.Option
+		want string
+	}{
+		{
+			name: "ocean",
+			opts: func() []tablewriter.Option {
+				return []tablewriter.Option{tablewriter.WithRenderer(renderer.NewOcean())}
+			},
+			want: `
+┌────────┬────────┐
+│  NAME  │ COUNT  │
+├────────┼────────┤
+│  total │      3 │
+└────────┴────────┘
+`,
+		},
+		{
+			name: "blueprint without a footer line",
+			opts: func() []tablewriter.Option {
+				return []tablewriter.Option{tablewriter.WithRendition(noFooterLine)}
+			},
+			want: `
+┌────────┬────────┐
+│  NAME  │ COUNT  │
+├────────┼────────┤
+│  total │      3 │
+└────────┴────────┘
+`,
+		},
+		{
+			name: "blueprint with both lines",
+			opts: func() []tablewriter.Option { return nil },
+			want: `
+┌────────┬────────┐
+│  NAME  │ COUNT  │
+├────────┼────────┤
+│  total │      3 │
+└────────┴────────┘
+`,
+		},
+		{
+			name: "neither line",
+			opts: func() []tablewriter.Option {
+				return []tablewriter.Option{tablewriter.WithRendition(noHeaderLine)}
+			},
+			want: `
+┌────────┬────────┐
+│  NAME  │ COUNT  │
+│  total │      3 │
+└────────┴────────┘
+`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var batch bytes.Buffer
+			bt := tablewriter.NewTable(&batch, append(tc.opts(), tablewriter.WithColumnWidths(widths()))...)
+			bt.Header("Name", "Count")
+			bt.Footer("total", "3")
+			if err := bt.Render(); err != nil {
+				t.Fatalf("Render: %v", err)
+			}
+
+			var stream bytes.Buffer
+			st := tablewriter.NewTable(&stream, append(tc.opts(),
+				tablewriter.WithColumnWidths(widths()),
+				tablewriter.WithStreaming(tw.StreamConfig{Enable: true}))...)
+			if err := st.Start(); err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			st.Header("Name", "Count")
+			st.Footer("total", "3")
+			if err := st.Close(); err != nil {
+				t.Fatalf("Close: %v", err)
+			}
+
+			if !visualCheck(t, tc.name+" batch", batch.String(), tc.want) {
+				t.Error(batch.String())
+			}
+			if !visualCheck(t, tc.name+" stream", stream.String(), tc.want) {
+				t.Error(stream.String())
+			}
+		})
+	}
+}
+
+// A row between the header and the footer keeps everything as it was.
+func TestStreamHeaderLineBeforeFooterWithRows(t *testing.T) {
+	var buf bytes.Buffer
+	m := tw.NewMapper[int, int]()
+	m.Set(0, 8)
+	m.Set(1, 8)
+	st := tablewriter.NewTable(&buf,
+		tablewriter.WithRenderer(renderer.NewOcean()),
+		tablewriter.WithColumnWidths(m),
+		tablewriter.WithStreaming(tw.StreamConfig{Enable: true}))
+	if err := st.Start(); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	st.Header("Name", "Count")
+	st.Append("a", "3")
+	st.Footer("total", "3")
+	if err := st.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	want := `
+┌────────┬────────┐
+│  NAME  │ COUNT  │
+├────────┼────────┤
+│ a      │ 3      │
+│  total │      3 │
+└────────┴────────┘
+`
+	if !visualCheck(t, "stream with rows", buf.String(), want) {
+		t.Error(buf.String())
+	}
+}
+
+// Regression Test
+// A table with rows and a footer but no header must keep its top border.
+func TestTopBorderWithFooterAndNoHeader(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf)
+	table.Append([]string{"Apples", "3"})
+	table.Append([]string{"Pears", "4"})
+	table.Footer([]string{"Total", "7"})
+	if err := table.Render(); err != nil {
+		t.Fatalf("Render failed: %v", err)
+	}
+
+	expected := `
+	┌────────┬───┐
+	│ Apples │ 3 │
+	│ Pears  │ 4 │
+	├────────┼───┤
+	│  Total │ 7 │
+	└────────┴───┘
+`
+	if !visualCheck(t, "TopBorderWithFooterAndNoHeader", buf.String(), expected) {
+		t.Error(table.Debug())
+	}
+}
+
+// Regression Test
+// A table with only a footer must keep its top border.
+func TestTopBorderWithFooterOnly(t *testing.T) {
+	t.Run("plain", func(t *testing.T) {
+		var buf bytes.Buffer
+		table := tablewriter.NewTable(&buf)
+		table.Footer([]string{"Total", "7"})
+		if err := table.Render(); err != nil {
+			t.Fatalf("Render failed: %v", err)
+		}
+
+		expected := `
+	┌───────┬───┐
+	│ Total │ 7 │
+	└───────┴───┘
+`
+		if !visualCheck(t, "TopBorderWithFooterOnly", buf.String(), expected) {
+			t.Error(table.Debug())
+		}
+	})
+
+	t.Run("multi-line footer", func(t *testing.T) {
+		var buf bytes.Buffer
+		table := tablewriter.NewTable(&buf)
+		table.Footer([]string{"Total\nitems", "7"})
+		if err := table.Render(); err != nil {
+			t.Fatalf("Render failed: %v", err)
+		}
+
+		expected := `
+	┌───────┬───┐
+	│ Total │ 7 │
+	│ items │   │
+	└───────┴───┘
+`
+		if !visualCheck(t, "TopBorderWithMultiLineFooterOnly", buf.String(), expected) {
+			t.Error(table.Debug())
+		}
+	})
+
+	t.Run("top border disabled", func(t *testing.T) {
+		var buf bytes.Buffer
+		table := tablewriter.NewTable(&buf, tablewriter.WithRendition(tw.Rendition{
+			Borders: tw.Border{Top: tw.Off},
+		}))
+		table.Footer([]string{"Total", "7"})
+		if err := table.Render(); err != nil {
+			t.Fatalf("Render failed: %v", err)
+		}
+
+		expected := `
+	│ Total │ 7 │
+	└───────┴───┘
+`
+		if !visualCheck(t, "TopBorderDisabledWithFooterOnly", buf.String(), expected) {
+			t.Error(table.Debug())
+		}
+	})
+}
+
+// Regression Test
+// The top border must have a junction where a merged header cell ends.
+func TestTopBorderWithMergedHeader(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf, tablewriter.WithHeaderMergeMode(tw.MergeHorizontal))
+	table.Header([]string{"ID", "Name", "Name", "Age"})
+	table.Append([]string{"1", "Ann", "Lee", "31"})
+	if err := table.Render(); err != nil {
+		t.Fatalf("Render failed: %v", err)
+	}
+
+	expected := `
+	┌────┬─────────────┬─────┐
+	│ ID │    NAME     │ AGE │
+	├────┼──────┬──────┼─────┤
+	│ 1  │ Ann  │ Lee  │ 31  │
+	└────┴──────┴──────┴─────┘
+`
+	if !visualCheck(t, "TopBorderWithMergedHeader", buf.String(), expected) {
+		t.Error(table.Debug())
+	}
+}
+
+func TestWrapBreakAndNewlinesKeepHyperlinksInsideCells(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		wrap     int
+		maxWidth int
+		term     string
+		text     string
+		pieces   []string
+	}{
+		{"WrapBreak ST", tw.WrapBreak, 20, "\x1b\\", "ABCDEFGHIJKLMNOPQRST", []string{"ABCDEFG↩", "HIJKLMN↩", "OPQRST"}},
+		{"WrapBreak BEL", tw.WrapBreak, 20, "\x07", "ABCDEFGHIJKLMNOPQRST", []string{"ABCDEFG↩", "HIJKLMN↩", "OPQRST"}},
+		{"explicit newlines", tw.WrapNormal, 0, "\x1b\\", "alpha beta\ngamma delta", []string{"alpha beta", "gamma delta"}},
+		{"explicit newlines WrapNone", tw.WrapNone, 0, "\x07", "alpha beta\ngamma delta", []string{"alpha beta", "gamma delta"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			open := "\x1b]8;id=7;https://example.com" + tt.term
+			end := "\x1b]8;;" + tt.term
+			var buf bytes.Buffer
+			table := tablewriter.NewTable(&buf, tablewriter.WithConfig(tablewriter.Config{
+				MaxWidth: tt.maxWidth,
+				Row:      tw.CellConfig{Formatting: tw.CellFormatting{AutoWrap: tt.wrap}},
+			}))
+			if err := table.Append([]string{open + tt.text + end, "plain"}); err != nil {
+				t.Fatal(err)
+			}
+			if err := table.Render(); err != nil {
+				t.Fatal(err)
+			}
+			out := buf.String()
+			for i, line := range strings.Split(out, "\n") {
+				if strings.Count(line, open) != strings.Count(line, end) {
+					t.Errorf("line %d has unbalanced OSC 8 link: %q", i, line)
+				}
+			}
+			for _, piece := range tt.pieces {
+				if !strings.Contains(out, open+piece+end) {
+					t.Errorf("expected link around %q only: %q", piece, out)
+				}
+			}
+		})
 	}
 }
 
@@ -111,6 +671,26 @@ func TestWrapBreakKeepsBlankLines(t *testing.T) {
 				t.Error(table.Debug())
 			}
 		})
+	}
+}
+
+func TestWrapBreakKeepsGraphemes(t *testing.T) {
+	for _, cluster := range []string{"👨‍👩‍👧‍👦", "👍🏽", "🇮🇳", "e\u0301"} {
+		for _, width := range []int{3, 4} {
+			t.Run(fmt.Sprintf("%s/width%d", cluster, width), func(t *testing.T) {
+				var buf bytes.Buffer
+				table := tablewriter.NewTable(&buf, tablewriter.WithRowAutoWrap(tw.WrapBreak), tablewriter.WithRowMaxWidth(width))
+				if err := table.Append([]string{cluster + "abc"}); err != nil {
+					t.Fatal(err)
+				}
+				if err := table.Render(); err != nil {
+					t.Fatal(err)
+				}
+				if !strings.Contains(buf.String(), cluster) {
+					t.Fatalf("grapheme %q was split; table:\n%s", cluster, buf.String())
+				}
+			})
+		}
 	}
 }
 
@@ -358,6 +938,29 @@ func TestWrapNormalKeepsMultiByteLastWord(t *testing.T) {
 	}
 }
 
+// Regression Test: leading spaces under TrimSpace=Off must count toward the
+// column width budget so trailing words are not truncated by the renderer.
+func TestWrapNormalIndentedCellFitsColumn(t *testing.T) {
+	var buf bytes.Buffer
+	widths := tw.NewMapper[int, int]()
+	widths.Set(0, 12)
+	table := tablewriter.NewTable(&buf, tablewriter.WithConfig(tablewriter.Config{
+		Behavior: tw.Behavior{TrimSpace: tw.Off, TrimTab: tw.On},
+		Widths:   tw.CellWidth{PerColumn: widths},
+		Row:      tw.CellConfig{Formatting: tw.CellFormatting{AutoWrap: tw.WrapNormal}},
+	}))
+	table.Header("Item")
+	table.Append("    hello world foo bar")
+	if err := table.Render(); err != nil {
+		t.Fatalf("Render failed: %v", err)
+	}
+	for _, word := range []string{"hello", "world", "foo", "bar"} {
+		if !strings.Contains(buf.String(), word) {
+			t.Fatalf("word %q was lost in rendered table:\n%s", word, buf.String())
+		}
+	}
+}
+
 // Regression Test
 // splitLongWords (used by WrapNormal when a word is wider than the column)
 // broke a coloured word into pieces that each lacked either the SGR open or
@@ -452,6 +1055,42 @@ func TestWrapNormalSplitsWordsWiderThanColumn(t *testing.T) {
 }
 
 // Regression Test
+// A short word before a word of more than 46340 columns made Render run forever
+// in twwarp.WrapWords when the table had a max width.
+func TestWrapNormalVeryLongWord(t *testing.T) {
+	const length = 50000
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf, tablewriter.WithMaxWidth(80))
+	if err := table.Append([]string{"1", "token: " + strings.Repeat("x", length)}); err != nil {
+		t.Fatal(err)
+	}
+
+	done := make(chan error, 1)
+	go func() { done <- table.Render() }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Render failed: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Render did not return")
+	}
+
+	out := buf.String()
+	if !strings.Contains(out, "token:") {
+		t.Error("the short word did not reach the output")
+	}
+	if got := strings.Count(out, "x"); got != length {
+		t.Errorf("got %d characters of the long word, want %d", got, length)
+	}
+	for i, line := range strings.Split(out, "\n") {
+		if width := twwidth.Width(line); width > 80 {
+			t.Fatalf("line %d is %d columns wide, exceeding 80", i+1, width)
+		}
+	}
+}
+
+// Regression Test
 // twwidth.Truncate counts the suffix in its width budget, so WrapTruncate
 // must not take the ellipsis off the budget a second time: a truncated cell
 // has to fill the column's max width instead of leaving a cell empty.
@@ -472,236 +1111,4 @@ func TestWrapTruncateFillsColumnMaxWidth(t *testing.T) {
 	└──────────┴───┘
 `
 	visualCheck(t, "WrapTruncateFillsColumnMaxWidth", buf.String(), expected)
-}
-
-// Regression Test
-// A table with rows and a footer but no header must keep its top border.
-func TestTopBorderWithFooterAndNoHeader(t *testing.T) {
-	var buf bytes.Buffer
-	table := tablewriter.NewTable(&buf)
-	table.Append([]string{"Apples", "3"})
-	table.Append([]string{"Pears", "4"})
-	table.Footer([]string{"Total", "7"})
-	if err := table.Render(); err != nil {
-		t.Fatalf("Render failed: %v", err)
-	}
-
-	expected := `
-	┌────────┬───┐
-	│ Apples │ 3 │
-	│ Pears  │ 4 │
-	├────────┼───┤
-	│  Total │ 7 │
-	└────────┴───┘
-`
-	if !visualCheck(t, "TopBorderWithFooterAndNoHeader", buf.String(), expected) {
-		t.Error(table.Debug())
-	}
-}
-
-// Regression Test
-// The top border must have a junction where a merged header cell ends.
-func TestTopBorderWithMergedHeader(t *testing.T) {
-	var buf bytes.Buffer
-	table := tablewriter.NewTable(&buf, tablewriter.WithHeaderMergeMode(tw.MergeHorizontal))
-	table.Header([]string{"ID", "Name", "Name", "Age"})
-	table.Append([]string{"1", "Ann", "Lee", "31"})
-	if err := table.Render(); err != nil {
-		t.Fatalf("Render failed: %v", err)
-	}
-
-	expected := `
-	┌────┬─────────────┬─────┐
-	│ ID │    NAME     │ AGE │
-	├────┼──────┬──────┼─────┤
-	│ 1  │ Ann  │ Lee  │ 31  │
-	└────┴──────┴──────┴─────┘
-`
-	if !visualCheck(t, "TopBorderWithMergedHeader", buf.String(), expected) {
-		t.Error(table.Debug())
-	}
-}
-
-// Regression Test
-// A padding string wider than one cell must not push aligned text out of the cell.
-func TestMultiCharacterPaddingKeepsAlignedContent(t *testing.T) {
-	var buf bytes.Buffer
-	table := tablewriter.NewTable(&buf,
-		tablewriter.WithPadding(tw.Padding{Left: "..", Right: ".."}),
-		tablewriter.WithRowAlignment(tw.AlignRight),
-	)
-	table.Append([]string{"Apples", "3000"})
-	table.Append([]string{"Fig", "26"})
-	table.Footer([]string{"Total", "3026"})
-	if err := table.Render(); err != nil {
-		t.Fatalf("Render failed: %v", err)
-	}
-
-	expected := `
-	┌──────────┬────────┐
-	│..Apples..│..3000..│
-	│.....Fig..│....26..│
-	├──────────┼────────┤
-	│...Total..│..3026..│
-	└──────────┴────────┘
-`
-	if !visualCheck(t, "MultiCharacterPaddingKeepsAlignedContent", buf.String(), expected) {
-		t.Error(table.Debug())
-	}
-}
-
-// Regression Test
-// A table with only a footer must keep its top border.
-func TestTopBorderWithFooterOnly(t *testing.T) {
-	t.Run("plain", func(t *testing.T) {
-		var buf bytes.Buffer
-		table := tablewriter.NewTable(&buf)
-		table.Footer([]string{"Total", "7"})
-		if err := table.Render(); err != nil {
-			t.Fatalf("Render failed: %v", err)
-		}
-
-		expected := `
-	┌───────┬───┐
-	│ Total │ 7 │
-	└───────┴───┘
-`
-		if !visualCheck(t, "TopBorderWithFooterOnly", buf.String(), expected) {
-			t.Error(table.Debug())
-		}
-	})
-
-	t.Run("multi-line footer", func(t *testing.T) {
-		var buf bytes.Buffer
-		table := tablewriter.NewTable(&buf)
-		table.Footer([]string{"Total\nitems", "7"})
-		if err := table.Render(); err != nil {
-			t.Fatalf("Render failed: %v", err)
-		}
-
-		expected := `
-	┌───────┬───┐
-	│ Total │ 7 │
-	│ items │   │
-	└───────┴───┘
-`
-		if !visualCheck(t, "TopBorderWithMultiLineFooterOnly", buf.String(), expected) {
-			t.Error(table.Debug())
-		}
-	})
-
-	t.Run("top border disabled", func(t *testing.T) {
-		var buf bytes.Buffer
-		table := tablewriter.NewTable(&buf, tablewriter.WithRendition(tw.Rendition{
-			Borders: tw.Border{Top: tw.Off},
-		}))
-		table.Footer([]string{"Total", "7"})
-		if err := table.Render(); err != nil {
-			t.Fatalf("Render failed: %v", err)
-		}
-
-		expected := `
-	│ Total │ 7 │
-	└───────┴───┘
-`
-		if !visualCheck(t, "TopBorderDisabledWithFooterOnly", buf.String(), expected) {
-			t.Error(table.Debug())
-		}
-	})
-}
-
-// Regression Test
-// Without rows, one line must separate the header from the footer.
-func TestLineBetweenHeaderAndFooterWithoutRows(t *testing.T) {
-	t.Run("plain", func(t *testing.T) {
-		var buf bytes.Buffer
-		table := tablewriter.NewTable(&buf)
-		table.Header([]string{"Item", "Price"})
-		table.Footer([]string{"Total", "0"})
-		if err := table.Render(); err != nil {
-			t.Fatalf("Render failed: %v", err)
-		}
-
-		expected := `
-	┌───────┬───────┐
-	│ ITEM  │ PRICE │
-	├───────┼───────┤
-	│ Total │     0 │
-	└───────┴───────┘
-`
-		if !visualCheck(t, "LineBetweenHeaderAndFooter", buf.String(), expected) {
-			t.Error(table.Debug())
-		}
-	})
-
-	t.Run("merged cells", func(t *testing.T) {
-		var buf bytes.Buffer
-		table := tablewriter.NewTable(&buf,
-			tablewriter.WithHeaderMergeMode(tw.MergeHorizontal),
-			tablewriter.WithFooterMergeMode(tw.MergeHorizontal),
-		)
-		table.Header([]string{"Item", "Item", "Price"})
-		table.Footer([]string{"", "Total", "0"})
-		if err := table.Render(); err != nil {
-			t.Fatalf("Render failed: %v", err)
-		}
-
-		expected := `
-	┌──────────────┬───────┐
-	│     ITEM     │ PRICE │
-	├──────────────┼───────┤
-	│        Total │     0 │
-	└──────────────┴───────┘
-`
-		if !visualCheck(t, "LineBetweenMergedHeaderAndFooter", buf.String(), expected) {
-			t.Error(table.Debug())
-		}
-	})
-
-	t.Run("header line disabled", func(t *testing.T) {
-		var buf bytes.Buffer
-		table := tablewriter.NewTable(&buf, tablewriter.WithRendition(tw.Rendition{
-			Settings: tw.Settings{Lines: tw.Lines{ShowHeaderLine: tw.Off}},
-		}))
-		table.Header([]string{"Item", "Price"})
-		table.Footer([]string{"Total", "0"})
-		if err := table.Render(); err != nil {
-			t.Fatalf("Render failed: %v", err)
-		}
-
-		expected := `
-	┌───────┬───────┐
-	│ ITEM  │ PRICE │
-	├───────┼───────┤
-	│ Total │     0 │
-	└───────┴───────┘
-`
-		if !visualCheck(t, "LineBetweenHeaderAndFooterHeaderLineOff", buf.String(), expected) {
-			t.Error(table.Debug())
-		}
-	})
-
-	t.Run("streaming with the footer set first", func(t *testing.T) {
-		var buf bytes.Buffer
-		table := tablewriter.NewTable(&buf, tablewriter.WithStreaming(tw.StreamConfig{Enable: true}))
-		if err := table.Start(); err != nil {
-			t.Fatalf("Start failed: %v", err)
-		}
-		table.Footer([]string{"Total", "0"})
-		table.Header([]string{"Item", "Price"})
-		if err := table.Close(); err != nil {
-			t.Fatalf("Close failed: %v", err)
-		}
-
-		expected := `
-	┌─────────┬────────┐
-	│  ITEM   │ PRICE  │
-	├─────────┼────────┤
-	│   Total │      0 │
-	└─────────┴────────┘
-`
-		if !visualCheck(t, "StreamLineBetweenHeaderAndFooter", buf.String(), expected) {
-			t.Error(table.Debug())
-		}
-	})
 }

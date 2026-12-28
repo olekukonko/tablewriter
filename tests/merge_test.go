@@ -10,6 +10,40 @@ import (
 	"github.com/olekukonko/tablewriter/tw"
 )
 
+func horizontalMergeTable(t *testing.T, columns tw.Mapper[int, bool], streaming bool) string {
+	t.Helper()
+	merging := tw.CellMerging{Mode: tw.MergeHorizontal, ByColumnIndex: columns}
+	opts := []tablewriter.Option{tablewriter.WithConfig(tablewriter.Config{
+		Header: tw.CellConfig{Merging: merging},
+		Row:    tw.CellConfig{Merging: merging},
+		Footer: tw.CellConfig{Merging: merging},
+	})}
+	if streaming {
+		opts = append(opts, tablewriter.WithStreaming(tw.StreamConfig{Enable: true}))
+	}
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf, opts...)
+	if streaming {
+		if err := table.Start(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	table.Header("Team", "Team", "Score", "Score")
+	table.Append("red", "red", "7", "7")
+	table.Append("blue", "green", "3", "4")
+	table.Footer("all", "all", "10", "10")
+	var err error
+	if streaming {
+		err = table.Close()
+	} else {
+		err = table.Render()
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return buf.String()
+}
+
 func TestAutoHideWithHorizontalMerge(t *testing.T) {
 	data := [][]string{
 		{"Group", "", "Value"},
@@ -45,6 +79,217 @@ func TestAutoHideWithHorizontalMerge(t *testing.T) {
 
 	if !visualCheck(t, "AutoHideWithHorizontalMerge", buf.String(), expected) {
 		fmt.Println(buf.String())
+	}
+}
+
+// TestFooterLeadMergeMultiLine verifies that a footer cell merged with the empty cells
+// before it keeps all of its lines.
+func TestFooterLeadMergeMultiLine(t *testing.T) {
+	tests := []struct {
+		name     string
+		opts     []tablewriter.Option
+		footer   []string
+		expected string
+	}{
+		{
+			name:   "line break",
+			footer: []string{"", "Total\ntax", "5"},
+			expected: `
+┌────────────┬────────────┬────────────┐
+│    ITEM    │    QTY     │   PRICE    │
+├────────────┼────────────┼────────────┤
+│ Milk       │ 2          │ 3          │
+├────────────┴────────────┼────────────┤
+│                   Total │          5 │
+│                     tax │            │
+└─────────────────────────┴────────────┘
+`,
+		},
+		{
+			name:   "all columns",
+			footer: []string{"", "", "5\n6"},
+			expected: `
+┌────────────┬────────────┬────────────┐
+│    ITEM    │    QTY     │   PRICE    │
+├────────────┼────────────┼────────────┤
+│ Milk       │ 2          │ 3          │
+├────────────┴────────────┴────────────┤
+│                                    5 │
+│                                    6 │
+└──────────────────────────────────────┘
+`,
+		},
+		{
+			name:   "wrapped",
+			opts:   []tablewriter.Option{tablewriter.WithFooterMaxWidth(12)},
+			footer: []string{"", "Total with taxes", "5"},
+			expected: `
+┌────────────┬────────────┬────────────┐
+│    ITEM    │    QTY     │   PRICE    │
+├────────────┼────────────┼────────────┤
+│ Milk       │ 2          │ 3          │
+├────────────┴────────────┼────────────┤
+│              Total with │          5 │
+│                   taxes │            │
+└─────────────────────────┴────────────┘
+`,
+		},
+		{
+			name:   "first line empty",
+			opts:   []tablewriter.Option{tablewriter.WithTrimSpace(tw.Off)},
+			footer: []string{"\nnote", "Total", "5"},
+			expected: `
+┌────────────┬────────────┬────────────┐
+│    ITEM    │    QTY     │   PRICE    │
+├────────────┼────────────┼────────────┤
+│ Milk       │ 2          │ 3          │
+├────────────┼────────────┼────────────┤
+│            │      Total │          5 │
+│       note │            │            │
+└────────────┴────────────┴────────────┘
+`,
+		},
+		{
+			name:   "placeholder",
+			footer: []string{"", "-", "5\n6"},
+			expected: `
+┌────────────┬────────────┬────────────┐
+│    ITEM    │    QTY     │   PRICE    │
+├────────────┼────────────┼────────────┤
+│ Milk       │ 2          │ 3          │
+├────────────┼────────────┼────────────┤
+│            │          - │          5 │
+│            │            │          6 │
+└────────────┴────────────┴────────────┘
+`,
+		},
+		{
+			name:   "dash with more text",
+			footer: []string{"", "-\nunpaid", "5"},
+			expected: `
+┌────────────┬────────────┬────────────┐
+│    ITEM    │    QTY     │   PRICE    │
+├────────────┼────────────┼────────────┤
+│ Milk       │ 2          │ 3          │
+├────────────┴────────────┼────────────┤
+│                       - │          5 │
+│                  unpaid │            │
+└─────────────────────────┴────────────┘
+`,
+		},
+	}
+	for _, tt := range tests {
+		for _, streaming := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/streaming=%v", tt.name, streaming), func(t *testing.T) {
+				widths := tw.NewMapper[int, int]()
+				for col := 0; col < 3; col++ {
+					widths.Set(col, 12)
+				}
+				var buf bytes.Buffer
+				table := tablewriter.NewTable(&buf, append([]tablewriter.Option{
+					tablewriter.WithFooterMergeMode(tw.MergeHorizontal),
+					tablewriter.WithColumnWidths(widths),
+					tablewriter.WithStreaming(tw.StreamConfig{Enable: streaming}),
+				}, tt.opts...)...)
+				if streaming {
+					if err := table.Start(); err != nil {
+						t.Fatal(err)
+					}
+				}
+				table.Header([]string{"Item", "Qty", "Price"})
+				if err := table.Append([]string{"Milk", "2", "3"}); err != nil {
+					t.Fatal(err)
+				}
+				table.Footer(tt.footer)
+				finish := table.Render
+				if streaming {
+					finish = table.Close
+				}
+				if err := finish(); err != nil {
+					t.Fatal(err)
+				}
+				if !visualCheck(t, t.Name(), buf.String(), tt.expected) {
+					t.Error(table.Debug())
+				}
+			})
+		}
+	}
+}
+
+// TestFooterLineBelowMergedRow verifies that the line above the footer fits both the
+// merged cells of the last row and the cells of the footer.
+func TestFooterLineBelowMergedRow(t *testing.T) {
+	tests := []struct {
+		name     string
+		row      []string
+		footer   []string
+		expected string
+	}{
+		{
+			name:   "all columns merged",
+			row:    []string{"Sold out", "Sold out", "Sold out"},
+			footer: []string{"Total", "1", "3"},
+			expected: `
+┌──────────┬──────────┬──────────┐
+│   ITEM   │   QTY    │  PRICE   │
+├──────────┼──────────┼──────────┤
+│ Milk     │ 1        │ 3        │
+│ Sold out                       │
+├──────────┬──────────┬──────────┤
+│ Total    │ 1        │ 3        │
+└──────────┴──────────┴──────────┘
+`,
+		},
+		{
+			name:   "first columns merged",
+			row:    []string{"Sold out", "Sold out", "0"},
+			footer: []string{"Total", "1", "3"},
+			expected: `
+┌──────────┬──────────┬───────┐
+│   ITEM   │   QTY    │ PRICE │
+├──────────┼──────────┼───────┤
+│ Milk     │ 1        │ 3     │
+│ Sold out            │ 0     │
+├──────────┬──────────┼───────┤
+│ Total    │ 1        │ 3     │
+└──────────┴──────────┴───────┘
+`,
+		},
+		{
+			name:   "same columns merged in the footer",
+			row:    []string{"Sold out", "Sold out", "0"},
+			footer: []string{"", "Total", "3"},
+			expected: `
+┌──────────┬──────────┬───────┐
+│   ITEM   │   QTY    │ PRICE │
+├──────────┼──────────┼───────┤
+│ Milk     │ 1        │ 3     │
+│ Sold out            │ 0     │
+├─────────────────────┼───────┤
+│ Total               │ 3     │
+└─────────────────────┴───────┘
+`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			table := tablewriter.NewTable(&buf,
+				tablewriter.WithRowMergeMode(tw.MergeHorizontal),
+				tablewriter.WithFooterMergeMode(tw.MergeHorizontal),
+				tablewriter.WithFooterAlignmentConfig(tw.CellAlignment{Global: tw.AlignLeft}),
+			)
+			table.Header([]string{"Item", "Qty", "Price"})
+			table.Append([]string{"Milk", "1", "3"})
+			table.Append(tt.row)
+			table.Footer(tt.footer)
+			table.Render()
+
+			if !visualCheck(t, tt.name, buf.String(), tt.expected) {
+				t.Error(table.Debug())
+			}
+		})
 	}
 }
 
@@ -458,6 +703,84 @@ func TestMergeBothBlock(t *testing.T) {
 	})
 }
 
+// An empty (non-nil) ByColumnIndex mapper must behave like nil and merge all columns.
+func TestMergeEmptyColumnIndexMapper(t *testing.T) {
+	data := [][]string{
+		{"A", "X", "1"},
+		{"A", "X", "2"},
+		{"B", "Y", "3"},
+	}
+
+	render := func(mode int, mapper tw.Mapper[int, bool]) string {
+		var buf bytes.Buffer
+		table := tablewriter.NewTable(&buf,
+			tablewriter.WithRenderer(renderer.NewBlueprint(tw.Rendition{
+				Settings: tw.Settings{Separators: tw.Separators{BetweenRows: tw.On}},
+			})),
+			tablewriter.WithConfig(tablewriter.Config{
+				Row: tw.CellConfig{
+					Merging: tw.CellMerging{Mode: mode, ByColumnIndex: mapper},
+				},
+			}),
+		)
+		table.Header([]string{"Grp", "Sub", "N"})
+		if err := table.Bulk(data); err != nil {
+			t.Fatalf("Bulk failed: %v", err)
+		}
+		if err := table.Render(); err != nil {
+			t.Fatalf("Render failed: %v", err)
+		}
+		return buf.String()
+	}
+
+	tests := []struct {
+		name     string
+		mode     int
+		expected string
+	}{
+		{
+			name: "Vertical",
+			mode: tw.MergeVertical,
+			expected: `
+        ┌─────┬─────┬───┐
+        │ GRP │ SUB │ N │
+        ├─────┼─────┼───┤
+        │ A   │ X   │ 1 │
+        │     │     ├───┤
+        │     │     │ 2 │
+        ├─────┼─────┼───┤
+        │ B   │ Y   │ 3 │
+        └─────┴─────┴───┘
+`,
+		},
+		{
+			name: "Hierarchical",
+			mode: tw.MergeHierarchical,
+			expected: `
+        ┌─────┬─────┬───┐
+        │ GRP │ SUB │ N │
+        ├─────┼─────┼───┤
+        │ A   │ X   │ 1 │
+        │     │     ├───┤
+        │     │     │ 2 │
+        ├─────┼─────┼───┤
+        │ B   │ Y   │ 3 │
+        └─────┴─────┴───┘
+`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := render(tt.mode, tw.NewMapper[int, bool]())
+			visualCheck(t, tt.name+"EmptyMapper", got, tt.expected)
+			if want := render(tt.mode, nil); got != want {
+				t.Errorf("empty mapper output differs from nil mapper output\nempty:\n%s\nnil:\n%s", got, want)
+			}
+		})
+	}
+}
+
 func TestMergeHierarchical(t *testing.T) {
 	var buf bytes.Buffer
 	table := tablewriter.NewTable(&buf, tablewriter.WithConfig(tablewriter.Config{
@@ -665,6 +988,67 @@ func TestMergeHierarchicalUnicode(t *testing.T) {
 	if !check {
 		t.Error(table.Debug())
 	}
+}
+
+// ByColumnIndex limits vertical and hierarchical merges to the columns it
+// lists. Horizontal merges did not read it and merged every column.
+func TestMergeHorizontalByColumnIndex(t *testing.T) {
+	visualCheck(t, "columns 0 and 1", horizontalMergeTable(t, tw.NewBoolMapper(0, 1), false), `
+┌──────────────┬───────┬───────┐
+│     TEAM     │ SCORE │ SCORE │
+├──────────────┼───────┼───────┤
+│ red          │ 7     │ 7     │
+│ blue │ green │ 3     │ 4     │
+├──────┴───────┼───────┼───────┤
+│          all │    10 │    10 │
+└──────────────┴───────┴───────┘
+`)
+}
+
+// A listed column does not merge into one that is not listed.
+func TestMergeHorizontalByColumnIndexStopsAtUnlistedColumn(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf, tablewriter.WithConfig(tablewriter.Config{
+		Row: tw.CellConfig{Merging: tw.CellMerging{Mode: tw.MergeHorizontal, ByColumnIndex: tw.NewBoolMapper(0, 1)}},
+	}))
+	table.Append("same", "same", "same", "same")
+	if err := table.Render(); err != nil {
+		t.Fatal(err)
+	}
+	visualCheck(t, "span ends at column 1", buf.String(), `
+┌─────────────┬──────┬──────┐
+│ same        │ same │ same │
+└─────────────┴──────┴──────┘
+`)
+}
+
+func TestMergeHorizontalByColumnIndexStreaming(t *testing.T) {
+	visualCheck(t, "columns 0 and 1", horizontalMergeTable(t, tw.NewBoolMapper(0, 1), true), `
+┌─────────────────┬─────────┬─────────┐
+│      TEAM       │  SCORE  │  SCORE  │
+├─────────────────┼─────────┼─────────┤
+│ red             │ 7       │ 7       │
+│ blue   │ green  │ 3       │ 4       │
+├────────┴────────┼─────────┼─────────┤
+│             all │      10 │      10 │
+└─────────────────┴─────────┴─────────┘
+`)
+}
+
+// Without ByColumnIndex, or with an empty one, every column merges as before.
+func TestMergeHorizontalWithoutColumnIndex(t *testing.T) {
+	want := `
+┌──────────────┬───────────────┐
+│     TEAM     │     SCORE     │
+├──────────────┼───────────────┤
+│ red          │ 7             │
+│ blue │ green │ 3     │ 4     │
+├──────┴───────┼───────┴───────┤
+│          all │            10 │
+└──────────────┴───────────────┘
+`
+	visualCheck(t, "nil", horizontalMergeTable(t, nil, false), want)
+	visualCheck(t, "empty", horizontalMergeTable(t, tw.NewMapper[int, bool](), false), want)
 }
 
 // Cells whose lines differ only in where they break must not be merged.
@@ -997,6 +1381,97 @@ func TestMergeWithPadding(t *testing.T) {
 	visualCheck(t, "MergeWithPadding", buf.String(), expected)
 }
 
+// CellMerging.Mode must work however the section config reaches the table, not
+// only through WithConfig, which copies it to the deprecated field.
+func TestMergingModeSetOnSectionConfig(t *testing.T) {
+	section := tw.CellConfig{
+		Merging: tw.CellMerging{Mode: tw.MergeBoth},
+		Padding: tw.CellPadding{Global: tw.Padding{Left: tw.Space, Right: tw.Space}},
+	}
+
+	sectionOptions := []tablewriter.Option{
+		tablewriter.WithHeaderConfig(section),
+		tablewriter.WithRowConfig(section),
+		tablewriter.WithFooterConfig(section),
+	}
+	configure := func(table *tablewriter.Table) {
+		table.Configure(func(cfg *tablewriter.Config) {
+			cfg.Header = section
+			cfg.Row = section
+			cfg.Footer = section
+		})
+	}
+	fill := func(t *testing.T, table *tablewriter.Table) {
+		t.Helper()
+		table.Header("Name", "Score", "Score")
+		for _, row := range [][]string{{"Ann", "9", "9"}, {"Ann", "7", "8"}} {
+			if err := table.Append(row); err != nil {
+				t.Fatal(err)
+			}
+		}
+		table.Footer("Total", "31", "31")
+	}
+
+	const batch = `
+┌───────┬───────────────┐
+│ NAME  │     SCORE     │
+├───────┼───────────────┤
+│ Ann   │ 9             │
+│       │ 7     │ 8     │
+├───────┼───────┴───────┤
+│ Total │            31 │
+└───────┴───────────────┘
+`
+
+	t.Run("section options", func(t *testing.T) {
+		var buf bytes.Buffer
+		table := tablewriter.NewTable(&buf, sectionOptions...)
+		fill(t, table)
+		if err := table.Render(); err != nil {
+			t.Fatal(err)
+		}
+		visualCheck(t, t.Name(), buf.String(), batch)
+	})
+
+	t.Run("configure", func(t *testing.T) {
+		var buf bytes.Buffer
+		table := tablewriter.NewTable(&buf)
+		configure(table)
+		fill(t, table)
+		if err := table.Render(); err != nil {
+			t.Fatal(err)
+		}
+		visualCheck(t, t.Name(), buf.String(), batch)
+	})
+
+	// Streaming has no vertical merges, so "Ann" repeats.
+	t.Run("streaming", func(t *testing.T) {
+		var buf bytes.Buffer
+		options := append([]tablewriter.Option{
+			tablewriter.WithStreaming(tw.StreamConfig{Enable: true}),
+			tablewriter.WithColumnWidths(tw.Mapper[int, int]{0: 7, 1: 7, 2: 7}),
+		}, sectionOptions...)
+		table := tablewriter.NewTable(&buf, options...)
+		if err := table.Start(); err != nil {
+			t.Fatal(err)
+		}
+		fill(t, table)
+		if err := table.Close(); err != nil {
+			t.Fatal(err)
+		}
+		visualCheck(t, t.Name(), buf.String(), `
+┌───────┬───────────────┐
+│ NAME  │     SCORE     │
+├───────┼───────────────┤
+│ Ann   │ 9             │
+│ Ann   │ 7     │ 8     │
+├───────┼───────┴───────┤
+│ Total │            31 │
+└───────┴───────────────┘
+`)
+	})
+}
+
 func TestVerticalMerge(t *testing.T) {
 	var buf bytes.Buffer
 	table := tablewriter.NewTable(&buf, tablewriter.WithConfig(tablewriter.Config{
@@ -1077,216 +1552,5 @@ func TestVerticalMergeLines(t *testing.T) {
 
 	if !visualCheck(t, "VerticalMergeLines", buf.String(), expected) {
 		t.Error(table.Debug())
-	}
-}
-
-// TestFooterLineBelowMergedRow verifies that the line above the footer fits both the
-// merged cells of the last row and the cells of the footer.
-func TestFooterLineBelowMergedRow(t *testing.T) {
-	tests := []struct {
-		name     string
-		row      []string
-		footer   []string
-		expected string
-	}{
-		{
-			name:   "all columns merged",
-			row:    []string{"Sold out", "Sold out", "Sold out"},
-			footer: []string{"Total", "1", "3"},
-			expected: `
-┌──────────┬──────────┬──────────┐
-│   ITEM   │   QTY    │  PRICE   │
-├──────────┼──────────┼──────────┤
-│ Milk     │ 1        │ 3        │
-│ Sold out                       │
-├──────────┬──────────┬──────────┤
-│ Total    │ 1        │ 3        │
-└──────────┴──────────┴──────────┘
-`,
-		},
-		{
-			name:   "first columns merged",
-			row:    []string{"Sold out", "Sold out", "0"},
-			footer: []string{"Total", "1", "3"},
-			expected: `
-┌──────────┬──────────┬───────┐
-│   ITEM   │   QTY    │ PRICE │
-├──────────┼──────────┼───────┤
-│ Milk     │ 1        │ 3     │
-│ Sold out            │ 0     │
-├──────────┬──────────┼───────┤
-│ Total    │ 1        │ 3     │
-└──────────┴──────────┴───────┘
-`,
-		},
-		{
-			name:   "same columns merged in the footer",
-			row:    []string{"Sold out", "Sold out", "0"},
-			footer: []string{"", "Total", "3"},
-			expected: `
-┌──────────┬──────────┬───────┐
-│   ITEM   │   QTY    │ PRICE │
-├──────────┼──────────┼───────┤
-│ Milk     │ 1        │ 3     │
-│ Sold out            │ 0     │
-├─────────────────────┼───────┤
-│ Total               │ 3     │
-└─────────────────────┴───────┘
-`,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			var buf bytes.Buffer
-			table := tablewriter.NewTable(&buf,
-				tablewriter.WithRowMergeMode(tw.MergeHorizontal),
-				tablewriter.WithFooterMergeMode(tw.MergeHorizontal),
-				tablewriter.WithFooterAlignmentConfig(tw.CellAlignment{Global: tw.AlignLeft}),
-			)
-			table.Header([]string{"Item", "Qty", "Price"})
-			table.Append([]string{"Milk", "1", "3"})
-			table.Append(tt.row)
-			table.Footer(tt.footer)
-			table.Render()
-
-			if !visualCheck(t, tt.name, buf.String(), tt.expected) {
-				t.Error(table.Debug())
-			}
-		})
-	}
-}
-
-// TestFooterLeadMergeMultiLine verifies that a footer cell merged with the empty cells
-// before it keeps all of its lines.
-func TestFooterLeadMergeMultiLine(t *testing.T) {
-	tests := []struct {
-		name     string
-		opts     []tablewriter.Option
-		footer   []string
-		expected string
-	}{
-		{
-			name:   "line break",
-			footer: []string{"", "Total\ntax", "5"},
-			expected: `
-┌────────────┬────────────┬────────────┐
-│    ITEM    │    QTY     │   PRICE    │
-├────────────┼────────────┼────────────┤
-│ Milk       │ 2          │ 3          │
-├────────────┴────────────┼────────────┤
-│                   Total │          5 │
-│                     tax │            │
-└─────────────────────────┴────────────┘
-`,
-		},
-		{
-			name:   "all columns",
-			footer: []string{"", "", "5\n6"},
-			expected: `
-┌────────────┬────────────┬────────────┐
-│    ITEM    │    QTY     │   PRICE    │
-├────────────┼────────────┼────────────┤
-│ Milk       │ 2          │ 3          │
-├────────────┴────────────┴────────────┤
-│                                    5 │
-│                                    6 │
-└──────────────────────────────────────┘
-`,
-		},
-		{
-			name:   "wrapped",
-			opts:   []tablewriter.Option{tablewriter.WithFooterMaxWidth(12)},
-			footer: []string{"", "Total with taxes", "5"},
-			expected: `
-┌────────────┬────────────┬────────────┐
-│    ITEM    │    QTY     │   PRICE    │
-├────────────┼────────────┼────────────┤
-│ Milk       │ 2          │ 3          │
-├────────────┴────────────┼────────────┤
-│              Total with │          5 │
-│                   taxes │            │
-└─────────────────────────┴────────────┘
-`,
-		},
-		{
-			name:   "first line empty",
-			opts:   []tablewriter.Option{tablewriter.WithTrimSpace(tw.Off)},
-			footer: []string{"\nnote", "Total", "5"},
-			expected: `
-┌────────────┬────────────┬────────────┐
-│    ITEM    │    QTY     │   PRICE    │
-├────────────┼────────────┼────────────┤
-│ Milk       │ 2          │ 3          │
-├────────────┼────────────┼────────────┤
-│            │      Total │          5 │
-│       note │            │            │
-└────────────┴────────────┴────────────┘
-`,
-		},
-		{
-			name:   "placeholder",
-			footer: []string{"", "-", "5\n6"},
-			expected: `
-┌────────────┬────────────┬────────────┐
-│    ITEM    │    QTY     │   PRICE    │
-├────────────┼────────────┼────────────┤
-│ Milk       │ 2          │ 3          │
-├────────────┼────────────┼────────────┤
-│            │          - │          5 │
-│            │            │          6 │
-└────────────┴────────────┴────────────┘
-`,
-		},
-		{
-			name:   "dash with more text",
-			footer: []string{"", "-\nunpaid", "5"},
-			expected: `
-┌────────────┬────────────┬────────────┐
-│    ITEM    │    QTY     │   PRICE    │
-├────────────┼────────────┼────────────┤
-│ Milk       │ 2          │ 3          │
-├────────────┴────────────┼────────────┤
-│                       - │          5 │
-│                  unpaid │            │
-└─────────────────────────┴────────────┘
-`,
-		},
-	}
-	for _, tt := range tests {
-		for _, streaming := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s/streaming=%v", tt.name, streaming), func(t *testing.T) {
-				widths := tw.NewMapper[int, int]()
-				for col := 0; col < 3; col++ {
-					widths.Set(col, 12)
-				}
-				var buf bytes.Buffer
-				table := tablewriter.NewTable(&buf, append([]tablewriter.Option{
-					tablewriter.WithFooterMergeMode(tw.MergeHorizontal),
-					tablewriter.WithColumnWidths(widths),
-					tablewriter.WithStreaming(tw.StreamConfig{Enable: streaming}),
-				}, tt.opts...)...)
-				if streaming {
-					if err := table.Start(); err != nil {
-						t.Fatal(err)
-					}
-				}
-				table.Header([]string{"Item", "Qty", "Price"})
-				if err := table.Append([]string{"Milk", "2", "3"}); err != nil {
-					t.Fatal(err)
-				}
-				table.Footer(tt.footer)
-				finish := table.Render
-				if streaming {
-					finish = table.Close
-				}
-				if err := finish(); err != nil {
-					t.Fatal(err)
-				}
-				if !visualCheck(t, t.Name(), buf.String(), tt.expected) {
-					t.Error(table.Debug())
-				}
-			})
-		}
 	}
 }

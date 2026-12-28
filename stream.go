@@ -189,14 +189,14 @@ func (t *Table) Start() error {
 
 	// Log warnings if incompatible features are enabled in streaming config
 	// Vertical/Hierarchical merges require processing all rows together.
-	if t.config.Header.Formatting.MergeMode&(tw.MergeVertical|tw.MergeHierarchical) != 0 {
-		t.logger.Warnf("Vertical or Hierarchical merge modes enabled on Header config (%d) but are unsupported in streaming mode. Only Horizontal merge will be considered.", t.config.Header.Formatting.MergeMode)
+	if effectiveMergeMode(t.config.Header)&(tw.MergeVertical|tw.MergeHierarchical) != 0 {
+		t.logger.Warnf("Vertical or Hierarchical merge modes enabled on Header config (%d) but are unsupported in streaming mode. Only Horizontal merge will be considered.", effectiveMergeMode(t.config.Header))
 	}
-	if t.config.Row.Formatting.MergeMode&(tw.MergeVertical|tw.MergeHierarchical) != 0 {
-		t.logger.Warnf("Vertical or Hierarchical merge modes enabled on Row config (%d) but are unsupported in streaming mode. Only Horizontal merge will be considered.", t.config.Row.Formatting.MergeMode)
+	if effectiveMergeMode(t.config.Row)&(tw.MergeVertical|tw.MergeHierarchical) != 0 {
+		t.logger.Warnf("Vertical or Hierarchical merge modes enabled on Row config (%d) but are unsupported in streaming mode. Only Horizontal merge will be considered.", effectiveMergeMode(t.config.Row))
 	}
-	if t.config.Footer.Formatting.MergeMode&(tw.MergeVertical|tw.MergeHierarchical) != 0 {
-		t.logger.Warnf("Vertical or Hierarchical merge modes enabled on Footer config (%d) but are unsupported in streaming mode. Only Horizontal merge will be considered.", t.config.Footer.Formatting.MergeMode)
+	if effectiveMergeMode(t.config.Footer)&(tw.MergeVertical|tw.MergeHierarchical) != 0 {
+		t.logger.Warnf("Vertical or Hierarchical merge modes enabled on Footer config (%d) but are unsupported in streaming mode. Only Horizontal merge will be considered.", effectiveMergeMode(t.config.Footer))
 	}
 	// AutoHide requires processing all row data to find empty columns.
 	if t.config.Behavior.AutoHide.Enabled() {
@@ -207,6 +207,14 @@ func (t *Table) Start() error {
 	// The table width is only known once the renderer writes, so the writer is
 	// wrapped to place the caption around the streamed output.
 	output := &renderOutput{writer: t.writer}
+	// Counters see everything the stream writes, as they do in a batch render.
+	if len(t.counters) > 0 {
+		allWriters := []io.Writer{t.writer}
+		for _, c := range t.counters {
+			allWriters = append(allWriters, c)
+		}
+		output.writer = io.MultiWriter(allWriters...)
+	}
 	t.streamOutput = output
 	t.streamCaption = &streamCaptionWriter{t: t, w: output}
 	err := t.renderer.Start(t.streamCaption)

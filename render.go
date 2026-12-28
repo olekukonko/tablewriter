@@ -1,7 +1,9 @@
 package tablewriter
 
 import (
+	"fmt"
 	"io"
+	"reflect"
 	"strings"
 
 	"github.com/olekukonko/errors"
@@ -279,12 +281,8 @@ func (t *Table) prepareContexts() (*renderContext, *mergeContext, error) {
 
 	t.applyHorizontalMerges(tw.Header, ctx, mctx.headerMerges)
 
-	mergeMode := t.config.Row.Merging.Mode
-	if mergeMode == 0 {
-		mergeMode = t.config.Row.Formatting.MergeMode
-	}
+	mergeMode := effectiveMergeMode(t.config.Row)
 
-	// Now check against the effective mode
 	if mergeMode&tw.MergeVertical != 0 {
 		t.applyVerticalMerges(ctx, mctx)
 	}
@@ -303,14 +301,7 @@ func (t *Table) prepareContexts() (*renderContext, *mergeContext, error) {
 		} else if len(ctx.emptyColumns) != ctx.numCols {
 			t.logger.Debugf("Warning: Length mismatch between emptyColumns (%d) and numCols (%d). Skipping adjustment.", len(ctx.emptyColumns), ctx.numCols)
 		} else {
-			for colIdx := 0; colIdx < ctx.numCols; colIdx++ {
-				if ctx.emptyColumns[colIdx] {
-					t.logger.Debugf("AutoHide: Hiding column %d by setting width to 0.", colIdx)
-					ctx.widths[tw.Header].Set(colIdx, 0)
-					ctx.widths[tw.Row].Set(colIdx, 0)
-					ctx.widths[tw.Footer].Set(colIdx, 0)
-				}
-			}
+			t.hideEmptyColumns(ctx, mctx)
 			t.logger.Debugf("Widths after AutoHide adjustment: H=%v, R=%v, F=%v",
 				ctx.widths[tw.Header], ctx.widths[tw.Row], ctx.widths[tw.Footer])
 		}
@@ -340,10 +331,34 @@ func (t *Table) processVariadic(elements []any) []any {
 			copy(out, v)
 			return out
 		}
+		if out, ok := unpackCells(elements[0]); ok {
+			t.logger.Debugf("Detected single %T argument. Unpacking it.", elements[0])
+			return out
+		}
 	}
 
 	t.logger.Debugf("Input has multiple elements or single non-slice. Using variadic elements as-is.")
 	return elements
+}
+
+// unpackCells returns the elements of a slice or array as separate cells, so
+// that Header and Footer read []int, []float64, an array or a named slice type
+// the way Append does. A value that formats itself and a []byte, which is
+// text, stay one cell.
+func unpackCells(value any) ([]any, bool) {
+	switch value.(type) {
+	case nil, []byte, tw.Formatter, fmt.Stringer:
+		return nil, false
+	}
+	rv := reflect.ValueOf(value)
+	if rv.Kind() != reflect.Slice && rv.Kind() != reflect.Array {
+		return nil, false
+	}
+	out := make([]any, rv.Len())
+	for i := range out {
+		out[i] = rv.Index(i).Interface()
+	}
+	return out, true
 }
 
 // render generates the table output using the configured renderer.
@@ -351,6 +366,20 @@ func (t *Table) processVariadic(elements []any) []any {
 // Returns an error if rendering fails in any section.
 func (t *Table) render() error {
 	t.ensureInitialized()
+
+	// Header and Footer drop their content while the section is hidden. A
+	// section that was hidden only after its content was set is left out here
+	// instead, and comes back if it is shown again.
+	if t.config.Behavior.Header.Hide.Enabled() && len(t.rawHeaders) > 0 {
+		hiddenHeaders := t.rawHeaders
+		t.rawHeaders = nil
+		defer func() { t.rawHeaders = hiddenHeaders }()
+	}
+	if t.config.Behavior.Footer.Hide.Enabled() && len(t.rawFooters) > 0 {
+		hiddenFooters := t.rawFooters
+		t.rawFooters = nil
+		defer func() { t.rawFooters = hiddenFooters }()
+	}
 
 	// Save the original writer and schedule its restoration upon function exit.
 	// This guarantees the table's writer is restored even if errors occur.
@@ -388,6 +417,14 @@ func (t *Table) render() error {
 	isTopOrBottomCaption := hasCaption &&
 		(t.caption.Spot >= tw.SpotTopLeft && t.caption.Spot <= tw.SpotBottomRight)
 
+	// HTML has an element for the caption, inside the table. Let such a renderer
+	// write it instead of printing plain text above or below the output.
+	captionRenderer, rendersCaption := t.renderer.(interface{ WriteCaption(tw.Caption) error })
+	rendersCaption = rendersCaption && isTopOrBottomCaption
+	if rendersCaption {
+		isTopOrBottomCaption = false
+	}
+
 	var tableStringBuffer *strings.Builder
 	finalWriter := t.writer
 	targetWriter := finalWriter
@@ -413,6 +450,13 @@ func (t *Table) render() error {
 	if err := ctx.renderer.Start(t.writer); err != nil {
 		t.logger.Errorf("Renderer Start() error: %v", err)
 		return errors.Newf("renderer start failed").Wrap(err)
+	}
+
+	if rendersCaption {
+		if err := captionRenderer.WriteCaption(t.caption); err != nil {
+			t.logger.Errorf("Renderer WriteCaption() error: %v", err)
+			return errors.Newf("failed to render caption").Wrap(err)
+		}
 	}
 
 	// A zero width can also come from WithColumnWidths. Let renderers that
@@ -1238,9 +1282,6 @@ func (t *Table) wrapCellLines(cellContent string, config tw.CellConfig, effectiv
 					// Split the long words and wrap again.
 					wrapped, _ = wrap(twwarp.SplitLongWords(line, effectiveContentMaxWidth), effectiveContentMaxWidth)
 				}
-				if len(wrapped) > 1 && strings.Contains(line, "\x1b]8;") {
-					twwarp.BalanceWrappedLinks(wrapped)
-				}
 				finalLinesForCell = append(finalLinesForCell, wrapped...)
 			case tw.WrapTruncate:
 				if twwidth.Width(line) > effectiveContentMaxWidth {
@@ -1277,8 +1318,11 @@ func (t *Table) wrapCellLines(cellContent string, config tw.CellConfig, effectiv
 		}
 	}
 
-	// Balance SGR sequences across every physical line of the cell, whether
-	// the break came from wrapping or from a newline in the cell itself.
+	// Balance OSC 8 links and SGR sequences across every physical line of the
+	// cell, whether the break came from wrapping or from a newline.
+	if len(finalLinesForCell) > 1 && strings.Contains(cellContent, "\x1b]8;") {
+		twwarp.BalanceWrappedLinks(finalLinesForCell)
+	}
 	twwarp.BalanceWrappedSGR(finalLinesForCell)
 	return finalLinesForCell
 }

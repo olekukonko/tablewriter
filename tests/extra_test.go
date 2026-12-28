@@ -9,6 +9,56 @@ import (
 	"github.com/olekukonko/tablewriter/tw"
 )
 
+const (
+	hideFull = `
+┌───────┬───────┐
+│ NAME  │ COUNT │
+├───────┼───────┤
+│ alice │ 1     │
+├───────┼───────┤
+│ total │     1 │
+└───────┴───────┘
+`
+	hideNeither = `
+┌───────┬───┐
+│ alice │ 1 │
+└───────┴───┘
+`
+	hideNoFooter = `
+┌───────┬───────┐
+│ NAME  │ COUNT │
+├───────┼───────┤
+│ alice │ 1     │
+└───────┴───────┘
+`
+	hideNoHeader = `
+┌───────┬───┐
+│ alice │ 1 │
+├───────┼───┤
+│ total │ 1 │
+└───────┴───┘
+`
+)
+
+func hideTable(buf *bytes.Buffer, opts ...tablewriter.Option) *tablewriter.Table {
+	table := tablewriter.NewTable(buf, opts...)
+	table.Header("name", "count")
+	table.Append("alice", "1")
+	table.Footer("total", "1")
+	return table
+}
+
+func renderHidden(t *testing.T, table *tablewriter.Table, buf *bytes.Buffer, name, want string) {
+	t.Helper()
+	buf.Reset()
+	if err := table.Render(); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	if !visualCheck(t, name, buf.String(), want) {
+		t.Error(buf.String())
+	}
+}
+
 // TestAutoHideColumnPosition checks that a hidden empty column leaves one
 // column separator between its neighbours, wherever it sits in the table.
 func TestAutoHideColumnPosition(t *testing.T) {
@@ -184,6 +234,251 @@ func TestAutoHideFeature(t *testing.T) {
 			t.Error(table.Debug())
 		}
 	})
+}
+
+// A merged header or footer cell can cover columns that AutoHide removes. It has
+// to keep its text and be as wide as the visible columns it covers.
+func TestAutoHideMergedCells(t *testing.T) {
+	renderers := map[string]func() tw.Renderer{
+		"Blueprint": func() tw.Renderer { return renderer.NewBlueprint() },
+		"Colorized": func() tw.Renderer { return renderer.NewColorized(renderer.ColorizedConfig{}) },
+		"Ocean":     func() tw.Renderer { return renderer.NewOcean() },
+	}
+	middleHidden := [][]string{{"1", "", "3"}, {"4", "", "6"}}
+
+	tests := []struct {
+		name     string
+		header   []string
+		footer   []string
+		rows     [][]string
+		expected string
+		ocean    string // when it differs: Ocean draws no line above the footer
+	}{
+		{
+			name:   "StartsInHiddenColumn",
+			header: []string{"Name", "Contact", "Contact"},
+			rows:   middleHidden,
+			expected: `
+┌──────┬─────────┐
+│ Name │ Contact │
+├──────┼─────────┤
+│ 1    │ 3       │
+│ 4    │ 6       │
+└──────┴─────────┘
+`,
+		},
+		{
+			name:   "EndsInHiddenColumn",
+			header: []string{"Contact", "Contact", "Name"},
+			rows:   middleHidden,
+			expected: `
+┌─────────┬──────┐
+│ Contact │ Name │
+├─────────┼──────┤
+│ 1       │ 3    │
+│ 4       │ 6    │
+└─────────┴──────┘
+`,
+		},
+		{
+			name:   "HiddenColumnInside",
+			header: []string{"Contact", "Contact", "Contact"},
+			rows:   middleHidden,
+			expected: `
+┌───────────────────┐
+│      Contact      │
+├─────────┬─────────┤
+│ 1       │ 3       │
+│ 4       │ 6       │
+└─────────┴─────────┘
+`,
+		},
+		{
+			name:   "OnlyHiddenColumns",
+			header: []string{"Contact", "Contact", "Name"},
+			rows:   [][]string{{"", "", "3"}, {"", "", "6"}},
+			expected: `
+┌──────┐
+│ Name │
+├──────┤
+│ 3    │
+│ 6    │
+└──────┘
+`,
+		},
+		{
+			name:   "Footer",
+			header: []string{"A", "B", "C"},
+			footer: []string{"Total", "sum of all", "sum of all"},
+			rows:   middleHidden,
+			expected: `
+┌───────┬────────────┐
+│   A   │     C      │
+├───────┼────────────┤
+│ 1     │ 3          │
+│ 4     │ 6          │
+├───────┼────────────┤
+│ Total │ sum of all │
+└───────┴────────────┘
+`,
+			ocean: `
+┌───────┬────────────┐
+│   A   │     C      │
+├───────┼────────────┤
+│ 1     │ 3          │
+│ 4     │ 6          │
+│ Total │ sum of all │
+└───────┴────────────┘
+`,
+		},
+		{
+			name:   "NeighboringMerges",
+			header: []string{"Name", "Name", "Contact", "Contact"},
+			footer: []string{"sum", "sum", "total", "total"},
+			rows:   [][]string{{"1", "", "", "4"}, {"5", "", "", "8"}},
+			expected: `
+┌──────┬─────────┐
+│ Name │ Contact │
+├──────┼─────────┤
+│ 1    │ 4       │
+│ 5    │ 8       │
+├──────┼─────────┤
+│  sum │   total │
+└──────┴─────────┘
+`,
+			ocean: `
+┌──────┬─────────┐
+│ Name │ Contact │
+├──────┼─────────┤
+│ 1    │ 4       │
+│ 5    │ 8       │
+│  sum │   total │
+└──────┴─────────┘
+`,
+		},
+		{
+			// The footer text stands in the hidden column.
+			name:   "FooterTextInHiddenColumn",
+			header: []string{"ID", "Note", "Qty"},
+			footer: []string{"", "Total", "99"},
+			rows:   [][]string{{"1", "", "40"}, {"2", "", "59"}},
+			expected: `
+┌───────┬─────┐
+│  ID   │ Qty │
+├───────┼─────┤
+│ 1     │ 40  │
+│ 2     │ 59  │
+├───────┼─────┤
+│ Total │  99 │
+└───────┴─────┘
+`,
+			ocean: `
+┌───────┬─────┐
+│  ID   │ Qty │
+├───────┼─────┤
+│ 1     │ 40  │
+│ 2     │ 59  │
+│ Total │  99 │
+└───────┴─────┘
+`,
+		},
+	}
+
+	for _, tt := range tests {
+		for name, newRenderer := range renderers {
+			t.Run(tt.name+"/"+name, func(t *testing.T) {
+				var buf bytes.Buffer
+				table := tablewriter.NewTable(&buf,
+					tablewriter.WithRenderer(newRenderer()),
+					tablewriter.WithAutoHide(tw.On),
+					tablewriter.WithHeaderAutoFormat(tw.Off),
+					tablewriter.WithHeaderMergeMode(tw.MergeHorizontal),
+					tablewriter.WithFooterMergeMode(tw.MergeHorizontal),
+				)
+				table.Header(tt.header)
+				if err := table.Bulk(tt.rows); err != nil {
+					t.Fatal(err)
+				}
+				if tt.footer != nil {
+					table.Footer(tt.footer)
+				}
+				if err := table.Render(); err != nil {
+					t.Fatal(err)
+				}
+				expected := tt.expected
+				if name == "Ocean" && tt.ocean != "" {
+					expected = tt.ocean
+				}
+				visualCheck(t, t.Name(), buf.String(), expected)
+			})
+		}
+	}
+}
+
+// The text of a hidden column does not widen a column with a fixed width, and
+// does not make the table wider than MaxWidth.
+func TestAutoHideMergeTextKeepsLimits(t *testing.T) {
+	tests := []struct {
+		name     string
+		option   tablewriter.Option
+		header   []string
+		row      []string
+		footer   []string
+		expected string
+	}{
+		{
+			name:   "ColumnWidth",
+			option: tablewriter.WithColumnWidths(tw.NewMapper[int, int]().Set(0, 4)),
+			header: []string{"ID", "Note", "Qty"},
+			row:    []string{"1", "", "40"},
+			footer: []string{"", "Total", "40"},
+			expected: `
+┌────┬─────┐
+│ ID │ Qty │
+├────┼─────┤
+│ 1  │ 40  │
+├────┼─────┤
+│ To │  40 │
+└────┴─────┘
+`,
+		},
+		{
+			name:   "MaxWidth",
+			option: tablewriter.WithMaxWidth(12),
+			header: []string{"A", "B", "C", "D", "E"},
+			row:    []string{"1", "2", "3", "4", ""},
+			footer: []string{"", "", "", "", "Total amount"},
+			expected: `
+┌──┬─┬─┬───┐
+│  │ │ │ D │
+├──┼─┼─┼───┤
+│  │ │ │ 4 │
+├──┴─┴─┴───┤
+│ Total am │
+└──────────┘
+`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			table := tablewriter.NewTable(&buf,
+				tablewriter.WithAutoHide(tw.On),
+				tablewriter.WithHeaderAutoFormat(tw.Off),
+				tablewriter.WithFooterMergeMode(tw.MergeHorizontal),
+				tt.option,
+			)
+			table.Header(tt.header)
+			if err := table.Append(tt.row); err != nil {
+				t.Fatal(err)
+			}
+			table.Footer(tt.footer)
+			if err := table.Render(); err != nil {
+				t.Fatal(err)
+			}
+			visualCheck(t, t.Name(), buf.String(), tt.expected)
+		})
+	}
 }
 
 func TestAutoHideWithMergedCells(t *testing.T) {
@@ -475,6 +770,56 @@ func TestFilterMasking(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Hiding the header or footer works whether it is asked for before or after
+// the content is set.
+func TestHideHeaderFooterAfterContent(t *testing.T) {
+	t.Run("header hidden with Configure", func(t *testing.T) {
+		var buf bytes.Buffer
+		table := hideTable(&buf)
+		table.Configure(func(cfg *tablewriter.Config) { cfg.Behavior.Header.Hide = tw.On })
+		renderHidden(t, table, &buf, "header", hideNoHeader)
+	})
+
+	t.Run("footer hidden with Configure", func(t *testing.T) {
+		var buf bytes.Buffer
+		table := hideTable(&buf)
+		table.Configure(func(cfg *tablewriter.Config) { cfg.Behavior.Footer.Hide = tw.On })
+		renderHidden(t, table, &buf, "footer", hideNoFooter)
+	})
+
+	t.Run("both hidden with Options", func(t *testing.T) {
+		var buf bytes.Buffer
+		table := hideTable(&buf)
+		table.Options(
+			tablewriter.WithHeaderControl(tw.Control{Hide: tw.On}),
+			tablewriter.WithFooterControl(tw.Control{Hide: tw.On}))
+		renderHidden(t, table, &buf, "both", hideNeither)
+	})
+
+	t.Run("shown again", func(t *testing.T) {
+		var buf bytes.Buffer
+		table := hideTable(&buf)
+		table.Configure(func(cfg *tablewriter.Config) {
+			cfg.Behavior.Header.Hide = tw.On
+			cfg.Behavior.Footer.Hide = tw.On
+		})
+		renderHidden(t, table, &buf, "hidden", hideNeither)
+		table.Configure(func(cfg *tablewriter.Config) {
+			cfg.Behavior.Header.Hide = tw.Off
+			cfg.Behavior.Footer.Hide = tw.Off
+		})
+		renderHidden(t, table, &buf, "shown", hideFull)
+	})
+
+	t.Run("hidden before content, as before", func(t *testing.T) {
+		var buf bytes.Buffer
+		table := hideTable(&buf,
+			tablewriter.WithHeaderControl(tw.Control{Hide: tw.On}),
+			tablewriter.WithFooterControl(tw.Control{Hide: tw.On}))
+		renderHidden(t, table, &buf, "option first", hideNeither)
+	})
 }
 
 func TestMasterClass(t *testing.T) {

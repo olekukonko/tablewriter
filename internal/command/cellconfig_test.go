@@ -1,6 +1,8 @@
 package command
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/olekukonko/tablewriter/tw"
@@ -69,4 +71,39 @@ func TestRowCellConfig(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestWarnUnknownCellFlags(t *testing.T) {
+	tests := []struct {
+		name  string
+		align string
+		wrap  string
+		want  []string
+	}{
+		{name: "known values", align: "right", wrap: "truncate"},
+		{name: "none and normal", align: "none", wrap: "normal"},
+		{name: "case and spaces", align: " Center ", wrap: "BREAK"},
+		{name: "unknown alignment", align: "middle", wrap: "none", want: []string{"alignment 'middle'"}},
+		{name: "unknown wrap", align: "left", wrap: "wrapp", want: []string{"wrap mode 'wrapp'"}},
+		{name: "both unknown", align: "", wrap: "", want: []string{"alignment ''", "wrap mode ''"}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var got []string
+			WarnUnknownCellFlags(tc.align, tc.wrap, func(format string, args ...any) {
+				got = append(got, fmt.Sprintf(format, args...))
+			})
+			if len(got) != len(tc.want) {
+				t.Fatalf("warnings = %q, want %d", got, len(tc.want))
+			}
+			for i, want := range tc.want {
+				if !strings.Contains(got[i], want) {
+					t.Errorf("warning %d = %q, want it to mention %q", i, got[i], want)
+				}
+			}
+		})
+	}
+
+	// A nil reporter is allowed.
+	WarnUnknownCellFlags("bogus", "bogus", nil)
 }

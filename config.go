@@ -843,8 +843,11 @@ func (c *ColumnConfigBuilder) Build() *ConfigBuilder {
 	return c.parent
 }
 
-// WithAlignment sets alignment for the column
+// WithAlignment sets alignment for the column. A negative column is ignored.
 func (c *ColumnConfigBuilder) WithAlignment(align tw.Align) *ColumnConfigBuilder {
+	if c.col < 0 {
+		return c
+	}
 	if err := align.Validate(); err == nil {
 		// Ensure slices are large enough
 		if len(c.parent.config.Header.Alignment.PerColumn) <= c.col {
@@ -871,8 +874,11 @@ func (c *ColumnConfigBuilder) WithAlignment(align tw.Align) *ColumnConfigBuilder
 	return c
 }
 
-// WithMaxWidth sets max width for the column
+// WithMaxWidth sets max width for the column. A negative column is ignored.
 func (c *ColumnConfigBuilder) WithMaxWidth(width int) *ColumnConfigBuilder {
+	if c.col < 0 {
+		return c
+	}
 	if width >= 0 {
 		// Initialize maps if needed
 		if c.parent.config.Header.ColMaxWidths.PerColumn == nil {

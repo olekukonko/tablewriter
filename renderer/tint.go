@@ -17,8 +17,12 @@ func (t Tint) Apply(text string) string {
 	if len(t.FG) == 0 && len(t.BG) == 0 {
 		return text
 	}
-	// Combine foreground and background colors
-	combinedColors := append(t.FG, t.BG...)
+	// Combine foreground and background colors in a slice of their own. FG is
+	// the caller's: appending to it would write BG into its spare capacity,
+	// which other tints built from the same slice share.
+	combinedColors := make(Colors, 0, len(t.FG)+len(t.BG))
+	combinedColors = append(combinedColors, t.FG...)
+	combinedColors = append(combinedColors, t.BG...)
 	// Create a color function and apply it to the text
 	c := color.New(combinedColors...).SprintFunc()
 	return c(text)

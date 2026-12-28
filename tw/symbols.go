@@ -1,6 +1,9 @@
 package tw
 
-import "fmt"
+import (
+	"fmt"
+	"strconv"
+)
 
 // Border style constants
 const (
@@ -842,9 +845,10 @@ func NewSymbols(style BorderStyle) Symbols {
 // BorderStyle defines different border styling options
 type BorderStyle int
 
-// String returns the string representation of a border style
+// String returns the string representation of a border style. A value that
+// is not one of the defined styles is reported as "BorderStyle(n)".
 func (s BorderStyle) String() string {
-	return [...]string{
+	names := [...]string{
 		"None",
 		"ASCII",
 		"Light",
@@ -890,7 +894,11 @@ func (s BorderStyle) String() string {
 		"Jazz",
 		"Puzzle",
 		"Hypno",
-	}[s]
+	}
+	if s < 0 || int(s) >= len(names) {
+		return "BorderStyle(" + strconv.Itoa(int(s)) + ")"
+	}
+	return names[s]
 }
 
 // StyleName defines names for border styles
