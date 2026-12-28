@@ -46,6 +46,8 @@ func ParseJSONTable(input string, useHeader bool) ([]string, [][]string, bool, e
 // stack, so input without a limit can exhaust it, which ends the process.
 const maxJSONDepth = 10000
 
+var errJSONDepth = fmt.Errorf("JSON input is nested more than %d levels deep", maxJSONDepth)
+
 func decodeJSONValue(decoder *json.Decoder, depth int) (any, error) {
 	token, err := decoder.Token()
 	if err != nil {
@@ -56,7 +58,7 @@ func decodeJSONValue(decoder *json.Decoder, depth int) (any, error) {
 		return token, nil
 	}
 	if depth >= maxJSONDepth {
-		return nil, fmt.Errorf("JSON input is nested more than %d levels deep", maxJSONDepth)
+		return nil, errJSONDepth
 	}
 	switch delim {
 	case '{':
@@ -321,6 +323,11 @@ func jsonValueToTable(value any, useHeader bool) ([]string, [][]string, bool, er
 func normalizeJSONError(err error) error {
 	if err == nil {
 		return nil
+	}
+	// With jsonv2, Decoder.Token rejects the opening delimiter before
+	// decodeJSONValue can report the limit. The decoder has no exported sentinel.
+	if err.Error() == "exceeded max depth" {
+		return errJSONDepth
 	}
 	if errors.Is(err, io.ErrUnexpectedEOF) || err.Error() == "unexpected EOF" {
 		return errors.New("unexpected end of JSON input")
