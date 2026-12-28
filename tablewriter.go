@@ -376,6 +376,7 @@ func (t *Table) Header(elements ...any) {
 // This method is only effective if the WithLineCounter() option was used during
 // table initialization and must be called *after* Render().
 // It actively searches for the default tw.LineCounter among all active counters.
+// The count adds up over every Render() until Reset() sets it back to zero.
 // It returns -1 if the line counter was not enabled.
 func (t *Table) Lines() int {
 	for _, counter := range t.counters {
@@ -480,8 +481,19 @@ func (t *Table) Renderer() tw.Renderer {
 // with the same configuration and writer.
 // It does NOT reset the configuration itself (set by NewTable options or Configure)
 // or the underlying io.Writer.
+// Counters that have a Reset() method, such as the tw.LineCounter added by
+// WithLineCounter, are reset too, so Lines() counts only what is rendered
+// after the reset. Other counters keep their totals.
 func (t *Table) Reset() {
 	t.logger.Debug("Reset() called. Clearing table data and render state.")
+
+	// The counters keep the same instances, so Counters() still returns
+	// the ones the caller passed in.
+	for _, c := range t.counters {
+		if r, ok := c.(interface{ Reset() }); ok {
+			r.Reset()
+		}
+	}
 
 	// Clear data slices
 	t.rows = nil    // Or t.rows = make([][]string, 0)
