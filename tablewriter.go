@@ -179,10 +179,8 @@ func (t *Table) Bulk(rows interface{}) error {
 
 	// AutoHeader logic remains here, as it's a "Bulk" operation concept.
 	if t.config.Behavior.Structs.AutoHeader.Enabled() && len(t.rawHeaders) == 0 {
-		first := rv.Index(0).Interface()
 		// We can now correctly get headers from pointers or embedded structs
-		headers := t.extractHeadersFromStruct(first)
-		if len(headers) > 0 {
+		if headers := t.bulkHeaders(rv); len(headers) > 0 {
 			t.Header(headers)
 		}
 	}
@@ -193,6 +191,26 @@ func (t *Table) Bulk(rows interface{}) error {
 		if err := t.Append(row); err != nil { // Use Append
 			return err
 		}
+	}
+	return nil
+}
+
+// bulkHeaders returns the headers for the rows given to Bulk. They come from
+// the first row. A nil pointer has no fields to read, so nil rows at the start
+// are passed over; when every row is nil the headers come from the struct type
+// the slice holds.
+func (t *Table) bulkHeaders(rows reflect.Value) []string {
+	for i := 0; i < rows.Len(); i++ {
+		row := rows.Index(i).Interface()
+		if headers := t.extractHeadersFromStruct(row); len(headers) > 0 {
+			return headers
+		}
+		if !isNilValue(row) {
+			return nil
+		}
+	}
+	if elem := rows.Type().Elem(); elem.Kind() == reflect.Ptr && elem.Elem().Kind() == reflect.Struct {
+		return t.extractHeadersFromStruct(reflect.New(elem.Elem()).Interface())
 	}
 	return nil
 }
@@ -647,7 +665,7 @@ func (t *Table) getLevel(position tw.Position) tw.Level {
 // Returns true if footer has content or padding, false otherwise.
 func (t *Table) hasFooterElements() bool {
 	hasContent := len(t.rawFooters) > 0 || len(t.footers) > 0
-	hasTopPadding := t.config.Footer.Padding.Global.Top != tw.Empty
+	hasTopPadding := topPadding(t.config.Footer.Padding, max(1, len(t.config.Footer.Padding.PerColumn))) != nil
 	hasBottomPaddingConfig := t.config.Footer.Padding.Global.Bottom != tw.Empty || t.hasPerColumnBottomPadding()
 	return hasContent || hasTopPadding || hasBottomPaddingConfig
 }

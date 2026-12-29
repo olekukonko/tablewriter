@@ -115,7 +115,10 @@ func WrapStringWithSpaces(s string, lim int) ([]string, int) {
 	}
 
 	var lines []string
-	currentLim := lim
+	// The leading spaces are repeated on every line, so the words only get
+	// what is left of the limit.
+	leadingWidth := twwidth.Width(leadingSpaces)
+	wordLim := lim - leadingWidth
 
 	maxCoreWordWidth := 0
 	for _, v := range words {
@@ -125,11 +128,11 @@ func WrapStringWithSpaces(s string, lim int) ([]string, int) {
 		}
 	}
 
-	if maxCoreWordWidth > currentLim {
-		currentLim = maxCoreWordWidth
+	if maxCoreWordWidth > wordLim {
+		wordLim = maxCoreWordWidth
 	}
 
-	wrappedWordLines := WrapWords(words, 1, currentLim, defaultPenalty)
+	wrappedWordLines := WrapWords(words, 1, wordLim, defaultPenalty)
 
 	for i, lineWords := range wrappedWordLines {
 		joinedLine := strings.Join(lineWords, sp)
@@ -139,7 +142,7 @@ func WrapStringWithSpaces(s string, lim int) ([]string, int) {
 		}
 		lines = append(lines, finalLine)
 	}
-	return lines, currentLim
+	return lines, leadingWidth + wordLim
 }
 
 // WrapWords is the low-level line-breaking algorithm, useful if you need more
