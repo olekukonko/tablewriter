@@ -330,10 +330,9 @@ func (f *Blueprint) renderLine(ctx tw.Formatting) {
 		separatorWidth:    separatorWidth,
 		newline:           tw.NewLine,
 
-		skipZeroWidthColumns:         true,
-		separatorAfterHiddenMergeEnd: true,
-		rawMissingCells:              true,
-		blankNonStartMerges:          true,
+		skipZeroWidthColumns: true,
+		rawMissingCells:      true,
+		blankNonStartMerges:  true,
 		callbacks: contentLineCallbacks{
 			resolveWidth: func(colIdx, span int, _ tw.CellContext, _ bool) int {
 				return horizontalMergeWidth(ctx.NormalizedWidths, colIdx, span, horizontalMergeWidthOptions{

@@ -41,3 +41,18 @@ func RowCellConfig(alignFlag, wrapFlag string) tw.CellConfig {
 		Padding:    tw.CellPadding{Global: tw.Padding{Left: " ", Right: " "}},
 	}
 }
+
+// WarnUnknownCellFlags reports an alignment or wrap mode that is not one of
+// the known names. HeaderCellConfig and RowCellConfig fall back to their
+// defaults for such a value; without a warning a typo goes unnoticed.
+func WarnUnknownCellFlags(alignFlag, wrapFlag string, warnf func(format string, args ...any)) {
+	if warnf == nil {
+		return
+	}
+	if _, ok := tw.ParseAlign(alignFlag); !ok {
+		warnf("Unknown alignment '%s', using the defaults (none|left|right|center).", alignFlag)
+	}
+	if _, ok := tw.ParseAutoWrap(wrapFlag); !ok {
+		warnf("Unknown wrap mode '%s', using the defaults (normal|truncate|break|none).", wrapFlag)
+	}
+}

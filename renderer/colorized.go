@@ -241,28 +241,10 @@ func (c *Colorized) Line(ctx tw.Formatting) {
 			return drawnSegment
 		},
 		junction: func(_ int, currentColIdx, nextVisibleColIdx int) string {
-			originalPrecedingCol := -1
-			foundCurrent := false
-			for _, k := range allSortedKeys {
-				if k == currentColIdx {
-					foundCurrent = true
-				}
-				if foundCurrent && k < nextVisibleColIdx {
-					originalPrecedingCol = k
-				}
-				if k >= nextVisibleColIdx {
-					break
-				}
-			}
-
-			if originalPrecedingCol != -1 {
-				jr.colIdx = originalPrecedingCol
-				junction := jr.RenderJunction(originalPrecedingCol, nextVisibleColIdx)
-				c.logger.Debugf("Line: Junction between visible %d (orig preceding %d) and next visible %d: '%s'", currentColIdx, originalPrecedingCol, nextVisibleColIdx, junction)
-				return junction
-			}
-			c.logger.Debugf("Line: Could not determine original preceding column for junction before visible %d", nextVisibleColIdx)
-			return c.config.Separator.Apply(jr.sym.Center())
+			jr.colIdx = currentColIdx
+			junction := jr.RenderJunction(currentColIdx, nextVisibleColIdx)
+			c.logger.Debugf("Line: Junction between visible %d and next visible %d: '%s'", currentColIdx, nextVisibleColIdx, junction)
+			return junction
 		},
 	})
 
@@ -448,10 +430,9 @@ func (c *Colorized) renderLine(ctx tw.Formatting, _ []string, tint Tint) {
 		callbacks: contentLineCallbacks{
 			resolveWidth: func(colIdx, span int, _ tw.CellContext, _ bool) int {
 				return horizontalMergeWidth(ctx.NormalizedWidths, colIdx, span, horizontalMergeWidthOptions{
-					columnLimit:             numCols,
-					separatorWidth:          separatorWidth,
-					separatorAfterZeroWidth: true,
-					clampNegative:           true,
+					columnLimit:    numCols,
+					separatorWidth: separatorWidth,
+					clampNegative:  true,
 				})
 			},
 			padding: func(cell tw.CellContext, _ bool) tw.Padding {

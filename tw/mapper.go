@@ -54,24 +54,44 @@ func NewMapper[K comparable, V any]() Mapper[K, V] {
 	return make(Mapper[K, V])
 }
 
-// NewMapperFromPairs creates a Mapper from alternating key-value pairs
+// NewMapperFromPairs creates a Mapper from alternating key-value pairs.
+// A pair whose key or value is of another type is left out. An untyped nil
+// stands for the zero value of a type that can be nil, such as an interface,
+// a pointer or a slice.
 func NewMapperFromPairs[K comparable, V any](pairs ...any) Mapper[K, V] {
 	m := make(Mapper[K, V])
 	for i := 0; i < len(pairs); i += 2 {
 		if i+1 >= len(pairs) {
 			break
 		}
-		k, ok := pairs[i].(K)
+		k, ok := pairAs[K](pairs[i])
 		if !ok {
 			continue
 		}
-		v, ok := pairs[i+1].(V)
+		v, ok := pairAs[V](pairs[i+1])
 		if !ok {
 			continue
 		}
 		m[k] = v
 	}
 	return m
+}
+
+// pairAs returns item as a T. An untyped nil carries no type, so a type
+// assertion on it always fails: it is accepted when T can hold nil.
+func pairAs[T any](item any) (T, bool) {
+	if v, ok := item.(T); ok {
+		return v, true
+	}
+	var zero T
+	if item != nil {
+		return zero, false
+	}
+	switch reflect.TypeOf((*T)(nil)).Elem().Kind() {
+	case reflect.Interface, reflect.Pointer, reflect.Map, reflect.Slice, reflect.Func, reflect.Chan:
+		return zero, true
+	}
+	return zero, false
 }
 
 // NewMapperWithKeys creates a Mapper with the given keys and zero values
@@ -210,28 +230,57 @@ func (m Mapper[K, V]) SortedKeys() []K {
 	for k := range m {
 		keys = append(keys, k)
 	}
-
 	sort.Slice(keys, func(i, j int) bool {
 		a, b := reflect.ValueOf(keys[i]), reflect.ValueOf(keys[j])
-
+		// Keys of an interface type can hold values of different kinds, which
+		// cannot be compared with each other: order them by kind first.
+		ka, kb := sortKind(a), sortKind(b)
+		if ka != kb {
+			return ka < kb
+		}
 		// Compare by kind so defined types such as "type Column int" are
 		// ordered like the built-in type they are based on.
-		switch a.Kind() {
-		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		switch ka {
+		case sortKindInt:
 			return a.Int() < b.Int()
-		case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		case sortKindUint:
 			return a.Uint() < b.Uint()
-		case reflect.Float32, reflect.Float64:
+		case sortKindFloat:
 			return a.Float() < b.Float()
-		case reflect.String:
+		case sortKindString:
 			return a.String() < b.String()
 		}
-
 		// fallback to string comparison
 		return fmt.Sprintf("%v", keys[i]) < fmt.Sprintf("%v", keys[j])
 	})
-
 	return keys
+}
+
+// The kinds SortedKeys tells apart, in the order it puts them.
+const (
+	sortKindNil = iota
+	sortKindInt
+	sortKindUint
+	sortKindFloat
+	sortKindString
+	sortKindOther
+)
+
+// sortKind returns the group of kinds v is compared within.
+func sortKind(v reflect.Value) int {
+	switch v.Kind() {
+	case reflect.Invalid:
+		return sortKindNil
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return sortKindInt
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		return sortKindUint
+	case reflect.Float32, reflect.Float64:
+		return sortKindFloat
+	case reflect.String:
+		return sortKindString
+	}
+	return sortKindOther
 }
 
 // Values returns a slice containing all values in the map.

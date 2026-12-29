@@ -289,11 +289,15 @@ func coverMovedText(lineCounts []int, lines [][]string) {
 	}
 }
 
-// buildPaddingLineContents constructs a padding line for a given section, respecting column widths and horizontal merges.
-// It generates a []string where each element is the padding content for a column, using the specified padChar.
+// buildPaddingLineContents constructs a padding line that uses the same padChar for every column.
 func (t *Table) buildPaddingLineContents(padChar string, widths tw.Mapper[int, int], numCols int, merges map[int]tw.MergeState) []string {
+	return t.buildPaddingLine(topPadding(tw.CellPadding{Global: tw.Padding{Top: padChar}}, numCols), widths, numCols, merges)
+}
+
+// buildPaddingLine constructs a padding line for a given section, respecting column widths and horizontal merges.
+// It generates a []string where each element is the padding content for a column, using the character of that column.
+func (t *Table) buildPaddingLine(padChars []string, widths tw.Mapper[int, int], numCols int, merges map[int]tw.MergeState) []string {
 	line := make([]string, numCols)
-	padWidth := max(twwidth.Width(padChar), 1)
 	for j := 0; j < numCols; j++ {
 		mergeState := tw.MergeState{}
 		if merges != nil {
@@ -305,6 +309,8 @@ func (t *Table) buildPaddingLineContents(padChar string, widths tw.Mapper[int, i
 			line[j] = tw.Empty
 			continue
 		}
+		padChar := padChars[j]
+		padWidth := max(twwidth.Width(padChar), 1)
 		colWd := widths.Get(j)
 		repeatCount := 0
 		if colWd > 0 && padWidth > 0 {
@@ -317,7 +323,7 @@ func (t *Table) buildPaddingLineContents(padChar string, widths tw.Mapper[int, i
 		line[j] = content
 	}
 	if t.logger.Enabled() {
-		t.logger.Debugf("Built padding line with char '%s' for %d columns", padChar, numCols)
+		t.logger.Debugf("Built padding line with chars %q for %d columns", padChars, numCols)
 	}
 	return line
 }

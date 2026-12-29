@@ -15,6 +15,8 @@ import (
 	"github.com/olekukonko/tablewriter/tw"
 )
 
+var svgRootWidthRe = regexp.MustCompile(`<svg[^>]*\bwidth="([0-9.]+)"`)
+
 // xmlNode represents a node in the XML tree for structural comparison
 type xmlNode struct {
 	XMLName xml.Name
@@ -205,6 +207,27 @@ func showFormattedDiff(t *testing.T, actual, expected string) {
 	t.Logf("--- ACTUAL (Formatted) ---\n%s", format(actual))
 }
 
+// svgRootWidth renders a single-column SVG table whose only cell is content and
+// returns the width of the root <svg> element.
+func svgRootWidth(t *testing.T, content string) float64 {
+	t.Helper()
+	var buf bytes.Buffer
+	svgCfg := defaultSVGConfigForTests(false)
+	table := tablewriter.NewTable(&buf, tablewriter.WithRenderer(renderer.NewSVG(svgCfg)))
+	table.Append([]string{content})
+	table.Render()
+
+	m := svgRootWidthRe.FindStringSubmatch(buf.String())
+	if m == nil {
+		t.Fatalf("no width attribute found in SVG output:\n%s", buf.String())
+	}
+	w, err := strconv.ParseFloat(m[1], 64)
+	if err != nil {
+		t.Fatalf("failed to parse width %q: %v", m[1], err)
+	}
+	return w
+}
+
 // visualCheckSVG is the main comparison function
 func visualCheckSVG(t *testing.T, testName, actual, expected string) bool {
 	t.Helper()
@@ -229,6 +252,157 @@ func visualCheckSVG(t *testing.T, testName, actual, expected string) bool {
 	t.Errorf("%s: SVG output mismatch", testName)
 	showFormattedDiff(t, normActual, normExpected)
 	return false
+}
+
+func TestSVGAllRowsHorizontalMerge(t *testing.T) {
+	var buf bytes.Buffer
+	svgCfg := defaultSVGConfigForTests(false)
+	table := tablewriter.NewTable(&buf,
+		tablewriter.WithRenderer(renderer.NewSVG(svgCfg)),
+		tablewriter.WithConfig(tablewriter.Config{
+			Row: tw.CellConfig{Merging: tw.CellMerging{Mode: tw.MergeHorizontal}},
+		}),
+	)
+	if err := table.Append([]string{"Left", "Left", "Right"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := table.Append([]string{"Single", "Merged", "Merged"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := table.Render(); err != nil {
+		t.Fatal(err)
+	}
+
+	var svg struct {
+		Rect []struct {
+			X     float64 `xml:"x,attr"`
+			Width float64 `xml:"width,attr"`
+		} `xml:"rect"`
+		Text []string `xml:"text"`
+	}
+	if err := xml.Unmarshal(buf.Bytes(), &svg); err != nil {
+		t.Fatalf("invalid SVG XML: %v\n%s", err, buf.String())
+	}
+
+	wantText := []string{"Left", "Right", "Single", "Merged"}
+	if !slices.Equal(svg.Text, wantText) {
+		t.Fatalf("rendered text = %q, want %q\nSVG:\n%s", svg.Text, wantText, buf.String())
+	}
+	if len(svg.Rect) != 4 {
+		t.Fatalf("got %d cell rects, want 4", len(svg.Rect))
+	}
+	// Row 1 ("Left"+"Right") and row 2 ("Single"+"Merged") should share the same right edge.
+	row1End := svg.Rect[1].X + svg.Rect[1].Width
+	row2End := svg.Rect[3].X + svg.Rect[3].Width
+	if math.Abs(row1End-row2End) > 0.01 {
+		t.Fatalf("row right edges differ: row1=%.2f, row2=%.2f", row1End, row2End)
+	}
+}
+
+func TestSVGAutoHide(t *testing.T) {
+	render := func(t *testing.T, header, row, footer []string, autoHide tw.State) string {
+		t.Helper()
+		var buf bytes.Buffer
+		table := tablewriter.NewTable(&buf,
+			tablewriter.WithRenderer(renderer.NewSVG(defaultSVGConfigForTests(false))),
+			tablewriter.WithAutoHide(autoHide),
+		)
+		table.Header(header)
+		table.Append(row)
+		table.Footer(footer)
+		if err := table.Render(); err != nil {
+			t.Fatal(err)
+		}
+		return buf.String()
+	}
+
+	for _, tt := range []struct {
+		name                            string
+		header, row, footer             []string
+		wantHeader, wantRow, wantFooter []string
+		hidden                          string
+	}{
+		{"first", []string{"Note", "Name", "Qty"}, []string{"", "apple", "3"}, []string{"", "Total", "3"}, []string{"Name", "Qty"}, []string{"apple", "3"}, []string{"Total", "3"}, "NOTE"},
+		{"middle", []string{"Name", "Note", "Qty"}, []string{"apple", "", "3"}, []string{"Total", "", "3"}, []string{"Name", "Qty"}, []string{"apple", "3"}, []string{"Total", "3"}, "NOTE"},
+		{"last", []string{"Name", "Qty", "Note"}, []string{"apple", "3", ""}, []string{"Total", "3", ""}, []string{"Name", "Qty"}, []string{"apple", "3"}, []string{"Total", "3"}, "NOTE"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got := render(t, tt.header, tt.row, tt.footer, tw.On)
+			if strings.Contains(got, ">"+tt.hidden+"<") {
+				t.Errorf("hidden column %s still rendered:\n%s", tt.hidden, got)
+			}
+			if want := render(t, tt.wantHeader, tt.wantRow, tt.wantFooter, tw.On); got != want {
+				t.Errorf("AutoHide output differs from table without hidden column:\ngot:\n%s\nwant:\n%s", got, want)
+			}
+			if disabled := render(t, tt.header, tt.row, tt.footer, tw.Off); !strings.Contains(disabled, ">"+tt.hidden+"<") {
+				t.Errorf("AutoHide disabled should keep hidden column:\n%s", disabled)
+			}
+		})
+	}
+}
+
+func TestSVGAutoHideAllColumns(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf,
+		tablewriter.WithRenderer(renderer.NewSVG(defaultSVGConfigForTests(false))),
+		tablewriter.WithAutoHide(tw.On),
+	)
+	table.Header([]string{"SKU", "QTY"})
+	if err := table.Render(); err != nil {
+		t.Fatal(err)
+	}
+	want := `<svg xmlns="http://www.w3.org/2000/svg" width="2.00" height="2.00"></svg>`
+	if got := buf.String(); got != want {
+		t.Errorf("all columns hidden:\ngot:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestSVGAutoHideHorizontalMerge(t *testing.T) {
+	render := func(header, row []string) string {
+		var buf bytes.Buffer
+		table := tablewriter.NewTable(&buf,
+			tablewriter.WithRenderer(renderer.NewSVG(defaultSVGConfigForTests(false))),
+			tablewriter.WithAutoHide(tw.On),
+			tablewriter.WithHeaderMergeMode(tw.MergeHorizontal),
+		)
+		table.Header(header)
+		table.Append(row)
+		if err := table.Render(); err != nil {
+			t.Fatal(err)
+		}
+		return buf.String()
+	}
+
+	// The header merge starts on the hidden column.
+	got := render([]string{"Name", "Info", "Info"}, []string{"apple", "", "3"})
+	want := render([]string{"Name", "Info"}, []string{"apple", "3"})
+	if got != want {
+		t.Errorf("AutoHide output differs from table without hidden column:\ngot:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestSVGAutoHideZeroColumnWidth(t *testing.T) {
+	render := func(autoHide tw.State, opts ...tablewriter.Option) string {
+		var buf bytes.Buffer
+		opts = append(opts,
+			tablewriter.WithRenderer(renderer.NewSVG(defaultSVGConfigForTests(false))),
+			tablewriter.WithAutoHide(autoHide),
+		)
+		table := tablewriter.NewTable(&buf, opts...)
+		table.Append([]string{"A", "label", "2"})
+		if err := table.Render(); err != nil {
+			t.Fatal(err)
+		}
+		return buf.String()
+	}
+
+	// An explicit zero width does not hide a column that has content.
+	for _, autoHide := range []tw.State{tw.On, tw.Off} {
+		got := render(autoHide, tablewriter.WithColumnWidths(tw.Mapper[int, int]{1: 0}))
+		if want := render(autoHide); got != want {
+			t.Errorf("AutoHide %v: zero column width changed the output:\ngot:\n%s\nwant:\n%s", autoHide, got, want)
+		}
+	}
 }
 
 // TestSVGBasicTable tests rendering a basic SVG table.
@@ -268,6 +442,19 @@ func TestSVGColumnAlignmentOverride(t *testing.T) {
 	expected := `<svg xmlns="http://www.w3.org/2000/svg"width="94"height="39"font-family="Arial"font-size="10"><style>text { stroke: none; }</style><rect x="1"y="1"width="30"height="18"fill="#DDD"/><text x="16"y="10"fill="#000"text-anchor="middle"dominant-baseline="middle">H1</text><rect x="32"y="1"width="30"height="18"fill="#DDD"/><text x="47"y="10"fill="#000"text-anchor="middle"dominant-baseline="middle">H2</text><rect x="63"y="1"width="30"height="18"fill="#DDD"/><text x="78"y="10"fill="#000"text-anchor="middle"dominant-baseline="middle">H3</text><rect x="1"y="20"width="30"height="18"fill="#FFF"/><text x="28"y="29"fill="#000"text-anchor="end"dominant-baseline="middle">R1C1</text><rect x="32"y="20"width="30"height="18"fill="#FFF"/><text x="47"y="29"fill="#000"text-anchor="middle"dominant-baseline="middle">R1C2</text><rect x="63"y="20"width="30"height="18"fill="#FFF"/><text x="66"y="29"fill="#000"text-anchor="start"dominant-baseline="middle">R1C3</text><g class="table-borders"stroke="black"stroke-width="1"stroke-linecap="square"><line x1="0.5"y1="0.5"x2="93.5"y2="0.5"/><line x1="0.5"y1="19.5"x2="93.5"y2="19.5"/><line x1="0.5"y1="38.5"x2="93.5"y2="38.5"/><line x1="0.5"y1="0.5"x2="0.5"y2="38.5"/><line x1="31.5"y1="0.5"x2="31.5"y2="38.5"/><line x1="62.5"y1="0.5"x2="62.5"y2="38.5"/><line x1="93.5"y1="0.5"x2="93.5"y2="38.5"/></g></svg>`
 	if !visualCheckSVG(t, "SVGColumnAlignmentOverride", buf.String(), expected) {
 		t.Log(table.Debug())
+	}
+}
+
+// TestSVGCombiningMarkColumnWidth verifies that combining marks, which occupy no
+// display cells of their own, do not widen a column. "é" (e followed by a
+// combining acute accent) has the display width of a single "e" even though it
+// is two runes; sizing by rune count would make the column too wide.
+func TestSVGCombiningMarkColumnWidth(t *testing.T) {
+	combining := svgRootWidth(t, "é") // e + combining acute, display width 1
+	plain := svgRootWidth(t, "e")      // display width 1
+
+	if combining != plain {
+		t.Errorf("combining mark widened the column: width(e+U+0301)=%v, width(e)=%v; want equal", combining, plain)
 	}
 }
 
@@ -426,6 +613,33 @@ func TestSVGHorizontalMergeWiderThanColumns(t *testing.T) {
 	}
 }
 
+// TestSVGMaxWidth verifies that a table width limit wraps the text of an SVG table.
+func TestSVGMaxWidth(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf,
+		tablewriter.WithRenderer(renderer.NewSVG()),
+		tablewriter.WithMaxWidth(25),
+	)
+	table.Header([]string{"Item", "Note"})
+	if err := table.Append([]string{"Milk", "a long note that has to wrap"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := table.Render(); err != nil {
+		t.Fatal(err)
+	}
+
+	var svg struct {
+		Text []string `xml:"text"`
+	}
+	if err := xml.Unmarshal(buf.Bytes(), &svg); err != nil {
+		t.Fatalf("invalid SVG XML: %v\n%s", err, buf.String())
+	}
+	want := []string{"ITEM", "NOTE", "Milk", "a long note that", "", "has to wrap"}
+	if !slices.Equal(svg.Text, want) {
+		t.Errorf("rendered text = %q, want %q", svg.Text, want)
+	}
+}
+
 // TestSVGMergedCellsHaveNoGridLines checks that no border line crosses the
 // interior of a cell. A merged cell is one rect spanning several rows or
 // columns, and a grid line drawn through it also crosses its centered text.
@@ -475,6 +689,20 @@ func TestSVGMergedCellsHaveNoGridLines(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestSVGMixedWidthColumnWidth verifies that a cell mixing ASCII and fullwidth
+// runes is sized by the sum of their display widths rather than the rune count.
+// "aあ" is one ASCII cell plus one fullwidth (two-cell) rune, a display width of
+// three, the same as three ASCII characters. Sizing by rune count would treat
+// "aあ" as two runes and make the column too narrow.
+func TestSVGMixedWidthColumnWidth(t *testing.T) {
+	mixed := svgRootWidth(t, "aあ")  // display width 1 + 2 = 3
+	ascii := svgRootWidth(t, "abc") // display width 3
+
+	if mixed != ascii {
+		t.Errorf("mixed cell sized by rune count, not display width: width(aあ)=%v, width(abc)=%v; want equal", mixed, ascii)
 	}
 }
 
@@ -568,6 +796,42 @@ func TestSVGVerticalMerge(t *testing.T) {
 	}
 }
 
+// TestSVGWideRuneColumnWidth verifies that the SVG renderer sizes columns by
+// the display width of the content, so that wide (CJK) runes which occupy two
+// terminal cells are not packed into half the space they need. A cell of four
+// fullwidth runes has the same display width as eight ASCII characters and so
+// must produce an equally wide column. Sizing by rune count would make the CJK
+// column too narrow and the text would overflow its cell.
+func TestSVGWideRuneColumnWidth(t *testing.T) {
+	wide := svgRootWidth(t, "ああああ")      // 4 fullwidth runes, display width 8
+	ascii := svgRootWidth(t, "abcdefgh") // 8 ASCII runes, display width 8
+
+	if wide != ascii {
+		t.Errorf("CJK column sized by rune count, not display width: width(ああああ)=%v, width(abcdefgh)=%v; want equal", wide, ascii)
+	}
+}
+
+// TestSVGWideRuneColumnWidthScales verifies the display-width sizing holds at
+// several lengths, so a run of n fullwidth runes matches 2n ASCII characters
+// and not only at one particular length.
+func TestSVGWideRuneColumnWidthScales(t *testing.T) {
+	cases := []struct {
+		wide  string
+		ascii string
+	}{
+		{"中", "ab"},
+		{"中文", "abcd"},
+		{"中文字", "abcdef"},
+	}
+	for _, c := range cases {
+		wide := svgRootWidth(t, c.wide)
+		ascii := svgRootWidth(t, c.ascii)
+		if wide != ascii {
+			t.Errorf("width(%q)=%v, width(%q)=%v; want equal", c.wide, wide, c.ascii, ascii)
+		}
+	}
+}
+
 // TestSVGWithFooterAndAlignment tests SVG with footer and alignments.
 // Parameter t is the testing context.
 // No return value; skips test as experimental.
@@ -596,183 +860,5 @@ func TestSVGWithFooterAndAlignment(t *testing.T) {
 	if !visualCheckSVG(t, "SVGWithFooterAndAlignment", buf.String(), expected) {
 		t.Log("--- Debug Log for SVGWithFooterAndAlignment ---")
 		t.Log(table.Debug())
-	}
-}
-
-func TestSVGAutoHide(t *testing.T) {
-	render := func(t *testing.T, header, row, footer []string, autoHide tw.State) string {
-		t.Helper()
-		var buf bytes.Buffer
-		table := tablewriter.NewTable(&buf,
-			tablewriter.WithRenderer(renderer.NewSVG(defaultSVGConfigForTests(false))),
-			tablewriter.WithAutoHide(autoHide),
-		)
-		table.Header(header)
-		table.Append(row)
-		table.Footer(footer)
-		if err := table.Render(); err != nil {
-			t.Fatal(err)
-		}
-		return buf.String()
-	}
-
-	for _, tt := range []struct {
-		name                            string
-		header, row, footer             []string
-		wantHeader, wantRow, wantFooter []string
-		hidden                          string
-	}{
-		{"first", []string{"Note", "Name", "Qty"}, []string{"", "apple", "3"}, []string{"", "Total", "3"}, []string{"Name", "Qty"}, []string{"apple", "3"}, []string{"Total", "3"}, "NOTE"},
-		{"middle", []string{"Name", "Note", "Qty"}, []string{"apple", "", "3"}, []string{"Total", "", "3"}, []string{"Name", "Qty"}, []string{"apple", "3"}, []string{"Total", "3"}, "NOTE"},
-		{"last", []string{"Name", "Qty", "Note"}, []string{"apple", "3", ""}, []string{"Total", "3", ""}, []string{"Name", "Qty"}, []string{"apple", "3"}, []string{"Total", "3"}, "NOTE"},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			got := render(t, tt.header, tt.row, tt.footer, tw.On)
-			if strings.Contains(got, ">"+tt.hidden+"<") {
-				t.Errorf("hidden column %s still rendered:\n%s", tt.hidden, got)
-			}
-			if want := render(t, tt.wantHeader, tt.wantRow, tt.wantFooter, tw.On); got != want {
-				t.Errorf("AutoHide output differs from table without hidden column:\ngot:\n%s\nwant:\n%s", got, want)
-			}
-			if disabled := render(t, tt.header, tt.row, tt.footer, tw.Off); !strings.Contains(disabled, ">"+tt.hidden+"<") {
-				t.Errorf("AutoHide disabled should keep hidden column:\n%s", disabled)
-			}
-		})
-	}
-}
-
-func TestSVGAutoHideHorizontalMerge(t *testing.T) {
-	render := func(header, row []string) string {
-		var buf bytes.Buffer
-		table := tablewriter.NewTable(&buf,
-			tablewriter.WithRenderer(renderer.NewSVG(defaultSVGConfigForTests(false))),
-			tablewriter.WithAutoHide(tw.On),
-			tablewriter.WithHeaderMergeMode(tw.MergeHorizontal),
-		)
-		table.Header(header)
-		table.Append(row)
-		if err := table.Render(); err != nil {
-			t.Fatal(err)
-		}
-		return buf.String()
-	}
-
-	// The header merge starts on the hidden column.
-	got := render([]string{"Name", "Info", "Info"}, []string{"apple", "", "3"})
-	want := render([]string{"Name", "Info"}, []string{"apple", "3"})
-	if got != want {
-		t.Errorf("AutoHide output differs from table without hidden column:\ngot:\n%s\nwant:\n%s", got, want)
-	}
-}
-
-func TestSVGAutoHideZeroColumnWidth(t *testing.T) {
-	render := func(autoHide tw.State, opts ...tablewriter.Option) string {
-		var buf bytes.Buffer
-		opts = append(opts,
-			tablewriter.WithRenderer(renderer.NewSVG(defaultSVGConfigForTests(false))),
-			tablewriter.WithAutoHide(autoHide),
-		)
-		table := tablewriter.NewTable(&buf, opts...)
-		table.Append([]string{"A", "label", "2"})
-		if err := table.Render(); err != nil {
-			t.Fatal(err)
-		}
-		return buf.String()
-	}
-
-	// An explicit zero width does not hide a column that has content.
-	for _, autoHide := range []tw.State{tw.On, tw.Off} {
-		got := render(autoHide, tablewriter.WithColumnWidths(tw.Mapper[int, int]{1: 0}))
-		if want := render(autoHide); got != want {
-			t.Errorf("AutoHide %v: zero column width changed the output:\ngot:\n%s\nwant:\n%s", autoHide, got, want)
-		}
-	}
-}
-
-func TestSVGAutoHideAllColumns(t *testing.T) {
-	var buf bytes.Buffer
-	table := tablewriter.NewTable(&buf,
-		tablewriter.WithRenderer(renderer.NewSVG(defaultSVGConfigForTests(false))),
-		tablewriter.WithAutoHide(tw.On),
-	)
-	table.Header([]string{"SKU", "QTY"})
-	if err := table.Render(); err != nil {
-		t.Fatal(err)
-	}
-	want := `<svg xmlns="http://www.w3.org/2000/svg" width="2.00" height="2.00"></svg>`
-	if got := buf.String(); got != want {
-		t.Errorf("all columns hidden:\ngot:\n%s\nwant:\n%s", got, want)
-	}
-}
-
-func TestSVGAllRowsHorizontalMerge(t *testing.T) {
-	var buf bytes.Buffer
-	svgCfg := defaultSVGConfigForTests(false)
-	table := tablewriter.NewTable(&buf,
-		tablewriter.WithRenderer(renderer.NewSVG(svgCfg)),
-		tablewriter.WithConfig(tablewriter.Config{
-			Row: tw.CellConfig{Merging: tw.CellMerging{Mode: tw.MergeHorizontal}},
-		}),
-	)
-	if err := table.Append([]string{"Left", "Left", "Right"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := table.Append([]string{"Single", "Merged", "Merged"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := table.Render(); err != nil {
-		t.Fatal(err)
-	}
-
-	var svg struct {
-		Rect []struct {
-			X     float64 `xml:"x,attr"`
-			Width float64 `xml:"width,attr"`
-		} `xml:"rect"`
-		Text []string `xml:"text"`
-	}
-	if err := xml.Unmarshal(buf.Bytes(), &svg); err != nil {
-		t.Fatalf("invalid SVG XML: %v\n%s", err, buf.String())
-	}
-
-	wantText := []string{"Left", "Right", "Single", "Merged"}
-	if !slices.Equal(svg.Text, wantText) {
-		t.Fatalf("rendered text = %q, want %q\nSVG:\n%s", svg.Text, wantText, buf.String())
-	}
-	if len(svg.Rect) != 4 {
-		t.Fatalf("got %d cell rects, want 4", len(svg.Rect))
-	}
-	// Row 1 ("Left"+"Right") and row 2 ("Single"+"Merged") should share the same right edge.
-	row1End := svg.Rect[1].X + svg.Rect[1].Width
-	row2End := svg.Rect[3].X + svg.Rect[3].Width
-	if math.Abs(row1End-row2End) > 0.01 {
-		t.Fatalf("row right edges differ: row1=%.2f, row2=%.2f", row1End, row2End)
-	}
-}
-
-// TestSVGMaxWidth verifies that a table width limit wraps the text of an SVG table.
-func TestSVGMaxWidth(t *testing.T) {
-	var buf bytes.Buffer
-	table := tablewriter.NewTable(&buf,
-		tablewriter.WithRenderer(renderer.NewSVG()),
-		tablewriter.WithMaxWidth(25),
-	)
-	table.Header([]string{"Item", "Note"})
-	if err := table.Append([]string{"Milk", "a long note that has to wrap"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := table.Render(); err != nil {
-		t.Fatal(err)
-	}
-
-	var svg struct {
-		Text []string `xml:"text"`
-	}
-	if err := xml.Unmarshal(buf.Bytes(), &svg); err != nil {
-		t.Fatalf("invalid SVG XML: %v\n%s", err, buf.String())
-	}
-	want := []string{"ITEM", "NOTE", "Milk", "a long note that", "", "has to wrap"}
-	if !slices.Equal(svg.Text, want) {
-		t.Errorf("rendered text = %q, want %q", svg.Text, want)
 	}
 }
