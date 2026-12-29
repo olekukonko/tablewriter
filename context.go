@@ -19,6 +19,7 @@ type renderContext struct {
 	rowLines       [][][]string                                // Processed row lines
 	rowLineCounts  [][]int                                     // Lines each cell of a row has before it is filled up to the row height
 	footerLines    [][]string                                  // Processed footer lines
+	footerCounts   []int                                       // Lines each footer cell has before it is filled up to the footer height
 	widths         tw.Mapper[tw.Position, tw.Mapper[int, int]] // Widths per section
 	footerPrepared bool                                        // Tracks if footer is prepared
 	emptyColumns   []bool                                      // Tracks which original columns are empty (true if empty)
@@ -267,7 +268,7 @@ func (t *Table) buildCoreCellContexts(line []string, merges map[int]tw.MergeStat
 	return cells
 }
 
-// markFillerCells flags the cells of a body line that hold no line of their own.
+// markFillerCells flags the cells of a body or footer line that hold no line of their own.
 // A lineIdx of -1 marks a vertical padding line, where that is every cell.
 func markFillerCells(cells map[int]tw.CellContext, lineCounts []int, lineIdx int) {
 	for j, cell := range cells {
@@ -276,11 +277,27 @@ func markFillerCells(cells map[int]tw.CellContext, lineCounts []int, lineIdx int
 	}
 }
 
-// buildPaddingLineContents constructs a padding line for a given section, respecting column widths and horizontal merges.
-// It generates a []string where each element is the padding content for a column, using the specified padChar.
+// coverMovedText raises the line count of each cell to the last line it has text on,
+// since a footer merge can move text into a cell that had no lines of its own.
+func coverMovedText(lineCounts []int, lines [][]string) {
+	for i, line := range lines {
+		for j, cell := range line {
+			if cell != tw.Empty && j < len(lineCounts) && lineCounts[j] <= i {
+				lineCounts[j] = i + 1
+			}
+		}
+	}
+}
+
+// buildPaddingLineContents constructs a padding line that uses the same padChar for every column.
 func (t *Table) buildPaddingLineContents(padChar string, widths tw.Mapper[int, int], numCols int, merges map[int]tw.MergeState) []string {
+	return t.buildPaddingLine(topPadding(tw.CellPadding{Global: tw.Padding{Top: padChar}}, numCols), widths, numCols, merges)
+}
+
+// buildPaddingLine constructs a padding line for a given section, respecting column widths and horizontal merges.
+// It generates a []string where each element is the padding content for a column, using the character of that column.
+func (t *Table) buildPaddingLine(padChars []string, widths tw.Mapper[int, int], numCols int, merges map[int]tw.MergeState) []string {
 	line := make([]string, numCols)
-	padWidth := max(twwidth.Width(padChar), 1)
 	for j := 0; j < numCols; j++ {
 		mergeState := tw.MergeState{}
 		if merges != nil {
@@ -292,6 +309,8 @@ func (t *Table) buildPaddingLineContents(padChar string, widths tw.Mapper[int, i
 			line[j] = tw.Empty
 			continue
 		}
+		padChar := padChars[j]
+		padWidth := max(twwidth.Width(padChar), 1)
 		colWd := widths.Get(j)
 		repeatCount := 0
 		if colWd > 0 && padWidth > 0 {
@@ -304,7 +323,7 @@ func (t *Table) buildPaddingLineContents(padChar string, widths tw.Mapper[int, i
 		line[j] = content
 	}
 	if t.logger.Enabled() {
-		t.logger.Debugf("Built padding line with char '%s' for %d columns", padChar, numCols)
+		t.logger.Debugf("Built padding line with chars %q for %d columns", padChars, numCols)
 	}
 	return line
 }

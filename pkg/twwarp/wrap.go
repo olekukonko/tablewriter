@@ -8,7 +8,6 @@
 package twwarp
 
 import (
-	"math"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -116,7 +115,10 @@ func WrapStringWithSpaces(s string, lim int) ([]string, int) {
 	}
 
 	var lines []string
-	currentLim := lim
+	// The leading spaces are repeated on every line, so the words only get
+	// what is left of the limit.
+	leadingWidth := twwidth.Width(leadingSpaces)
+	wordLim := lim - leadingWidth
 
 	maxCoreWordWidth := 0
 	for _, v := range words {
@@ -126,11 +128,11 @@ func WrapStringWithSpaces(s string, lim int) ([]string, int) {
 		}
 	}
 
-	if maxCoreWordWidth > currentLim {
-		currentLim = maxCoreWordWidth
+	if maxCoreWordWidth > wordLim {
+		wordLim = maxCoreWordWidth
 	}
 
-	wrappedWordLines := WrapWords(words, 1, currentLim, defaultPenalty)
+	wrappedWordLines := WrapWords(words, 1, wordLim, defaultPenalty)
 
 	for i, lineWords := range wrappedWordLines {
 		joinedLine := strings.Join(lineWords, sp)
@@ -140,7 +142,7 @@ func WrapStringWithSpaces(s string, lim int) ([]string, int) {
 		}
 		lines = append(lines, finalLine)
 	}
-	return lines, currentLim
+	return lines, leadingWidth + wordLim
 }
 
 // WrapWords is the low-level line-breaking algorithm, useful if you need more
@@ -165,9 +167,6 @@ func WrapWords(words []string, spc, lim, pen int) [][]string {
 	}
 	nbrk := make([]int, n)
 	cost := make([]int, n)
-	for i := range cost {
-		cost[i] = math.MaxInt32
-	}
 	remainderLen := lengths[n-1] // Uses updated lengths
 	for i := n - 1; i >= 0; i-- {
 		if i < n-1 {
@@ -189,7 +188,8 @@ func WrapWords(words []string, spc, lim, pen int) [][]string {
 			if phraseLen > lim {
 				c += pen // too-long lines get a worse penalty
 			}
-			if c < cost[i] {
+			// the first break is always taken, so cost[i] needs no initial value
+			if j == i+1 || c < cost[i] {
 				cost[i] = c
 				nbrk[i] = j
 			}

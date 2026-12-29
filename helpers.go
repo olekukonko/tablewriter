@@ -13,6 +13,15 @@ func captionAlignForSpot(spot tw.Spot) tw.Align {
 	}
 }
 
+// effectiveMergeMode returns the merge mode of a section: Merging.Mode when it
+// is set, otherwise the deprecated Formatting.MergeMode.
+func effectiveMergeMode(cfg tw.CellConfig) int {
+	if cfg.Merging.Mode != tw.MergeNone {
+		return cfg.Merging.Mode
+	}
+	return cfg.Formatting.MergeMode
+}
+
 // fitCells pads or truncates cells to exactly numCols.
 func fitCells(cells []string, numCols int) []string {
 	if numCols <= 0 {
@@ -57,4 +66,31 @@ func resolveCellPadding(padding tw.CellPadding, col int) tw.Padding {
 		return padding.PerColumn[col]
 	}
 	return padding.Global
+}
+
+// topPadding returns the characters for the line above the cells of a section, one per
+// column, or nil if there is no such line. A column without its own uses the global one.
+func topPadding(padding tw.CellPadding, numCols int) []string {
+	return verticalPadding(padding, numCols, func(p tw.Padding) string { return p.Top })
+}
+
+// bottomPadding is topPadding for the line below the cells.
+func bottomPadding(padding tw.CellPadding, numCols int) []string {
+	return verticalPadding(padding, numCols, func(p tw.Padding) string { return p.Bottom })
+}
+
+func verticalPadding(padding tw.CellPadding, numCols int, side func(tw.Padding) string) []string {
+	found := false
+	chars := make([]string, numCols)
+	for col := range chars {
+		chars[col] = side(padding.Global)
+		if col < len(padding.PerColumn) && side(padding.PerColumn[col]) != tw.Empty {
+			chars[col] = side(padding.PerColumn[col])
+		}
+		found = found || chars[col] != tw.Empty
+	}
+	if !found {
+		return nil
+	}
+	return chars
 }

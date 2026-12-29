@@ -439,6 +439,27 @@ func (h *HTML) Start(w io.Writer) error {
 	return nil
 }
 
+// WriteCaption writes the table's caption as a <caption> element. It has to be the
+// first element of the table, so this is called right after Start.
+func (h *HTML) WriteCaption(caption tw.Caption) error {
+	text := svgANSI.ReplaceAllLiteralString(caption.Text, tw.Empty)
+	if h.config.EscapeContent {
+		text = html.EscapeString(text)
+	}
+	text = strings.ReplaceAll(text, tw.NewLine, "<br>")
+
+	style := "caption-side: top;"
+	if caption.Spot >= tw.SpotBottomLeft && caption.Spot <= tw.SpotBottomRight {
+		style = "caption-side: bottom;"
+	}
+	switch caption.Align {
+	case tw.AlignLeft, tw.AlignCenter, tw.AlignRight:
+		style += fmt.Sprintf(" text-align: %s;", caption.Align)
+	}
+	_, err := fmt.Fprintf(h.w, `<caption style="%s">%s</caption>%s`, style, text, tw.NewLine)
+	return err
+}
+
 // closePreviousSection closes any open <thead>, <tbody> or <tfoot> sections.
 func (h *HTML) closePreviousSection() {
 	if h.theadStarted {
@@ -467,20 +488,19 @@ func (h *HTML) renderRowCell(originalContent string, cellCtx tw.CellContext, isH
 	}
 
 	// Process content
+	// Terminal escape sequences (colors, hyperlinks) mean nothing in HTML and
+	// would show as stray characters, so only the text they style is kept.
+	if strings.ContainsRune(originalContent, '\x1b') {
+		originalContent = svgANSI.ReplaceAllLiteralString(originalContent, tw.Empty)
+	}
 	processedContent = originalContent
 	containsNewline := strings.Contains(originalContent, "\n")
 
 	if h.config.EscapeContent {
-		if containsNewline {
-			const newlinePlaceholder = "[[--HTML_RENDERER_BR_PLACEHOLDER--]]"
-			tempContent := strings.ReplaceAll(originalContent, "\n", newlinePlaceholder)
-			escapedContent := html.EscapeString(tempContent)
-			processedContent = strings.ReplaceAll(escapedContent, newlinePlaceholder, "<br>")
-		} else {
-			processedContent = html.EscapeString(originalContent)
-		}
-	} else if containsNewline {
-		processedContent = strings.ReplaceAll(originalContent, "\n", "<br>")
+		processedContent = html.EscapeString(originalContent)
+	}
+	if containsNewline {
+		processedContent = strings.ReplaceAll(processedContent, "\n", "<br>")
 	}
 
 	if containsNewline && h.config.AddLinesTag {

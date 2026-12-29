@@ -2,6 +2,7 @@ package tests
 
 import (
 	"bytes"
+	"encoding/csv"
 	"fmt"
 	"slices"
 	"strings"
@@ -61,6 +62,19 @@ func TestMarkdownAlignmentNone(t *testing.T) {
 			t.Fatal(table.Debug())
 		}
 	})
+}
+
+func TestMarkdownAllColumnsHidden(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf, tablewriter.WithRenderer(renderer.NewMarkdown()), tablewriter.WithAutoHide(tw.On))
+	table.Header("Name", "Qty")
+	table.Append("", "")
+	if err := table.Render(); err != nil {
+		t.Fatal(err)
+	}
+	if buf.Len() != 0 {
+		t.Errorf("all columns hidden, got %q", buf.String())
+	}
 }
 
 func TestMarkdownAsymmetricWidePadding(t *testing.T) {
@@ -190,6 +204,40 @@ func TestMarkdownAsymmetricWidePadding(t *testing.T) {
 	}
 }
 
+func TestMarkdownAutoHide(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		header []string
+		row    []string
+		footer []string
+	}{
+		{"first", []string{"Note", "Name", "Qty"}, []string{"", "apple", "3"}, []string{"", "Total", "3"}},
+		{"middle", []string{"Name", "Note", "Qty"}, []string{"apple", "", "3"}, []string{"Total", "", "3"}},
+		{"last", []string{"Name", "Qty", "Note"}, []string{"apple", "3", ""}, []string{"Total", "3", ""}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			table := tablewriter.NewTable(&buf, tablewriter.WithRenderer(renderer.NewMarkdown()), tablewriter.WithAutoHide(tw.On))
+			table.Header(tt.header)
+			table.Append(tt.row)
+			table.Footer(tt.footer)
+			if err := table.Render(); err != nil {
+				t.Fatal(err)
+			}
+
+			expected := `
+| NAME  | QTY |
+|:------|:----|
+| apple | 3   |
+| Total | 3   |
+`
+			if !visualCheck(t, "MarkdownAutoHide", buf.String(), expected) {
+				t.Error(table.Debug())
+			}
+		})
+	}
+}
+
 func TestMarkdownBasicTable(t *testing.T) {
 	var buf bytes.Buffer
 	table := tablewriter.NewTable(&buf,
@@ -208,6 +256,32 @@ func TestMarkdownBasicTable(t *testing.T) {
 `
 	if !visualCheck(t, "MarkdownBasicTable", buf.String(), expected) {
 		t.Error(table.Debug())
+	}
+}
+
+func TestMarkdownBorderlessHiddenColumns(t *testing.T) {
+	for _, tc := range []struct {
+		name, input, want string
+		option            tablewriter.Option
+	}{
+		{"auto hide", "SKU,Tag,Note\nA12,,\n,,\nB34,,\n", "| SKU \n|:----\n| A12 \n|     |\n| B34 \n", tablewriter.WithAutoHide(tw.On)},
+		{"zero widths", "Tag,SKU,Note\na,A12,x\nb,,y\nc,B34,z\n", " TAG | SKU | NOTE \n:--|:----|:--\n a | A12 | x \n b |     | y \n c | B34 | z \n", tablewriter.WithColumnWidths(tw.Mapper[int, int]{0: 0, 2: 0})},
+		{"original single column", "SKU\nA12\nB34\n", " SKU \n:----\n A12 \n B34 \n", tablewriter.WithAutoHide(tw.On)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			table, err := tablewriter.NewCSVReader(&buf, csv.NewReader(strings.NewReader(tc.input)), true,
+				tablewriter.WithRenderer(renderer.NewMarkdown(tw.Rendition{Borders: tw.Border{Left: tw.Off, Right: tw.Off}})), tc.option)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = table.Render(); err != nil {
+				t.Fatal(err)
+			}
+			if got := buf.String(); got != tc.want {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 
@@ -286,6 +360,27 @@ func TestMarkdownEmptyTable(t *testing.T) {
 	}
 }
 
+func TestMarkdownEscapedPipesWidenColumn(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf,
+		tablewriter.WithRenderer(renderer.NewMarkdown()),
+	)
+	table.Header([]string{"Flag", "a|b|c"})
+	table.Append([]string{"--mode", "fast|slow|auto"})
+	table.Append([]string{"--sep", "fast-slow-auto"})
+	table.Render()
+
+	expected := `
+|  FLAG  |     A\|B\|C      |
+|:-------|:-----------------|
+| --mode | fast\|slow\|auto |
+| --sep  | fast-slow-auto   |
+`
+	if !visualCheck(t, "MarkdownEscapedPipesWidenColumn", buf.String(), expected) {
+		t.Error(table.Debug())
+	}
+}
+
 func TestMarkdownEscapesPipes(t *testing.T) {
 	var buf bytes.Buffer
 	table := tablewriter.NewTable(&buf,
@@ -315,6 +410,50 @@ func TestMarkdownEscapesPipes(t *testing.T) {
 	}
 }
 
+func TestMarkdownExplicitZeroWidth(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		autoHide tw.State
+		stream   bool
+	}{
+		{"batch", tw.Off, false},
+		{"batch with auto-hide", tw.On, false},
+		{"stream with auto-hide", tw.On, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			table := tablewriter.NewTable(&buf,
+				tablewriter.WithRenderer(renderer.NewMarkdown()),
+				tablewriter.WithColumnWidths(tw.Mapper[int, int]{1: 0}),
+				tablewriter.WithAutoHide(tc.autoHide),
+				tablewriter.WithStreaming(tw.StreamConfig{Enable: tc.stream}),
+			)
+			finish := table.Render
+			if tc.stream {
+				if err := table.Start(); err != nil {
+					t.Fatal(err)
+				}
+				finish = table.Close
+			}
+			table.Header("SKU", "Tag", "Qty", "Notes")
+			if err := table.Append("A12", "label", "2", ""); err != nil {
+				t.Fatal(err)
+			}
+			if err := finish(); err != nil {
+				t.Fatal(err)
+			}
+			got := buf.String()
+			if !strings.Contains(got, "| TAG |") || !strings.Contains(got, "| label |") {
+				t.Errorf("explicit zero width lost a visible column: %q", got)
+			}
+			wantNotes := tc.stream || tc.autoHide.Disabled()
+			if strings.Contains(got, "NOTES") != wantNotes {
+				t.Errorf("expected Notes visibility %t, got %q", wantNotes, got)
+			}
+		})
+	}
+}
+
 func TestMarkdownHeaderOnlyTable(t *testing.T) {
 	var buf bytes.Buffer
 	table := tablewriter.NewTable(&buf,
@@ -329,6 +468,32 @@ func TestMarkdownHeaderOnlyTable(t *testing.T) {
 	|:----:|:---:|:----:|
 `
 	if !visualCheck(t, "MarkdownHeaderOnlyTable", buf.String(), expected) {
+		t.Error(table.Debug())
+	}
+}
+
+func TestMarkdownHiddenMergeStart(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf,
+		tablewriter.WithRenderer(renderer.NewMarkdown()),
+		tablewriter.WithConfig(tablewriter.Config{
+			Header: tw.CellConfig{Merging: tw.CellMerging{Mode: tw.MergeHorizontal}},
+		}),
+		tablewriter.WithAutoHide(tw.On),
+		tablewriter.WithAlignment(tw.Alignment{tw.AlignLeft, tw.AlignRight, tw.AlignLeft}),
+	)
+	table.Header("Group", "Group", "Qty")
+	table.Append("", "apple", "3")
+	if err := table.Render(); err != nil {
+		t.Fatal(err)
+	}
+
+	expected := `
+| GROUP | QTY |
+|------:|:----|
+| apple | 3   |
+`
+	if !visualCheck(t, "MarkdownHiddenMergeStart", buf.String(), expected) {
 		t.Error(table.Debug())
 	}
 }
@@ -450,6 +615,232 @@ func TestMarkdownMixedAlignments(t *testing.T) {
 `
 	if !visualCheck(t, "TestMarkdownMixedAlignments", buf.String(), expected) {
 		t.Error(table.Debug())
+	}
+}
+
+// TestMarkdownMultiLineBlankLines verifies that blank lines inside a body cell are kept
+// as <br>, while the empty lines that fill a shorter cell and vertical padding are not.
+func TestMarkdownMultiLineBlankLines(t *testing.T) {
+	for _, streaming := range []bool{false, true} {
+		t.Run(fmt.Sprintf("streaming=%v", streaming), func(t *testing.T) {
+			var buf bytes.Buffer
+			table := tablewriter.NewTable(&buf,
+				tablewriter.WithRenderer(renderer.NewMarkdown()),
+				tablewriter.WithTrimSpace(tw.Off),
+				tablewriter.WithTrimLine(tw.Off),
+				tablewriter.WithStreaming(tw.StreamConfig{Enable: streaming}),
+				tablewriter.WithConfig(tablewriter.Config{Row: tw.CellConfig{Padding: tw.CellPadding{
+					Global: tw.Padding{Left: tw.Space, Right: tw.Space, Top: "-", Bottom: "-"},
+				}}}),
+			)
+			if streaming {
+				if err := table.Start(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			table.Header([]string{"Name", "Note"})
+			for _, row := range [][]string{
+				{"one\n\ntwo", "x"},
+				{"\nlead", "x"},
+				{"trail\n", "x"},
+				{"tail\n", "1\n2\n3"},
+			} {
+				if err := table.Append(row); err != nil {
+					t.Fatal(err)
+				}
+			}
+			finish := table.Render
+			if streaming {
+				finish = table.Close
+			}
+			if err := finish(); err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, line := range strings.Split(strings.TrimSpace(buf.String()), "\n")[2:] {
+				got = append(got, strings.Join(strings.Fields(line), " "))
+			}
+			expected := []string{
+				"| one<br><br>two | x |",
+				"| <br>lead | x |",
+				"| trail<br> | x |",
+				"| tail<br> | 1 2 3 |",
+			}
+			if !slices.Equal(got, expected) {
+				t.Errorf("got %q, want %q", got, expected)
+				t.Error(table.Debug())
+			}
+		})
+	}
+}
+
+// TestMarkdownMultiLineFooter verifies that every line of a multi-line footer is written on
+// one Markdown line, with blank lines kept as <br>, and that vertical padding adds no rows.
+func TestMarkdownMultiLineFooter(t *testing.T) {
+	padded := tw.CellPadding{Global: tw.Padding{Left: tw.Space, Right: tw.Space, Top: "-", Bottom: "-"}}
+	tests := []struct {
+		name     string
+		opts     []tablewriter.Option
+		footer   []string
+		expected string
+		streamed string // the widths are fixed before the footer is known
+	}{
+		{
+			name:   "line break",
+			footer: []string{"Total\n(with tax)", "5"},
+			expected: `
+|    ITEM    | PRICE |
+|:-----------|:------|
+| Milk       | 2     |
+| Total (with tax) | 5     |
+`,
+			streamed: `
+|  ITEM  |  PRICE  |
+|:-------|:--------|
+| Milk   | 2       |
+| Total (with tax) | 5       |
+`,
+		},
+		{
+			name:   "second cell",
+			footer: []string{"Total", "5\n6\n7"},
+			expected: `
+| ITEM  | PRICE |
+|:------|:------|
+| Milk  | 2     |
+| Total | 5 6 7 |
+`,
+			streamed: `
+|  ITEM  |  PRICE  |
+|:-------|:--------|
+| Milk   | 2       |
+| Total  | 5 6 7   |
+`,
+		},
+		{
+			name:   "blank line",
+			footer: []string{"one\n\ntwo", "5"},
+			expected: `
+| ITEM | PRICE |
+|:-----|:------|
+| Milk | 2     |
+| one<br><br>two | 5     |
+`,
+			streamed: `
+|  ITEM  |  PRICE  |
+|:-------|:--------|
+| Milk   | 2       |
+| one<br><br>two | 5       |
+`,
+		},
+		{
+			name:   "wrapped",
+			opts:   []tablewriter.Option{tablewriter.WithFooterMaxWidth(12)},
+			footer: []string{"Total with all taxes", "5"},
+			expected: `
+|    ITEM    | PRICE |
+|:-----------|:------|
+| Milk       | 2     |
+| Total with all taxes | 5     |
+`,
+			streamed: `
+|  ITEM  |  PRICE  |
+|:-------|:--------|
+| Milk   | 2       |
+| Total with all taxes | 5       |
+`,
+		},
+		{
+			name:   "table width limit",
+			opts:   []tablewriter.Option{tablewriter.WithMaxWidth(24)},
+			footer: []string{"Total with all taxes", "5"},
+			expected: `
+|     ITEM     | PRICE |
+|:-------------|:------|
+| Milk         | 2     |
+| Total with all taxes | 5     |
+`,
+			streamed: `
+|  ITEM  |  PRICE  |
+|:-------|:--------|
+| Milk   | 2       |
+| Total with all taxes | 5       |
+`,
+		},
+		{
+			name:   "vertical padding",
+			opts:   []tablewriter.Option{tablewriter.WithConfig(tablewriter.Config{Footer: tw.CellConfig{Padding: padded}})},
+			footer: []string{"Total\n(with tax)", "5"},
+			expected: `
+|    ITEM    | PRICE |
+|:-----------|:------|
+| Milk       | 2     |
+| Total (with tax) | 5     |
+`,
+			streamed: `
+|  ITEM  |  PRICE  |
+|:-------|:--------|
+| Milk   | 2       |
+| Total (with tax) | 5       |
+`,
+		},
+		{
+			name: "text moved by a merge",
+			opts: []tablewriter.Option{
+				tablewriter.WithFooterMergeMode(tw.MergeHorizontal),
+				tablewriter.WithFooterAutoWrap(tw.WrapBreak),
+				tablewriter.WithMaxWidth(40),
+			},
+			footer: []string{"", "Total"},
+			expected: `
+| ITEM | PRICE |
+|:-----|:------|
+| Milk | 2     |
+| Total        |
+`,
+			streamed: `
+|  ITEM  |  PRICE  |
+|:-------|:--------|
+| Milk   | 2       |
+| Total            |
+`,
+		},
+	}
+	for _, tt := range tests {
+		for _, streaming := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/streaming=%v", tt.name, streaming), func(t *testing.T) {
+				var buf bytes.Buffer
+				opts := append([]tablewriter.Option{
+					tablewriter.WithRenderer(renderer.NewMarkdown()),
+					tablewriter.WithStreaming(tw.StreamConfig{Enable: streaming}),
+				}, tt.opts...)
+				table := tablewriter.NewTable(&buf, opts...)
+				if streaming {
+					if err := table.Start(); err != nil {
+						t.Fatal(err)
+					}
+				}
+				table.Header([]string{"Item", "Price"})
+				if err := table.Append([]string{"Milk", "2"}); err != nil {
+					t.Fatal(err)
+				}
+				table.Footer(tt.footer)
+				finish := table.Render
+				if streaming {
+					finish = table.Close
+				}
+				if err := finish(); err != nil {
+					t.Fatal(err)
+				}
+				expected := tt.expected
+				if streaming {
+					expected = tt.streamed
+				}
+				if !visualCheck(t, t.Name(), buf.String(), expected) {
+					t.Error(table.Debug())
+				}
+			})
+		}
 	}
 }
 
@@ -609,62 +1000,6 @@ func TestMarkdownMultiLineRow(t *testing.T) {
 	}
 }
 
-// TestMarkdownMultiLineBlankLines verifies that blank lines inside a body cell are kept
-// as <br>, while the empty lines that fill a shorter cell and vertical padding are not.
-func TestMarkdownMultiLineBlankLines(t *testing.T) {
-	for _, streaming := range []bool{false, true} {
-		t.Run(fmt.Sprintf("streaming=%v", streaming), func(t *testing.T) {
-			var buf bytes.Buffer
-			table := tablewriter.NewTable(&buf,
-				tablewriter.WithRenderer(renderer.NewMarkdown()),
-				tablewriter.WithTrimSpace(tw.Off),
-				tablewriter.WithTrimLine(tw.Off),
-				tablewriter.WithStreaming(tw.StreamConfig{Enable: streaming}),
-				tablewriter.WithConfig(tablewriter.Config{Row: tw.CellConfig{Padding: tw.CellPadding{
-					Global: tw.Padding{Left: tw.Space, Right: tw.Space, Top: "-", Bottom: "-"},
-				}}}),
-			)
-			if streaming {
-				if err := table.Start(); err != nil {
-					t.Fatal(err)
-				}
-			}
-			table.Header([]string{"Name", "Note"})
-			for _, row := range [][]string{
-				{"one\n\ntwo", "x"},
-				{"\nlead", "x"},
-				{"trail\n", "x"},
-				{"tail\n", "1\n2\n3"},
-			} {
-				if err := table.Append(row); err != nil {
-					t.Fatal(err)
-				}
-			}
-			finish := table.Render
-			if streaming {
-				finish = table.Close
-			}
-			if err := finish(); err != nil {
-				t.Fatal(err)
-			}
-			var got []string
-			for _, line := range strings.Split(strings.TrimSpace(buf.String()), "\n")[2:] {
-				got = append(got, strings.Join(strings.Fields(line), " "))
-			}
-			expected := []string{
-				"| one<br><br>two | x |",
-				"| <br>lead | x |",
-				"| trail<br> | x |",
-				"| tail<br> | 1 2 3 |",
-			}
-			if !slices.Equal(got, expected) {
-				t.Errorf("got %q, want %q", got, expected)
-				t.Error(table.Debug())
-			}
-		})
-	}
-}
-
 func TestMarkdownNoBorders(t *testing.T) {
 	var buf bytes.Buffer
 	table := tablewriter.NewTable(&buf,
@@ -787,6 +1122,52 @@ func TestMarkdownRenditionMatchesConstructorRules(t *testing.T) {
 	}
 }
 
+func TestMarkdownRerenderUsesNewAlignment(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf, tablewriter.WithRenderer(renderer.NewMarkdown()))
+	table.Header("name", "n")
+	if err := table.Append("alice", "2"); err != nil {
+		t.Fatalf("Append: %v", err)
+	}
+	if err := table.Render(); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	expected := `
+| NAME  | N |
+|:------|:--|
+| alice | 2 |
+`
+	if !visualCheck(t, "MarkdownRerender first", buf.String(), expected) {
+		t.Error(buf.String())
+	}
+
+	buf.Reset()
+	table.Configure(func(cfg *tablewriter.Config) {
+		cfg.Row.Alignment.Global = tw.AlignRight
+	})
+	if err := table.Render(); err != nil {
+		t.Fatalf("second Render: %v", err)
+	}
+	expected = `
+| NAME  | N |
+|------:|--:|
+| alice | 2 |
+`
+	if !visualCheck(t, "MarkdownRerender second", buf.String(), expected) {
+		t.Error(buf.String())
+	}
+
+	// Rendering the same table again gives the same output.
+	again := buf.String()
+	buf.Reset()
+	if err := table.Render(); err != nil {
+		t.Fatalf("third Render: %v", err)
+	}
+	if buf.String() != again {
+		t.Errorf("third render differs:\n%s\nwant:\n%s", buf.String(), again)
+	}
+}
+
 func TestMarkdownRule1NoExplicitAlignment(t *testing.T) {
 	var buf bytes.Buffer
 	table := tablewriter.NewTable(&buf,
@@ -895,6 +1276,90 @@ func TestMarkdownRule4HeaderOnly(t *testing.T) {
 	}
 }
 
+func TestMarkdownSharedRendererForgetsAlignment(t *testing.T) {
+	var buf bytes.Buffer
+	shared := renderer.NewMarkdown()
+
+	first := tablewriter.NewTable(&buf,
+		tablewriter.WithRenderer(shared),
+		tablewriter.WithRowAlignment(tw.AlignRight))
+	first.Header("a", "b")
+	if err := first.Append("1", "2"); err != nil {
+		t.Fatalf("Append: %v", err)
+	}
+	if err := first.Render(); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	expected := `
+| A | B |
+|--:|--:|
+| 1 | 2 |
+`
+	if !visualCheck(t, "MarkdownSharedRenderer first", buf.String(), expected) {
+		t.Error(buf.String())
+	}
+
+	buf.Reset()
+	second := tablewriter.NewTable(&buf, tablewriter.WithRenderer(shared))
+	second.Header("c", "d", "e")
+	if err := second.Append("3", "4", "5"); err != nil {
+		t.Fatalf("Append: %v", err)
+	}
+	if err := second.Render(); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	expected = `
+| C | D | E |
+|:--|:--|:--|
+| 3 | 4 | 5 |
+`
+	if !visualCheck(t, "MarkdownSharedRenderer second", buf.String(), expected) {
+		t.Error(buf.String())
+	}
+}
+
+// A Markdown renderer caches the column alignments of the table it is drawing.
+// The next table it draws must not inherit them.
+
+func TestMarkdownStreamRestartForgetsAlignment(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf,
+		tablewriter.WithRenderer(renderer.NewMarkdown()),
+		tablewriter.WithStreaming(tw.StreamConfig{Enable: true}))
+
+	if err := table.Start(); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	table.Header("a", "b")
+	if err := table.Append("1", "2"); err != nil {
+		t.Fatalf("Append: %v", err)
+	}
+	if err := table.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	buf.Reset()
+	if err := table.Start(); err != nil {
+		t.Fatalf("second Start: %v", err)
+	}
+	table.Header("c", "d", "e")
+	if err := table.Append("3", "4", "5"); err != nil {
+		t.Fatalf("second Append: %v", err)
+	}
+	if err := table.Close(); err != nil {
+		t.Fatalf("second Close: %v", err)
+	}
+
+	expected := `
+|   C    |   D    |   E    |
+|:-------|:-------|:-------|
+| 3      | 4      | 5      |
+`
+	if !visualCheck(t, "MarkdownStreamRestart", buf.String(), expected) {
+		t.Error(buf.String())
+	}
+}
+
 func TestMarkdownUnicode(t *testing.T) {
 	var buf bytes.Buffer
 	table := tablewriter.NewTable(&buf,
@@ -987,99 +1452,5 @@ func TestMarkdownWithFooter(t *testing.T) {
 `
 	if !visualCheck(t, "MarkdownWithFooter", buf.String(), expected) {
 		t.Error(table.Debug())
-	}
-}
-
-func TestMarkdownEscapedPipesWidenColumn(t *testing.T) {
-	var buf bytes.Buffer
-	table := tablewriter.NewTable(&buf,
-		tablewriter.WithRenderer(renderer.NewMarkdown()),
-	)
-	table.Header([]string{"Flag", "a|b|c"})
-	table.Append([]string{"--mode", "fast|slow|auto"})
-	table.Append([]string{"--sep", "fast-slow-auto"})
-	table.Render()
-
-	expected := `
-|  FLAG  |     A\|B\|C      |
-|:-------|:-----------------|
-| --mode | fast\|slow\|auto |
-| --sep  | fast-slow-auto   |
-`
-	if !visualCheck(t, "MarkdownEscapedPipesWidenColumn", buf.String(), expected) {
-		t.Error(table.Debug())
-	}
-}
-
-func TestMarkdownAutoHide(t *testing.T) {
-	for _, tt := range []struct {
-		name   string
-		header []string
-		row    []string
-		footer []string
-	}{
-		{"first", []string{"Note", "Name", "Qty"}, []string{"", "apple", "3"}, []string{"", "Total", "3"}},
-		{"middle", []string{"Name", "Note", "Qty"}, []string{"apple", "", "3"}, []string{"Total", "", "3"}},
-		{"last", []string{"Name", "Qty", "Note"}, []string{"apple", "3", ""}, []string{"Total", "3", ""}},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			var buf bytes.Buffer
-			table := tablewriter.NewTable(&buf, tablewriter.WithRenderer(renderer.NewMarkdown()), tablewriter.WithAutoHide(tw.On))
-			table.Header(tt.header)
-			table.Append(tt.row)
-			table.Footer(tt.footer)
-			if err := table.Render(); err != nil {
-				t.Fatal(err)
-			}
-
-			expected := `
-| NAME  | QTY |
-|:------|:----|
-| apple | 3   |
-| Total | 3   |
-`
-			if !visualCheck(t, "MarkdownAutoHide", buf.String(), expected) {
-				t.Error(table.Debug())
-			}
-		})
-	}
-}
-
-func TestMarkdownHiddenMergeStart(t *testing.T) {
-	var buf bytes.Buffer
-	table := tablewriter.NewTable(&buf,
-		tablewriter.WithRenderer(renderer.NewMarkdown()),
-		tablewriter.WithConfig(tablewriter.Config{
-			Header: tw.CellConfig{Merging: tw.CellMerging{Mode: tw.MergeHorizontal}},
-		}),
-		tablewriter.WithAutoHide(tw.On),
-		tablewriter.WithAlignment(tw.Alignment{tw.AlignLeft, tw.AlignRight, tw.AlignLeft}),
-	)
-	table.Header("Group", "Group", "Qty")
-	table.Append("", "apple", "3")
-	if err := table.Render(); err != nil {
-		t.Fatal(err)
-	}
-
-	expected := `
-| GROUP | QTY |
-|------:|:----|
-| apple | 3   |
-`
-	if !visualCheck(t, "MarkdownHiddenMergeStart", buf.String(), expected) {
-		t.Error(table.Debug())
-	}
-}
-
-func TestMarkdownAllColumnsHidden(t *testing.T) {
-	var buf bytes.Buffer
-	table := tablewriter.NewTable(&buf, tablewriter.WithRenderer(renderer.NewMarkdown()), tablewriter.WithAutoHide(tw.On))
-	table.Header("Name", "Qty")
-	table.Append("", "")
-	if err := table.Render(); err != nil {
-		t.Fatal(err)
-	}
-	if buf.Len() != 0 {
-		t.Errorf("all columns hidden, got %q", buf.String())
 	}
 }

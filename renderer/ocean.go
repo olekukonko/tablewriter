@@ -167,6 +167,7 @@ func (o *Ocean) Line(ctx tw.Formatting) {
 		suffix = jr.RenderRight(lastColIdx)
 	}
 
+	columnWidth := twwidth.Width(o.config.Symbols.Column())
 	line := renderHorizontalLine(horizontalLineSpec{
 		jr:                jr,
 		keys:              sortedColIndices,
@@ -175,29 +176,27 @@ func (o *Ocean) Line(ctx tw.Formatting) {
 		suffix:            suffix,
 		separatorsEnabled: o.config.Settings.Separators.BetweenColumns.Enabled(),
 		newline:           tw.NewLine,
-		segment: func(_ int, colIdx, colVisualWidth int) string {
+		segment: func(keyIndex, colIdx, colVisualWidth int) string {
 			jr.colIdx = colIdx
-			segmentChar := jr.GetSegment()
 			if colVisualWidth <= 0 {
 				// Still need to consider separators after zero-width columns
 				return tw.Empty
 			}
-			if segmentChar == tw.Empty {
-				segmentChar = o.config.Symbols.Row()
+			// A corner wider than the column symbol takes its extra cells
+			// from the segment beside it, so the line stays as wide as the rows.
+			if keyIndex == 0 && o.config.Borders.Left.Enabled() {
+				colVisualWidth -= twwidth.Width(prefix) - columnWidth
 			}
-			segmentDisplayWidth := twwidth.Width(segmentChar)
-			if segmentDisplayWidth <= 0 {
-				segmentDisplayWidth = 1
+			if keyIndex == len(sortedColIndices)-1 && o.config.Borders.Right.Enabled() {
+				colVisualWidth -= twwidth.Width(suffix) - columnWidth
 			}
-			repeatCount := colVisualWidth / segmentDisplayWidth
-			if repeatCount == 0 {
-				repeatCount = 1
-			}
-			return strings.Repeat(segmentChar, repeatCount)
+			// An empty segment leaves vertically merged cells open across
+			// the separator line.
+			return fillLineSegment(jr.GetSegment(), colVisualWidth)
 		},
 		junction: func(_ int, colIdx, nextColIdx int) string {
 			jr.colIdx = colIdx
-			return jr.RenderJunction(colIdx, nextColIdx)
+			return fitLineJunction(o.config.Symbols, jr.RenderJunction(colIdx, nextColIdx))
 		},
 	})
 
@@ -245,8 +244,10 @@ func (o *Ocean) formatCellContent(content string, cellVisualWidth int, padding t
 		return tw.Empty
 	}
 
+	// The column widths count the padding as it is configured, so an empty
+	// padding takes no cell. Drawing it as a space would take that cell from
+	// the content and cut the text short.
 	parts := formatCellParts(content, cellVisualWidth, padding, align, cellFormatOptions{
-		emptyPaddingAsSpace:    true,
 		fillAlignmentWithSpace: true,
 	})
 	raw := parts.String()
@@ -300,7 +301,9 @@ func (o *Ocean) renderContentLine(ctx tw.Formatting, lineData []string) {
 				})
 			},
 			padding: func(cell tw.CellContext, hasCell bool) tw.Padding {
-				if hasCell && cell.Padding.Paddable() {
+				// A cell brings the padding its width was measured with,
+				// also when that padding is empty.
+				if hasCell {
 					return cell.Padding
 				}
 				return tw.Padding{Left: tw.Space, Right: tw.Space}

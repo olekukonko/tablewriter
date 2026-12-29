@@ -4,7 +4,6 @@ package tw
 
 import (
 	"math"
-	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -18,19 +17,42 @@ func IsIsNumericOrSpace(r rune) bool {
 	return ('0' <= r && r <= '9') || r == ' '
 }
 
-// IsNumeric checks if a string represents a valid integer or floating-point number.
+// IsNumeric checks if a string represents a valid integer or floating-point number
+// in decimal notation: an optional sign, digits with an optional decimal point,
+// and an optional exponent. Surrounding spaces are ignored. Words that strconv
+// parses as floats ("NaN", "Inf", "Infinity"), hexadecimal floats and digit
+// separators are not numbers here.
 func IsNumeric(s string) bool {
 	s = strings.TrimSpace(s)
-	if s == "" {
+	if s != "" && (s[0] == '+' || s[0] == '-') {
+		s = s[1:]
+	}
+	digits := func() int {
+		n := 0
+		for n < len(s) && s[n] >= '0' && s[n] <= '9' {
+			n++
+		}
+		s = s[n:]
+		return n
+	}
+	mantissa := digits()
+	if s != "" && s[0] == '.' {
+		s = s[1:]
+		mantissa += digits()
+	}
+	if mantissa == 0 {
 		return false
 	}
-	// Try parsing as integer first
-	if _, err := strconv.Atoi(s); err == nil {
-		return true
+	if s != "" && (s[0] == 'e' || s[0] == 'E') {
+		s = s[1:]
+		if s != "" && (s[0] == '+' || s[0] == '-') {
+			s = s[1:]
+		}
+		if digits() == 0 {
+			return false
+		}
 	}
-	// Then try parsing as float
-	_, err := strconv.ParseFloat(s, 64)
-	return err == nil
+	return s == ""
 }
 
 func MakeAlign(l int, align Align) Alignment {

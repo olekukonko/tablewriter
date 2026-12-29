@@ -125,7 +125,17 @@ func (f *Blueprint) Line(ctx tw.Formatting) {
 	}
 
 	if len(visibleColIndices) == 0 {
-		f.w.Write([]byte(leftBorder + tw.NewLine))
+		// Every column is hidden. Close the line with the right corner, as the
+		// content lines still draw both borders.
+		rightBorder := tw.Empty
+		if f.config.Borders.Right.Enabled() {
+			lastIdx := -1
+			if len(sortedKeys) > 0 {
+				lastIdx = sortedKeys[len(sortedKeys)-1]
+			}
+			rightBorder = jr.RenderRight(lastIdx)
+		}
+		f.w.Write([]byte(leftBorder + rightBorder + tw.NewLine))
 		f.logger.Debugf("Line: Rendered line with no visible columns")
 		return
 	}
@@ -320,10 +330,9 @@ func (f *Blueprint) renderLine(ctx tw.Formatting) {
 		separatorWidth:    separatorWidth,
 		newline:           tw.NewLine,
 
-		skipZeroWidthColumns:         true,
-		separatorAfterHiddenMergeEnd: true,
-		rawMissingCells:              true,
-		blankNonStartMerges:          true,
+		skipZeroWidthColumns: true,
+		rawMissingCells:      true,
+		blankNonStartMerges:  true,
 		callbacks: contentLineCallbacks{
 			resolveWidth: func(colIdx, span int, _ tw.CellContext, _ bool) int {
 				return horizontalMergeWidth(ctx.NormalizedWidths, colIdx, span, horizontalMergeWidthOptions{
