@@ -343,11 +343,16 @@ func (t *Table) deriveStreamWidths(sampling []string, config tw.CellConfig) {
 
 		// Extract the true formatted display width of the content (without padding)
 		sampleContentDisplayWidths = make([]int, t.streamNumCols)
+		escaper, escapes := t.renderer.(tw.ContentEscaper)
 		for i := 0; i < t.streamNumCols; i++ {
 			maxW := 0
 			for _, line := range processedLines {
 				if i < len(line) {
-					w := twwidth.Width(line[i])
+					content := line[i]
+					if escapes {
+						content = escaper.EscapeContent(content)
+					}
+					w := twwidth.Width(content)
 					if w > maxW {
 						maxW = w
 					}

@@ -381,6 +381,34 @@ func TestMarkdownEscapedPipesWidenColumn(t *testing.T) {
 	}
 }
 
+func TestMarkdownStreamEscapedPipesWidenColumn(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf,
+		tablewriter.WithRenderer(renderer.NewMarkdown()),
+		tablewriter.WithStreaming(tw.StreamConfig{Enable: true}),
+	)
+	if err := table.Start(); err != nil {
+		t.Fatal(err)
+	}
+	table.Header("rain|rain|rain|rain", "university town")
+	if err := table.Append("Four seasons", "Portsmouth"); err != nil {
+		t.Fatal(err)
+	}
+	if err := table.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	lines := strings.Split(strings.TrimSuffix(buf.String(), "\n"), "\n")
+	if len(lines) != 3 || !strings.Contains(lines[0], `RAIN\|RAIN\|RAIN\|RAIN`) {
+		t.Fatalf("unexpected Markdown output:\n%s", buf.String())
+	}
+	for _, line := range lines[1:] {
+		if twwidth.Width(line) != twwidth.Width(lines[0]) {
+			t.Fatalf("streamed lines have different widths:\n%s", buf.String())
+		}
+	}
+}
+
 func TestMarkdownEscapesPipes(t *testing.T) {
 	var buf bytes.Buffer
 	table := tablewriter.NewTable(&buf,
