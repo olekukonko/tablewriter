@@ -45,13 +45,14 @@ func NewCSVReader(writer io.Writer, csvReader *csv.Reader, hasHeader bool, opts 
 	t := NewTable(writer, opts...) // Logger setup happens here if WithLogger/WithDebug is passed
 
 	// encoding/csv keeps a byte order mark as the start of the first field.
-	// Only the first record of an unread reader can carry one.
-	atStart := csvReader.InputOffset() == 0
+	// Read may skip comments and blank lines before returning the first record.
 	stripBOM := func(record []string) {
-		if atStart && len(record) > 0 {
+		if len(record) == 0 || !strings.HasPrefix(record[0], utf8BOM) {
+			return
+		}
+		if line, column := csvReader.FieldPos(0); line == 1 && column == 1 {
 			record[0] = strings.TrimPrefix(record[0], utf8BOM)
 		}
-		atStart = false
 	}
 
 	// Process header row if specified

@@ -68,6 +68,8 @@ func processCSV(this js.Value, args []js.Value) interface{} {
 		Warnf:       warn,
 	})
 
+	command.WarnUnknownCellFlags(alignStr, rowAutoWrapStr, warn)
+
 	tableOpts := []tablewriter.Option{
 		tablewriter.WithDebug(false),
 		tablewriter.WithHeaderConfig(command.HeaderCellConfig(alignStr, rowAutoWrapStr)),
@@ -117,37 +119,13 @@ func processCSV(this js.Value, args []js.Value) interface{} {
 
 	js.Global().Get("console").Call("log", fmt.Sprintf("Input format: %s. Max columns detected: %d", inputResult.Format, maxCols))
 
-	if data.HasHeader && len(data.Header) > 0 {
-		table.Header(data.Header)
-	}
-
-	//Data Processing using normalized records ---
-	if table.Config().Stream.Enable { // Check the actual config of the table instance
+	if table.Config().Stream.Enable {
 		js.Global().Get("console").Call("log", "Processing in STREAMING mode with pre-normalized records.")
-		if err := table.Start(); err != nil {
-			return fmt.Sprintf("Error starting streaming table: %v", err)
-		}
-		// Header was already set if useHeader was true, using normalized header.
-		// If no header, first append will set streamNumCols based on maxCols from data.
-
-		for i, record := range data.Rows {
-			if errAppend := table.Append(record); errAppend != nil {
-				table.Close()
-				return fmt.Sprintf("Error appending stream record %d: %v", i, errAppend)
-			}
-		}
-		if err := table.Close(); err != nil {
-			return fmt.Sprintf("Error closing streaming table: %v", err)
-		}
-	} else { // Batch mode
+	} else {
 		js.Global().Get("console").Call("log", "Processing in BATCH mode with pre-normalized records.")
-		// Header was already set if useHeader was true.
-		if err := table.Bulk(data.Rows); err != nil {
-			return fmt.Sprintf("Error appending batch records: %v", err)
-		}
-		if err := table.Render(); err != nil {
-			return fmt.Sprintf("Error rendering batch table: %v", err)
-		}
+	}
+	if err := command.RenderTable(table, data); err != nil {
+		return fmt.Sprintf("Error %v", err)
 	}
 
 	return outputBuffer.String()

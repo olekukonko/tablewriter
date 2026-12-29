@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"sync"
 	"testing"
+	"time"
 )
 
 // Add this to cache_test.go
@@ -43,6 +44,39 @@ func TestCoverageGaps(t *testing.T) {
 		}
 	})
 
+}
+
+func TestDisabledCacheHitRate(t *testing.T) {
+	for _, size := range []int{0, -1} {
+		cache := NewLRU[string, int](size)
+		if got := cache.HitRate(); got != 0 {
+			t.Fatalf("size %d: got %v, want 0", size, got)
+		}
+	}
+}
+
+func TestGetOrComputePanicReleasesLock(t *testing.T) {
+	cache := NewLRU[string, int](2)
+	func() {
+		defer func() {
+			if got := recover(); got != "compute failed" {
+				t.Fatalf("got panic %v, want compute failed", got)
+			}
+		}()
+		cache.GetOrCompute("key", func() int { panic("compute failed") })
+	}()
+	done := make(chan int, 1)
+	go func() {
+		done <- cache.GetOrCompute("key", func() int { return 42 })
+	}()
+	select {
+	case got := <-done:
+		if got != 42 {
+			t.Fatalf("got %d, want 42", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("cache remained locked after the compute panic")
+	}
 }
 
 func TestLRU(t *testing.T) {
@@ -254,4 +288,21 @@ func TestLRU(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestPurgePanicReleasesLock(t *testing.T) {
+	cache := NewLRUEvict(2, func(string, int) { panic("eviction failed") })
+	cache.Add("key", 1)
+	func() {
+		defer func() {
+			if got := recover(); got != "eviction failed" {
+				t.Fatalf("unexpected panic: %v", got)
+			}
+		}()
+		cache.Purge()
+	}()
+	if !cache.mu.TryLock() {
+		t.Fatal("Purge left the cache locked")
+	}
+	cache.mu.Unlock()
 }

@@ -290,3 +290,45 @@ func TestStdoutCarriesOnlyTheTable(t *testing.T) {
 		}
 	})
 }
+
+// A mistyped -a or -wrap value falls back to the default. Say so on stderr,
+// as an unknown -renderer or -symbols value does.
+func TestUnknownAlignAndWrapAreReported(t *testing.T) {
+	binary := buildCSV2Table(t)
+
+	run := func(t *testing.T, args ...string) (string, string) {
+		t.Helper()
+		cmd := exec.Command(binary, args...)
+		cmd.Stdin = strings.NewReader("name,age\nAlice,30\n")
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
+		if err := cmd.Run(); err != nil {
+			t.Fatalf("csv2table failed: %v; stdout=%q stderr=%q", err, stdout.String(), stderr.String())
+		}
+		return stdout.String(), stderr.String()
+	}
+
+	wantTable, stderr := run(t, "-p")
+	if strings.Contains(stderr, "Unknown") {
+		t.Errorf("warning without a bad flag: %q", stderr)
+	}
+
+	stdout, stderr := run(t, "-p", "-a", "middle")
+	if !strings.Contains(stderr, "Unknown alignment 'middle'") {
+		t.Errorf("no warning for -a middle: %q", stderr)
+	}
+	if stdout != wantTable {
+		t.Errorf("table changed:\n%s\nwant:\n%s", stdout, wantTable)
+	}
+
+	_, stderr = run(t, "-p", "-wrap", "wrapp")
+	if !strings.Contains(stderr, "Unknown wrap mode 'wrapp'") {
+		t.Errorf("no warning for -wrap wrapp: %q", stderr)
+	}
+
+	_, stderr = run(t, "-p", "-a", "right", "-wrap", "break")
+	if strings.Contains(stderr, "Unknown") {
+		t.Errorf("warning for valid flags: %q", stderr)
+	}
+}
