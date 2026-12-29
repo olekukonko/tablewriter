@@ -861,3 +861,58 @@ func TestHTMLAutoHideEmptyColumns(t *testing.T) {
 		}
 	})
 }
+
+// TestHTMLCaption verifies that a caption is an escaped <caption> element inside the
+// table, and not plain text next to it.
+func TestHTMLCaption(t *testing.T) {
+	tests := []struct {
+		name     string
+		config   renderer.HTMLConfig
+		caption  tw.Caption
+		expected string
+	}{
+		{
+			name:     "default spot",
+			config:   renderer.HTMLConfig{EscapeContent: true},
+			caption:  tw.Caption{Text: "Latency <50ms & \x1b[31mup\x1b[0m"},
+			expected: `<caption style="caption-side: bottom; text-align: center;">Latency &lt;50ms &amp; up</caption>`,
+		},
+		{
+			name:     "top left, two lines",
+			config:   renderer.HTMLConfig{EscapeContent: true},
+			caption:  tw.Caption{Text: "Q1\nQ2", Spot: tw.SpotTopLeft},
+			expected: `<caption style="caption-side: top; text-align: left;">Q1<br>Q2</caption>`,
+		},
+		{
+			name:     "content not escaped",
+			caption:  tw.Caption{Text: "<b>Q1</b>", Spot: tw.SpotTopRight},
+			expected: `<caption style="caption-side: top; text-align: right;"><b>Q1</b></caption>`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			table := tablewriter.NewTable(&buf, tablewriter.WithRenderer(renderer.NewHTML(tt.config)))
+			table.Caption(tt.caption)
+			table.Header("Name")
+			table.Append("api")
+			if err := table.Render(); err != nil {
+				t.Fatal(err)
+			}
+			expected := `
+<table>
+` + tt.expected + `
+<thead>
+  <tr><th style="text-align: center;">NAME</th></tr>
+</thead>
+<tbody>
+  <tr><td style="text-align: left;">api</td></tr>
+</tbody>
+</table>
+`
+			if !visualCheck(t, "HTMLCaption", buf.String(), expected) {
+				t.Error(table.Debug())
+			}
+		})
+	}
+}

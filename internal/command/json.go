@@ -25,7 +25,7 @@ func ParseJSONTable(input string, useHeader bool) ([]string, [][]string, bool, e
 	input = strings.TrimPrefix(input, utf8BOM)
 	decoder := json.NewDecoder(strings.NewReader(input))
 	decoder.UseNumber()
-	value, err := decodeJSONValue(decoder)
+	value, err := decodeJSONValue(decoder, 0)
 	if err != nil {
 		if errors.Is(err, io.EOF) && strings.TrimSpace(input) != "" {
 			err = io.ErrUnexpectedEOF
@@ -41,7 +41,12 @@ func ParseJSONTable(input string, useHeader bool) ([]string, [][]string, bool, e
 	return jsonValueToTable(value, useHeader)
 }
 
-func decodeJSONValue(decoder *json.Decoder) (any, error) {
+// maxJSONDepth is how deeply arrays and objects may be nested, the limit
+// encoding/json applies to its own decoding. Every level is a call on the
+// stack, so input without a limit can exhaust it, which ends the process.
+const maxJSONDepth = 10000
+
+func decodeJSONValue(decoder *json.Decoder, depth int) (any, error) {
 	token, err := decoder.Token()
 	if err != nil {
 		return nil, err
@@ -49,6 +54,9 @@ func decodeJSONValue(decoder *json.Decoder) (any, error) {
 	delim, ok := token.(json.Delim)
 	if !ok {
 		return token, nil
+	}
+	if depth >= maxJSONDepth {
+		return nil, fmt.Errorf("JSON input is nested more than %d levels deep", maxJSONDepth)
 	}
 	switch delim {
 	case '{':
@@ -63,7 +71,7 @@ func decodeJSONValue(decoder *json.Decoder) (any, error) {
 			if !ok {
 				return nil, fmt.Errorf("invalid JSON object key")
 			}
-			value, err := decodeJSONValue(decoder)
+			value, err := decodeJSONValue(decoder, depth+1)
 			if err != nil {
 				return nil, err
 			}
@@ -84,7 +92,7 @@ func decodeJSONValue(decoder *json.Decoder) (any, error) {
 	case '[':
 		array := make([]any, 0)
 		for decoder.More() {
-			value, err := decodeJSONValue(decoder)
+			value, err := decodeJSONValue(decoder, depth+1)
 			if err != nil {
 				return nil, err
 			}

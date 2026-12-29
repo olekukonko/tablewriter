@@ -2,15 +2,33 @@ package tests
 
 import (
 	"bytes"
+	"errors"
 	"io"
+	"net"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/olekukonko/tablewriter"
 	"github.com/olekukonko/tablewriter/pkg/twwidth"
 	"github.com/olekukonko/tablewriter/renderer"
 	"github.com/olekukonko/tablewriter/tw"
 )
+
+type columnName string
+
+type sliceRowRecord []string
+
+type sliceRowLevel int
+
+func (l sliceRowLevel) String() string {
+	return [...]string{"low", "high"}[l]
+}
+
+// sliceRowTags is a slice that knows how to print itself, so it stays one cell.
+type sliceRowTags []string
+
+func (s sliceRowTags) String() string { return strings.Join(s, "+") }
 
 // A simple ByteCounter to demonstrate a custom counter implementation.
 type ByteCounter struct {
@@ -24,6 +42,26 @@ func (bc *ByteCounter) Total() int {
 func (bc *ByteCounter) Write(p []byte) (n int, err error) {
 	bc.count += len(p)
 	return len(p), nil
+}
+
+type total struct{ cents int }
+
+func (v total) String() string { return "$" + string(rune('0'+v.cents/100)) }
+
+// cellsOf returns the trimmed cells of each content line of a rendered table.
+func cellsOf(out string) [][]string {
+	var rows [][]string
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		if !strings.HasPrefix(line, "│") {
+			continue
+		}
+		parts := strings.Split(strings.Trim(line, "│"), "│")
+		for i := range parts {
+			parts[i] = strings.TrimSpace(parts[i])
+		}
+		rows = append(rows, parts)
+	}
+	return rows
 }
 
 // Helper to check if a specific line content in the table retains whitespace/tab indentation
@@ -43,11 +81,78 @@ func containsIndentedLine(tableOutput, contentFragment string) bool {
 	return true // visualCheck in other tests covers the structure
 }
 
+func sameCells(a, b [][]string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if strings.Join(a[i], "\x00") != strings.Join(b[i], "\x00") || len(a[i]) != len(b[i]) {
+			return false
+		}
+	}
+	return true
+}
+
 func testWithTabWidth(t *testing.T, width int, fn func()) {
 	old := twwidth.TabWidth()
 	twwidth.SetTabWidth(width)
 	defer twwidth.SetTabWidth(old)
 	fn()
+}
+
+// A row is one cell per element for every slice or array, not only for the
+// element types that are listed by name.
+func TestAppendExpandsAnySliceRow(t *testing.T) {
+	one := 1
+	cases := []struct {
+		name string
+		row  any
+		want []string
+	}{
+		{"named string slice", sliceRowRecord{"a", "b"}, []string{"a", "b"}},
+		{"array", [2]string{"a", "b"}, []string{"a", "b"}},
+		{"array of ints", [3]int{1, 2, 3}, []string{"1", "2", "3"}},
+		{"durations", []time.Duration{time.Second, 2 * time.Minute}, []string{"1s", "2m0s"}},
+		{"stringer elements", []sliceRowLevel{0, 1}, []string{"low", "high"}},
+		{"errors", []error{errors.New("x"), nil}, []string{"x", ""}},
+		{"pointers", []*int{&one, nil}, []string{"1", ""}},
+		{"nested slices stay cells", [][]string{{"a", "b"}, {"c"}}, []string{"[a b]", "[c]"}},
+		{"a slice that is a Stringer stays one cell", sliceRowTags{"a", "b"}, []string{"a+b"}},
+		{"net.IP stays one cell", net.IPv4(10, 0, 0, 1), []string{"10.0.0.1"}},
+		{"plain strings", []string{"a", "b"}, []string{"a", "b"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, stream := range []bool{false, true} {
+				var buf bytes.Buffer
+				opts := []tablewriter.Option{}
+				if stream {
+					opts = append(opts, tablewriter.WithStreaming(tw.StreamConfig{Enable: true}))
+				}
+				table := tablewriter.NewTable(&buf, opts...)
+				if stream {
+					if err := table.Start(); err != nil {
+						t.Fatalf("Start: %v", err)
+					}
+				}
+				if err := table.Append(tc.row); err != nil {
+					t.Fatalf("Append: %v", err)
+				}
+				var err error
+				if stream {
+					err = table.Close()
+				} else {
+					err = table.Render()
+				}
+				if err != nil {
+					t.Fatalf("render: %v", err)
+				}
+				if got := cellsOf(buf.String()); !sameCells(got, [][]string{tc.want}) {
+					t.Errorf("stream=%v: cells = %q, want %q\n%s", stream, got, tc.want, buf.String())
+				}
+			}
+		})
+	}
 }
 
 func TestBatchGlobalWidthScaling(t *testing.T) {
@@ -183,6 +288,24 @@ func TestBatchWidthsWithHorizontalMerge(t *testing.T) {
 	}
 }
 
+func TestBulkExpandsNamedSliceRows(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf)
+	if err := table.Bulk([]sliceRowRecord{{"a", "b"}, {"c", "d"}}); err != nil {
+		t.Fatalf("Bulk: %v", err)
+	}
+	if err := table.Bulk([][2]int{{1, 2}}); err != nil {
+		t.Fatalf("Bulk: %v", err)
+	}
+	if err := table.Render(); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	want := [][]string{{"a", "b"}, {"c", "d"}, {"1", "2"}}
+	if got := cellsOf(buf.String()); !sameCells(got, want) {
+		t.Errorf("cells = %q, want %q\n%s", got, want, buf.String())
+	}
+}
+
 // TestCodeIndentation replicates the logic from the reported bug.go
 // ensuring that with TrimTab off, code blocks preserve their tab structure.
 func TestCodeIndentation(t *testing.T) {
@@ -270,6 +393,56 @@ func TestCompatMode(t *testing.T) {
 	}
 }
 
+// A column that exists is configured as before.
+func TestConfigBuilderForColumn(t *testing.T) {
+	cfg := tablewriter.NewConfigBuilder().
+		ForColumn(1).WithAlignment(tw.AlignRight).WithMaxWidth(7).Build().
+		Build()
+
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf, tablewriter.WithConfig(cfg))
+	table.Header("Name", "Note")
+	table.Append("Alice", "one two three")
+	if err := table.Render(); err != nil {
+		t.Fatal(err)
+	}
+	visualCheck(t, "column 1", buf.String(), `
+┌───────┬───────┐
+│ NAME  │  NOTE │
+├───────┼───────┤
+│ Alice │   one │
+│       │   two │
+│       │ three │
+└───────┴───────┘
+`)
+}
+
+// ForColumn took any index. WithAlignment then indexed the per-column slices
+// with it, so a negative column, such as the -1 of a failed lookup, panicked,
+// and WithMaxWidth stored a width for a column that does not exist.
+func TestConfigBuilderForColumnIgnoresNegativeColumn(t *testing.T) {
+	var cfg tablewriter.Config
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				t.Fatalf("ForColumn(-1) panicked: %v", r)
+			}
+		}()
+		cfg = tablewriter.NewConfigBuilder().
+			ForColumn(-1).WithAlignment(tw.AlignRight).WithMaxWidth(5).Build().
+			Build()
+	}()
+
+	for name, section := range map[string]tw.CellConfig{"header": cfg.Header, "row": cfg.Row, "footer": cfg.Footer} {
+		if len(section.Alignment.PerColumn) != 0 {
+			t.Errorf("%s: per-column alignment = %q, want none", name, section.Alignment.PerColumn)
+		}
+		if section.ColMaxWidths.PerColumn.Len() != 0 {
+			t.Errorf("%s: per-column max widths = %v, want none", name, section.ColMaxWidths.PerColumn)
+		}
+	}
+}
+
 func TestConfigMergeKeepsEarlierOptions(t *testing.T) {
 	var buf bytes.Buffer
 	table := tablewriter.NewTable(&buf,
@@ -328,6 +501,95 @@ func TestGlobalWidthDoesNotPrematurelyWrapFittingContent(t *testing.T) {
 	if !strings.Contains(constrained, "012345678901234567890") {
 		t.Fatalf("long cell was split/truncated:\n%s", constrained)
 	}
+}
+
+// Text and values that format themselves are one cell, as before.
+func TestHeaderFooterKeepSingleValues(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf)
+	table.Header([]byte("name"))
+	table.Append("pen")
+	table.Footer(total{cents: 300})
+	if err := table.Render(); err != nil {
+		t.Fatal(err)
+	}
+	visualCheck(t, "single values", buf.String(), `
+┌──────┐
+│ NAME │
+├──────┤
+│ pen  │
+├──────┤
+│   $3 │
+└──────┘
+`)
+}
+
+func TestHeaderFooterUnpackArrays(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf)
+	table.Header([2]string{"item", "price"})
+	table.Append([]any{"pen", 1.5})
+	table.Footer([2]float64{1.5, 2})
+	if err := table.Render(); err != nil {
+		t.Fatal(err)
+	}
+	visualCheck(t, "arrays", buf.String(), `
+┌──────┬───────┐
+│ ITEM │ PRICE │
+├──────┼───────┤
+│ pen  │ 1.5   │
+├──────┼───────┤
+│  1.5 │     2 │
+└──────┴───────┘
+`)
+}
+
+// Header and Footer only unpacked []string and []any. Any other slice, such as
+// the []int or []float64 a totals row is built from, became one cell holding
+// "[10 20]", although Append reads the same value as one cell per element.
+func TestHeaderFooterUnpackTypedSlices(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf)
+	table.Header([]columnName{"item", "qty"})
+	table.Append([]any{"pen", 2})
+	table.Append([]int{7, 8})
+	table.Footer([]int{10, 20})
+	if err := table.Render(); err != nil {
+		t.Fatal(err)
+	}
+	visualCheck(t, "typed slices", buf.String(), `
+┌──────┬─────┐
+│ ITEM │ QTY │
+├──────┼─────┤
+│ pen  │ 2   │
+│ 7    │ 8   │
+├──────┼─────┤
+│   10 │  20 │
+└──────┴─────┘
+`)
+}
+
+func TestHeaderFooterUnpackTypedSlicesStreaming(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf, tablewriter.WithStreaming(tw.StreamConfig{Enable: true}))
+	if err := table.Start(); err != nil {
+		t.Fatal(err)
+	}
+	table.Header([]columnName{"item", "qty"})
+	table.Append([]any{"pen", 2})
+	table.Footer([]int{10, 20})
+	if err := table.Close(); err != nil {
+		t.Fatal(err)
+	}
+	visualCheck(t, "streaming", buf.String(), `
+┌────────┬────────┐
+│  ITEM  │  QTY   │
+├────────┼────────┤
+│ pen    │ 2      │
+├────────┼────────┤
+│     10 │     20 │
+└────────┴────────┘
+`)
 }
 
 // TestLinesCounter verifies the functionality of the WithLineCounter and WithCounters options.
@@ -480,6 +742,61 @@ func TestLinesCounterTracksCaptionOutput(t *testing.T) {
 	}
 }
 
+// When the headers cannot wrap and do not fit the limit, their widths are
+// scaled down and rounded. The rounding difference was then taken from the
+// columns in index order, and a column that was already one cell wide was
+// skipped without trying another, so the table stayed wider than MaxWidth.
+func TestMaxWidthHoldsWhenScaledHeaderWidthsRoundUp(t *testing.T) {
+	tests := []struct {
+		name     string
+		maxWidth int
+		header   []string
+		row      []string
+	}{
+		{"narrow columns first", 11, []string{"A", "B", "Description of the item"}, []string{"1", "2", "tea"}},
+		{"narrow columns last", 11, []string{"Description of the item", "A", "B"}, []string{"tea", "1", "2"}},
+		{"narrow column in the middle", 12, []string{"Description", "A", "Another long header"}, []string{"tea", "1", "x"}},
+		{"four columns", 14, []string{"A", "B", "C", "Description of the item"}, []string{"1", "2", "3", "tea"}},
+		{"header only", 11, []string{"A", "B", "Description of the item"}, nil},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			table := tablewriter.NewTable(&buf, tablewriter.WithMaxWidth(tc.maxWidth))
+			table.Header(tc.header)
+			if tc.row != nil {
+				if err := table.Append(tc.row); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := table.Render(); err != nil {
+				t.Fatal(err)
+			}
+			for _, line := range strings.Split(strings.TrimRight(buf.String(), "\n"), "\n") {
+				if w := twwidth.Width(line); w != tc.maxWidth {
+					t.Fatalf("line %q is %d wide, want %d\n%s", line, w, tc.maxWidth, buf.String())
+				}
+			}
+		})
+	}
+}
+
+// The rounding difference can also be positive. It still goes to the columns,
+// so the table uses the whole limit.
+func TestMaxWidthScaledHeaderWidthsRoundDown(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf, tablewriter.WithMaxWidth(16))
+	table.Header("Quantity", "Description", "Unit price")
+	if err := table.Render(); err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(strings.TrimRight(buf.String(), "\n"), "\n") {
+		if w := twwidth.Width(line); w != 16 {
+			t.Fatalf("line %q is %d wide, want 16\n%s", line, w, buf.String())
+		}
+	}
+}
+
 func TestRendererCompatibilityOptionsApply(t *testing.T) {
 	t.Run("WithBorders", func(t *testing.T) {
 		var buf bytes.Buffer
@@ -529,6 +846,127 @@ func TestRendererCompatibilityOptionsApply(t *testing.T) {
 	})
 }
 
+func TestRerenderAfterNarrowerPadding(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf, tablewriter.WithPadding(tw.Padding{Left: "    ", Right: "    "}))
+	if err := table.Append("1", "2"); err != nil {
+		t.Fatalf("Append: %v", err)
+	}
+	if err := table.Render(); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	expected := `
+┌─────────┬─────────┐
+│    1    │    2    │
+└─────────┴─────────┘
+`
+	if !visualCheck(t, "wide padding", buf.String(), expected) {
+		t.Error(buf.String())
+	}
+
+	buf.Reset()
+	table.Options(tablewriter.WithPadding(tw.Padding{Left: " ", Right: " "}))
+	if err := table.Render(); err != nil {
+		t.Fatalf("second Render: %v", err)
+	}
+	expected = `
+┌───┬───┐
+│ 1 │ 2 │
+└───┴───┘
+`
+	if !visualCheck(t, "narrow padding", buf.String(), expected) {
+		t.Error(buf.String())
+	}
+}
+
+// A table can be rendered more than once. Each render measures the content
+// it is given, not the content of the render before it.
+
+func TestRerenderAfterShorterHeaderAndFooter(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf)
+	table.Header("a very long header name", "b")
+	if err := table.Append("1", "2"); err != nil {
+		t.Fatalf("Append: %v", err)
+	}
+	table.Footer("a long footer text", "f")
+	if err := table.Render(); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	expected := `
+┌─────────────────────────┬───┐
+│ A VERY LONG HEADER NAME │ B │
+├─────────────────────────┼───┤
+│ 1                       │ 2 │
+├─────────────────────────┼───┤
+│      a long footer text │ f │
+└─────────────────────────┴───┘
+`
+	if !visualCheck(t, "first render", buf.String(), expected) {
+		t.Error(buf.String())
+	}
+
+	buf.Reset()
+	table.Header("h", "b")
+	table.Footer("f", "f")
+	if err := table.Render(); err != nil {
+		t.Fatalf("second Render: %v", err)
+	}
+	expected = `
+┌───┬───┐
+│ H │ B │
+├───┼───┤
+│ 1 │ 2 │
+├───┼───┤
+│ f │ f │
+└───┴───┘
+`
+	if !visualCheck(t, "second render", buf.String(), expected) {
+		t.Error(buf.String())
+	}
+}
+
+// Rendering an unchanged table twice, and adding rows in between, still works.
+func TestRerenderUnchangedAndGrown(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf)
+	table.Header("name", "n")
+	if err := table.Append("al", "1"); err != nil {
+		t.Fatalf("Append: %v", err)
+	}
+	if err := table.Render(); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	first := buf.String()
+
+	buf.Reset()
+	if err := table.Render(); err != nil {
+		t.Fatalf("second Render: %v", err)
+	}
+	if buf.String() != first {
+		t.Errorf("unchanged table rendered differently:\n%s\nwant:\n%s", buf.String(), first)
+	}
+
+	buf.Reset()
+	if err := table.Append("a longer name", "2"); err != nil {
+		t.Fatalf("Append: %v", err)
+	}
+	if err := table.Render(); err != nil {
+		t.Fatalf("third Render: %v", err)
+	}
+	expected := `
+┌───────────────┬───┐
+│     NAME      │ N │
+├───────────────┼───┤
+│ al            │ 1 │
+│ a longer name │ 2 │
+└───────────────┴───┘
+`
+	if !visualCheck(t, "grown", buf.String(), expected) {
+		t.Error(buf.String())
+	}
+}
+
 func TestSectionCallbacksRunInBatchAndStreaming(t *testing.T) {
 	for _, streaming := range []bool{false, true} {
 		name := "batch"
@@ -575,6 +1013,24 @@ func TestSectionCallbacksRunInBatchAndStreaming(t *testing.T) {
 					headerGlobal, rowGlobal, rowColumn, footerGlobal)
 			}
 		})
+	}
+}
+
+// A table-wide stringer for a slice type still decides what its cells are.
+func TestSliceRowStringerTakesPrecedence(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf, tablewriter.WithStringer(func(r sliceRowRecord) []string {
+		return []string{strings.Join(r, "-")}
+	}))
+	if err := table.Append(sliceRowRecord{"a", "b"}); err != nil {
+		t.Fatalf("Append: %v", err)
+	}
+	if err := table.Render(); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	want := [][]string{{"a-b"}}
+	if got := cellsOf(buf.String()); !sameCells(got, want) {
+		t.Errorf("cells = %q, want %q\n%s", got, want, buf.String())
 	}
 }
 
@@ -805,6 +1261,75 @@ func TestWidthOptionsDoNotMutateCallerMaps(t *testing.T) {
 	if _, ok := table.Config().Widths.PerColumn.OK(1); ok {
 		t.Fatal("WithWidths kept a negative width")
 	}
+}
+
+// WithBehavior used to replace the whole Behavior, so setting one field
+// switched off the default trimming and dropped the default struct tags.
+func TestWithBehaviorKeepsUnsetDefaults(t *testing.T) {
+	t.Run("trimming", func(t *testing.T) {
+		var buf bytes.Buffer
+		table := tablewriter.NewTable(&buf,
+			tablewriter.WithBehavior(tw.Behavior{AutoHide: tw.On}))
+		table.Header("Name", "Empty")
+		table.Append("  alice  ", "")
+		table.Append("\nbob\n", "")
+		table.Render()
+
+		expected := `
+	┌───────┐
+	│ NAME  │
+	├───────┤
+	│ alice │
+	│ bob   │
+	└───────┘
+`
+		if !visualCheck(t, "WithBehaviorTrimming", buf.String(), expected) {
+			t.Error(table.Debug())
+		}
+	})
+
+	t.Run("struct tags", func(t *testing.T) {
+		type user struct {
+			Name   string `json:"full_name"`
+			Secret string `json:"-"`
+		}
+		var buf bytes.Buffer
+		table := tablewriter.NewTable(&buf,
+			tablewriter.WithBehavior(tw.Behavior{Structs: tw.Struct{AutoHeader: tw.On}}))
+		table.Bulk([]user{{Name: "alice", Secret: "x"}})
+		table.Render()
+
+		expected := `
+	┌───────────┐
+	│ FULL NAME │
+	├───────────┤
+	│ alice     │
+	└───────────┘
+`
+		if !visualCheck(t, "WithBehaviorStructTags", buf.String(), expected) {
+			t.Error(table.Debug())
+		}
+	})
+
+	t.Run("explicit off", func(t *testing.T) {
+		var buf bytes.Buffer
+		table := tablewriter.NewTable(&buf,
+			tablewriter.WithBehavior(tw.Behavior{TrimSpace: tw.Off}))
+		table.Header("Name")
+		table.Append("  a  ")
+		table.Render()
+
+		expected := `
+	┌───────┐
+	│ NAME  │
+	├───────┤
+	│   a   │
+	└───────┘
+`
+		if !visualCheck(t, "WithBehaviorExplicitOff", buf.String(), expected) {
+			t.Error(table.Debug())
+		}
+	})
 }
 
 func TestWrapBreakGlobalWidthKeepsContent(t *testing.T) {
