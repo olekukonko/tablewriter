@@ -413,18 +413,10 @@ func (t *Table) Options(opts ...Option) *Table {
 	t.renderer.Logger(t.logger)
 
 	// loop through options
-	own := t.logger
 	for _, opt := range opts {
 		if opt != nil {
 			opt(t)
 		}
-	}
-
-	// A logger given with WithLogger belongs to the caller. The table switches
-	// its logger on and off, here and on every later call, so it keeps a copy
-	// that writes to the same handler instead of changing the caller's.
-	if t.logger != nil && t.logger != own {
-		t.logger = t.logger.Clone()
 	}
 
 	// force debugging mode if set

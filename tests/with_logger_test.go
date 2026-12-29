@@ -9,6 +9,8 @@ import (
 	"github.com/olekukonko/ll"
 	"github.com/olekukonko/ll/lh"
 	"github.com/olekukonko/tablewriter"
+	"github.com/olekukonko/tablewriter/renderer"
+	"github.com/olekukonko/tablewriter/tw"
 )
 
 // The table disables and suspends its logger unless debugging is on. It did so
@@ -39,13 +41,25 @@ func TestWithLoggerLeavesCallersLoggerEnabled(t *testing.T) {
 	}
 }
 
-// Without debugging the table itself stays quiet on the caller's handler.
+// Without debugging the table itself stays quiet on the caller's handler, from
+// WithLogger itself and the options after it to the last rendered line.
 func TestWithLoggerTableIsQuietWithoutDebug(t *testing.T) {
 	var logs bytes.Buffer
 	app := ll.New("app", ll.WithHandler(lh.NewTextHandler(&logs))).Enable()
 
-	table := tablewriter.NewTable(io.Discard, tablewriter.WithLogger(app))
-	logs.Reset()
+	table := tablewriter.NewTable(io.Discard,
+		tablewriter.WithLogger(app),
+		tablewriter.WithMaxWidth(80),
+		tablewriter.WithRenderer(renderer.NewBlueprint()),
+		tablewriter.WithRendition(tw.Rendition{Borders: tw.BorderNone}),
+	)
+	if logs.Len() != 0 {
+		t.Errorf("table logged during construction:\n%s", logs.String())
+	}
+	table.Options(tablewriter.WithLogger(app), tablewriter.WithHeaderAlignment(tw.AlignLeft))
+	if logs.Len() != 0 {
+		t.Errorf("table logged in a later Options call:\n%s", logs.String())
+	}
 	table.Header("x", "y")
 	table.Append("a", "b")
 	if err := table.Render(); err != nil {
