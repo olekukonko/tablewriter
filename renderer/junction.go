@@ -65,8 +65,8 @@ func (jr *Junction) RenderJunction(leftColIdx, rightColIdx int) string {
 	mergeNextL := jr.getMergeState(jr.ctx.Row.Next, leftColIdx)
 	mergeNextR := jr.getMergeState(jr.ctx.Row.Next, rightColIdx)
 
-	isSpannedCurrent := mergeCurrentL.Horizontal.Present && !mergeCurrentL.Horizontal.End
-	isSpannedNext := mergeNextL.Horizontal.Present && !mergeNextL.Horizontal.End
+	isSpannedCurrent := jr.isMergedAcross(jr.ctx.Row.Current, leftColIdx, rightColIdx)
+	isSpannedNext := jr.isMergedAcross(jr.ctx.Row.Next, leftColIdx, rightColIdx)
 
 	vPassThruLStrict := isMergePassThrough(mergeCurrentL, mergeNextL)
 	vPassThruRStrict := isMergePassThrough(mergeCurrentR, mergeNextR)
@@ -229,6 +229,19 @@ func (jr *Junction) getMergeState(row map[int]tw.CellContext, colIdx int) tw.Mer
 		return tw.MergeState{}
 	}
 	return row[colIdx].Merge
+}
+
+// isMergedAcross reports whether a horizontal merge covers the boundary between
+// two neighboring visible columns. Hidden columns may lie between them, so one
+// merge can end and another one start in between.
+func (jr *Junction) isMergedAcross(row map[int]tw.CellContext, leftColIdx, rightColIdx int) bool {
+	for col := leftColIdx + 1; col <= rightColIdx; col++ {
+		merge := jr.getMergeState(row, col).Horizontal
+		if !merge.Present || merge.Start {
+			return false
+		}
+	}
+	return leftColIdx < rightColIdx
 }
 
 // isMergePassThrough reports whether either vertical or hierarchical merging

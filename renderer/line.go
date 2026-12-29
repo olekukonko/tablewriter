@@ -45,11 +45,10 @@ type contentLineOptions struct {
 	separatorWidth    int
 	newline           string
 
-	skipZeroWidthColumns         bool
-	separatorAfterHiddenMergeEnd bool
-	rawMissingCells              bool
-	blankNonStartMerges          bool
-	mergeWidthEveryPosition      bool
+	skipZeroWidthColumns    bool
+	rawMissingCells         bool
+	blankNonStartMerges     bool
+	mergeWidthEveryPosition bool
 
 	callbacks contentLineCallbacks
 }
@@ -106,24 +105,26 @@ func renderContentLine(w io.Writer, opts contentLineOptions) {
 		cellCtx, hasCtx := ctx.Row.Current[colIdx]
 		isHMergeStart := hasCtx && cellCtx.Merge.Horizontal.Present && cellCtx.Merge.Horizontal.Start
 		visualWidth := opts.widths.Get(colIdx)
+		span := 1
+		if isHMergeStart {
+			span = max(cellCtx.Merge.Horizontal.Span, 1)
+			if (opts.mergeWidthEveryPosition || ctx.Row.Position == tw.Row) && opts.callbacks.resolveWidth != nil {
+				visualWidth = opts.callbacks.resolveWidth(colIdx, span, cellCtx, hasCtx)
+			}
+		}
 
-		if opts.skipZeroWidthColumns && visualWidth == 0 && !isHMergeStart {
+		// A merged cell has no width when every column it covers is hidden. The
+		// columns after its start have none either and are skipped in turn.
+		if opts.skipZeroWidthColumns && visualWidth == 0 {
 			if logger != nil {
-				logger.Debugf("%s: Skipping col %d (zero width, not HMerge start)", logPrefix, colIdx)
+				logger.Debugf("%s: Skipping col %d (zero width)", logPrefix, colIdx)
 			}
 			i++
 			continue
 		}
 
-		prevIsHMergeEnd := false
-		if opts.separatorAfterHiddenMergeEnd && colIdx > 0 {
-			if prevCtx, ok := ctx.Row.Current[colIdx-1]; ok &&
-				prevCtx.Merge.Horizontal.Present && prevCtx.Merge.Horizontal.End {
-				prevIsHMergeEnd = true
-			}
-		}
 		shouldAddSeparator := opts.separatorsEnabled &&
-			(hasVisibleCell || prevIsHMergeEnd) &&
+			hasVisibleCell &&
 			(!hasCtx || !cellCtx.Merge.Horizontal.Present || cellCtx.Merge.Horizontal.Start)
 		if shouldAddSeparator {
 			output.WriteString(opts.separator)
@@ -138,24 +139,6 @@ func renderContentLine(w io.Writer, opts contentLineOptions) {
 		}
 		hasVisibleCell = true
 
-		span := 1
-		if isHMergeStart {
-			span = cellCtx.Merge.Horizontal.Span
-			if span <= 0 {
-				span = 1
-			}
-			if opts.mergeWidthEveryPosition || ctx.Row.Position == tw.Row {
-				if opts.callbacks.resolveWidth != nil {
-					visualWidth = opts.callbacks.resolveWidth(colIdx, span, cellCtx, hasCtx)
-				} else {
-					visualWidth = opts.widths.Get(colIdx)
-				}
-			} else {
-				visualWidth = opts.widths.Get(colIdx)
-			}
-		} else {
-			visualWidth = opts.widths.Get(colIdx)
-		}
 		if visualWidth < 0 {
 			visualWidth = 0
 		}
@@ -273,4 +256,40 @@ func renderHorizontalLine(spec horizontalLineSpec) string {
 	line.WriteString(spec.suffix)
 	line.WriteString(spec.newline)
 	return line.String()
+}
+
+// fillLineSegment draws the part of a horizontal line that spans one column:
+// the row symbol repeated to exactly width cells. A symbol wider than one cell,
+// or made of several characters, is cut where it does not fit and the rest is
+// padded, so the line is as wide as the rows. An empty symbol draws spaces.
+func fillLineSegment(symbol string, width int) string {
+	if width <= 0 {
+		return tw.Empty
+	}
+	if symbol == tw.Empty {
+		return strings.Repeat(tw.Space, width)
+	}
+	symbolWidth := twwidth.Width(symbol)
+	if symbolWidth <= 0 {
+		symbolWidth = 1
+	}
+	segment := strings.Repeat(symbol, max(width/symbolWidth, 1))
+	if twwidth.Width(segment) > width {
+		segment = twwidth.Truncate(segment, width)
+	}
+	return tw.PadRight(segment, tw.Space, width)
+}
+
+// fitLineJunction returns a junction as wide as the column symbol the rows
+// draw in the same place: the junction itself when it fits, else the center
+// symbol, else the column symbol.
+func fitLineJunction(symbols tw.Symbols, junction string) string {
+	columnWidth := twwidth.Width(symbols.Column())
+	if twwidth.Width(junction) == columnWidth {
+		return junction
+	}
+	if center := symbols.Center(); twwidth.Width(center) == columnWidth {
+		return center
+	}
+	return symbols.Column()
 }
