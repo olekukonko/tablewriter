@@ -2,6 +2,7 @@ package tests
 
 import (
 	"bytes"
+	"reflect"
 	"testing"
 
 	"github.com/olekukonko/tablewriter"
@@ -111,4 +112,70 @@ func TestSectionConfigOptionKeepsSettings(t *testing.T) {
 │>three │   │
 └───────┴───┘
 `)
+}
+
+// Every slice and map of a section config is copied, so a field added to
+// tw.CellConfig later cannot be left out of the copy unnoticed.
+func TestSectionConfigOptionsCopyEveryField(t *testing.T) {
+	var given tw.CellConfig
+	paths := fillReferences(reflect.ValueOf(&given).Elem(), "CellConfig")
+	if len(paths) == 0 {
+		t.Fatal("no slice or map found in tw.CellConfig")
+	}
+
+	cfg := tablewriter.NewTable(&bytes.Buffer{},
+		tablewriter.WithHeaderConfig(given),
+		tablewriter.WithRowConfig(given),
+		tablewriter.WithFooterConfig(given),
+	).Config()
+
+	want := references(reflect.ValueOf(given), "CellConfig")
+	for section, stored := range map[string]tw.CellConfig{"header": cfg.Header, "row": cfg.Row, "footer": cfg.Footer} {
+		got := references(reflect.ValueOf(stored), "CellConfig")
+		for _, path := range paths {
+			if got[path] == 0 {
+				t.Errorf("%s: %s was dropped", section, path)
+			} else if got[path] == want[path] {
+				t.Errorf("%s: %s is shared with the caller", section, path)
+			}
+		}
+	}
+}
+
+// fillReferences gives every slice and map field in v one element and returns
+// their paths.
+func fillReferences(v reflect.Value, path string) []string {
+	switch v.Kind() {
+	case reflect.Struct:
+		var paths []string
+		for i := 0; i < v.NumField(); i++ {
+			paths = append(paths, fillReferences(v.Field(i), path+"."+v.Type().Field(i).Name)...)
+		}
+		return paths
+	case reflect.Slice:
+		v.Set(reflect.MakeSlice(v.Type(), 1, 1))
+		return []string{path}
+	case reflect.Map:
+		v.Set(reflect.MakeMap(v.Type()))
+		v.SetMapIndex(reflect.Zero(v.Type().Key()), reflect.Zero(v.Type().Elem()))
+		return []string{path}
+	default:
+		return nil
+	}
+}
+
+// references maps the path of every slice and map field in v to its address.
+func references(v reflect.Value, path string) map[string]uintptr {
+	found := map[string]uintptr{}
+	switch v.Kind() {
+	case reflect.Struct:
+		for i := 0; i < v.NumField(); i++ {
+			for p, address := range references(v.Field(i), path+"."+v.Type().Field(i).Name) {
+				found[p] = address
+			}
+		}
+	case reflect.Slice, reflect.Map:
+		found[path] = v.Pointer()
+	}
+	return found
 }
