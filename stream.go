@@ -1069,7 +1069,7 @@ func (t *Table) streamRenderHeader(headers []string) error {
 
 	t.streamRenderHeaderTopBorder(processedHeaderLines, headerMerges)
 
-	t.streamRenderHeaderPadding(t.config.Header.Padding.Global.Top, tw.LocationFirst, headerMerges, headerWidths)
+	t.streamRenderHeaderPadding(t.config.Header.Padding.Global.Top, tw.LocationFirst, processedHeaderLines[:min(1, len(processedHeaderLines))], headerMerges, headerWidths)
 
 	totalHeaderLines := len(processedHeaderLines)
 	for i := 0; i < totalHeaderLines; i++ {
@@ -1094,7 +1094,7 @@ func (t *Table) streamRenderHeader(headers []string) error {
 		t.recordStreamLine(resp, tw.Header)
 	}
 
-	t.streamRenderHeaderPadding(t.config.Header.Padding.Global.Bottom, tw.LocationEnd, headerMerges, headerWidths)
+	t.streamRenderHeaderPadding(t.config.Header.Padding.Global.Bottom, tw.LocationEnd, nil, headerMerges, headerWidths)
 
 	if cfg.Settings.Lines.ShowHeaderLine.Enabled() && (t.firstRowRendered || len(t.streamFooterLines) > 0) {
 		t.logger.Debug("streamRenderHeader: Rendering header separator line.")
@@ -1123,12 +1123,14 @@ func (t *Table) streamRenderHeader(headers []string) error {
 	return nil
 }
 
-func (t *Table) streamRenderHeaderPadding(padChar string, location tw.Location, headerMerges map[int]tw.MergeState, headerWidths tw.Mapper[int, int]) {
+func (t *Table) streamRenderHeaderPadding(padChar string, location tw.Location, nextLines [][]string, headerMerges map[int]tw.MergeState, headerWidths tw.Mapper[int, int]) {
 	if padChar == tw.Empty {
 		return
 	}
 	paddingLine := t.buildPaddingLineContents(padChar, headerWidths, t.streamNumCols, headerMerges)
-	resp := t.streamBuildCellContexts(tw.Header, 0, 0, [][]string{paddingLine}, headerMerges, t.config.Header)
+	// nextLines gives the top padding line its next-line context.
+	block := append([][]string{paddingLine}, nextLines...)
+	resp := t.streamBuildCellContexts(tw.Header, 0, 0, block, headerMerges, t.config.Header)
 	resp.location = location
 	t.logger.Debug("streamRenderHeader: Rendering header padding line: %v (loc: %v)", resp.cellsContent, resp.location)
 	t.renderer.Header([][]string{resp.cellsContent}, tw.Formatting{
