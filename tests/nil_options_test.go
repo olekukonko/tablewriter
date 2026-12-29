@@ -49,6 +49,24 @@ func TestNilRendererLoggerConfigure(t *testing.T) {
 `)
 	})
 
+	t.Run("WithRenderer with a typed nil in NewTable", func(t *testing.T) {
+		var r *renderer.Blueprint
+		var buf bytes.Buffer
+		renderNilOptionTable(t, tablewriter.NewTable(&buf, tablewriter.WithRenderer(r)), &buf, nilOptionsExpected)
+	})
+
+	t.Run("WithRenderer with a typed nil keeps the renderer already set", func(t *testing.T) {
+		var r *renderer.Blueprint
+		var buf bytes.Buffer
+		table := tablewriter.NewTable(&buf, tablewriter.WithRenderer(renderer.NewMarkdown()))
+		table.Options(tablewriter.WithRenderer(r))
+		renderNilOptionTable(t, table, &buf, `
+| A | B |
+|:--|:--|
+| 1 | 2 |
+`)
+	})
+
 	t.Run("WithLogger(nil) in NewTable", func(t *testing.T) {
 		var buf bytes.Buffer
 		renderNilOptionTable(t, tablewriter.NewTable(&buf, tablewriter.WithLogger(nil)), &buf, nilOptionsExpected)

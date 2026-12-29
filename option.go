@@ -417,11 +417,12 @@ func WithPadding(padding tw.Padding) Option {
 }
 
 // WithRenderer sets a custom renderer for the table and attaches the logger if present.
-// A nil renderer is ignored and the table keeps the renderer it has.
+// A nil renderer, a nil pointer to a renderer type included, is ignored and
+// the table keeps the renderer it has.
 // Logs the change if debugging is enabled.
 func WithRenderer(f tw.Renderer) Option {
 	return func(target *Table) {
-		if f == nil {
+		if isNilRenderer(f) {
 			return
 		}
 		target.renderer = f
