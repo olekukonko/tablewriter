@@ -247,10 +247,12 @@ func (t *Table) Config() Config {
 }
 
 // Configure updates the table's configuration using a provided function.
-// Parameter fn is a function that modifies the Config struct.
+// Parameter fn is a function that modifies the Config struct; a nil fn changes nothing.
 // Returns the Table instance for method chaining.
 func (t *Table) Configure(fn func(cfg *Config)) *Table {
-	fn(&t.config) // Let the user modify the config directly
+	if fn != nil {
+		fn(&t.config) // Let the user modify the config directly
+	}
 	// Handle any immediate side-effects of config changes, e.g., logger state
 	if t.config.Debug {
 		t.logger.Enable()
