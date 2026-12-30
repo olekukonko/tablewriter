@@ -793,6 +793,56 @@ func TestStructTagWithoutNameUsesFieldName(t *testing.T) {
 	}
 }
 
+// The tw tags set the column options on the first row only. A nil pointer there
+// has no fields to read them from, so every row after it lost its options.
+func TestStructTagsWithNilFirstRow(t *testing.T) {
+	type product struct {
+		Name  string `tw:"name=Product"`
+		Price int    `tw:"name=Price,align=right"`
+	}
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf)
+	render := func(rows any) string {
+		t.Helper()
+		buf.Reset()
+		table.Header("Product", "Price")
+		if err := table.Bulk(rows); err != nil {
+			t.Fatal(err)
+		}
+		if err := table.Render(); err != nil {
+			t.Fatal(err)
+		}
+		return buf.String()
+	}
+
+	got := render([]*product{nil, {"tea", 1}, {"coffee", 12345}})
+	visualCheck(t, "nil first pointer", got, `
+┌─────────┬───────┐
+│ PRODUCT │ PRICE │
+├─────────┼───────┤
+│         │       │
+│ tea     │     1 │
+│ coffee  │ 12345 │
+└─────────┴───────┘
+`)
+
+	// Nil rows from before a Reset do not count for the next table.
+	// PRICE stays right-aligned: Reset keeps the column configuration.
+	type stock struct {
+		Name  string `tw:"align=right"`
+		Count int
+	}
+	table.Reset()
+	got = render([]stock{{"tea", 1}})
+	visualCheck(t, "after Reset", got, `
+┌─────────┬───────┐
+│ PRODUCT │ PRICE │
+├─────────┼───────┤
+│     tea │     1 │
+└─────────┴───────┘
+`)
+}
+
 func TestStructUnexportedEmbedded(t *testing.T) {
 	type base struct {
 		ID     int
