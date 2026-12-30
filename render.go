@@ -11,6 +11,7 @@ import (
 
 	"github.com/olekukonko/tablewriter/pkg/twwarp"
 	"github.com/olekukonko/tablewriter/pkg/twwidth"
+	"github.com/olekukonko/tablewriter/renderer"
 	"github.com/olekukonko/tablewriter/tw"
 )
 
@@ -1266,16 +1267,22 @@ func (t *Table) renderRowsTopBorder(ctx *renderContext, mctx *mergeContext) {
 func (t *Table) wrapCellLines(cellContent string, config tw.CellConfig, effectiveContentMaxWidth int) []string {
 	lines := strings.Split(cellContent, "\n")
 	finalLinesForCell := make([]string, 0)
+	autoWrap := config.Formatting.AutoWrap
+	// Markdown joins the lines of a cell with a space, so only break between words
+	_, joinsLines := t.renderer.(*renderer.Markdown)
+	if joinsLines && autoWrap == tw.WrapBreak {
+		autoWrap = tw.WrapNormal
+	}
 	for _, line := range lines {
 		if effectiveContentMaxWidth > 0 {
-			switch config.Formatting.AutoWrap {
+			switch autoWrap {
 			case tw.WrapNormal:
 				wrap := twwarp.WrapStringWithSpaces
 				if t.config.Behavior.TrimSpace.Enabled() && t.config.Behavior.TrimTab.Enabled() {
 					wrap = twwarp.WrapString
 				}
 				wrapped, limit := wrap(line, effectiveContentMaxWidth)
-				if limit > effectiveContentMaxWidth {
+				if limit > effectiveContentMaxWidth && !joinsLines {
 					// A word is wider than the column, so the wrapper widened its
 					// limit and the extra width would be cut off when rendering.
 					// Split the long words and wrap again.
