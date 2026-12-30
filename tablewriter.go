@@ -24,6 +24,7 @@ type Table struct {
 	writer       io.Writer           // Destination for table output
 	counters     []tw.Counter        // Counters for indices
 	rows         [][]string          // Row data, one slice of strings per logical row
+	nilRows      int                 // Number of rows that were added as nil
 	headers      [][]string          // Header content
 	footers      [][]string          // Footer content
 	rawHeaders   []string            // Raw header content
@@ -160,6 +161,9 @@ func (t *Table) Append(rows ...interface{}) error {
 		return err
 	}
 	t.rows = append(t.rows, cells)
+	if isNilValue(cellsSource) {
+		t.nilRows++
+	}
 
 	t.logger.Debugf("Append (Batch) completed for one row, total rows in table: %d", len(t.rows))
 	return nil
@@ -501,6 +505,7 @@ func (t *Table) Reset() {
 	t.rows = nil    // Or t.rows = make([][]string, 0)
 	t.headers = nil // Or t.headers = make([][]string, 0)
 	t.footers = nil // Or t.footers = make([][]string, 0)
+	t.nilRows = 0
 	t.rawHeaders = nil
 	t.rawFooters = nil
 
