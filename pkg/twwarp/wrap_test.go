@@ -335,3 +335,23 @@ func BenchmarkWrapStringWithSpaces(b *testing.B) {
 		WrapStringWithSpaces(s, 128)
 	}
 }
+
+func TestWrapWordsBreakCost(t *testing.T) {
+	// An overlong line can still win when its penalty is small.
+	words := []string{"abc", "de", "fghij"}
+	want := [][]string{{"abc", "de"}, {"fghij"}}
+	if got := WrapWords(words, 1, 5, 1); !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
+func BenchmarkWrapWordsParagraph(b *testing.B) {
+	for _, count := range []int{1, 10, 30} {
+		words := strings.Fields(strings.Repeat("The build completed with warnings and the report is available in the artifacts directory. ", count))
+		b.Run(fmt.Sprintf("%d_words", len(words)), func(b *testing.B) {
+			for i := 0; i < b.N; i++ {
+				WrapWords(words, 1, 40, defaultPenalty)
+			}
+		})
+	}
+}

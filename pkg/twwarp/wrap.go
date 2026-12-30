@@ -8,6 +8,7 @@
 package twwarp
 
 import (
+	"math"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -161,10 +162,21 @@ func WrapWords(words []string, spc, lim, pen int) [][]string {
 	if n == 0 {
 		return nil
 	}
+	// Bound the cost of any line so the sum of n costs cannot overflow.
+	// With negative spacing or penalties, longer lines may get cheaper.
+	budget := math.MaxInt / n
+	prune := spc >= 0 && lim >= 0 && pen >= 0 && pen < budget
+	total := 0
 	lengths := make([]int, n)
 	for i := 0; i < n; i++ {
 		lengths[i] = twwidth.Width(words[i])
+		if prune {
+			prune = lengths[i] <= math.MaxInt-total-spc
+			total += lengths[i] + spc
+		}
 	}
+	maxSlack := max(total, lim)
+	prune = prune && (maxSlack == 0 || maxSlack <= (budget-pen)/maxSlack)
 	nbrk := make([]int, n)
 	cost := make([]int, n)
 	remainderLen := lengths[n-1] // Uses updated lengths
@@ -187,6 +199,11 @@ func WrapWords(words []string, spc, lim, pen int) [][]string {
 			c := d*d + cost[j]
 			if phraseLen > lim {
 				c += pen // too-long lines get a worse penalty
+				// Further breaks can only increase the line cost, and
+				// even a free suffix cannot improve on an earlier tie.
+				if prune && j > i+1 && d*d+pen >= cost[i] {
+					break
+				}
 			}
 			// the first break is always taken, so cost[i] needs no initial value
 			if j == i+1 || c < cost[i] {
