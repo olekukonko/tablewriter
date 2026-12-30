@@ -3,12 +3,27 @@ package tests
 import (
 	"bytes"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/olekukonko/tablewriter"
 	"github.com/olekukonko/tablewriter/renderer"
 	"github.com/olekukonko/tablewriter/tw"
 )
+
+func TestHeaderAutoFormatKeepsCombiningMarks(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf)
+	table.Header("CaféPrice", "Cafe\u0301Price", "IDÉlan", "IDE\u0301lan")
+	if err := table.Render(); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"CAFÉ PRICE", "CAFE\u0301 PRICE", "ID ÉLAN", "ID E\u0301LAN"} {
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("missing header %q in:\n%s", want, &buf)
+		}
+	}
+}
 
 func TestAlignmentMigration(t *testing.T) {
 	// Test new CellAlignment

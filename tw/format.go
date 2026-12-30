@@ -102,7 +102,7 @@ func joinCaseWords(words []string) string {
 			sb.WriteString(Space)
 		}
 		sb.WriteString(word)
-		prev, _ = utf8.DecodeLastRuneInString(word)
+		prev, _ = utf8.DecodeLastRuneInString(strings.TrimRightFunc(word, unicode.IsMark))
 	}
 	return sb.String()
 }
