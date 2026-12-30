@@ -145,7 +145,8 @@ func (t *Table) Append(rows ...interface{}) error {
 	}
 	// Check if we should attempt to auto-generate headers from this append operation.
 	// Conditions: AutoHeader is on, no headers are set yet, and this is the first data row.
-	isFirstRow := len(t.rows) == 0
+	// Nil rows have no fields to read, so they do not count as the first row.
+	isFirstRow := len(t.rows) == t.nilRows
 	if t.config.Behavior.Structs.AutoHeader.Enabled() && len(t.rawHeaders) == 0 && isFirstRow {
 		t.logger.Debug("Append: Triggering AutoHeader for the first row.")
 		headers := t.extractHeadersFromStruct(cellsSource)
