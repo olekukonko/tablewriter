@@ -65,6 +65,8 @@ func TestParseJSONTableAcceptsNestingUpToTheLimit(t *testing.T) {
 	}
 	if _, _, _, err := ParseJSONTable("[[["+nested+"]]]", false); err == nil {
 		t.Errorf("nesting of %d levels was accepted", maxJSONDepth+1)
+	} else if !strings.Contains(err.Error(), "nested more than 10000 levels") {
+		t.Errorf("error = %q, want it to name the nesting limit", err)
 	}
 }
 
