@@ -3,6 +3,7 @@ package tablewriter
 import (
 	"bytes"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"io"
 	"reflect"
@@ -331,6 +332,12 @@ func (t *Table) convertToString(value any) string {
 		return ""
 	case []byte:
 		return string(v)
+	// Since Go 1.27 json.RawMessage has a String method that reports a nil
+	// value as "null", so match it before fmt.Stringer to keep the cell empty.
+	case json.RawMessage:
+		return string(v)
+	case *json.RawMessage:
+		return string(*v)
 	case error:
 		return v.Error()
 	case fmt.Stringer:
