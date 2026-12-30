@@ -243,3 +243,9 @@ func (lc *LineCounter) Write(p []byte) (n int, err error) {
 	lc.count += bytes.Count(p, []byte{'\n'})
 	return len(p), nil
 }
+
+// Reset sets the count back to zero. Table.Reset calls it, so a table that
+// is reused counts only the lines of the table rendered after the reset.
+func (lc *LineCounter) Reset() {
+	lc.count = 0
+}
