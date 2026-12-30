@@ -437,6 +437,7 @@ func TestConvertToString(t *testing.T) {
 	table := &Table{logger: ll.New("test").Disable()}
 	type namedByte byte
 	rawJSON := json.RawMessage(`{"a":1}`)
+	var nilJSON json.RawMessage
 	tests := []struct {
 		input    interface{}
 		expected string
@@ -447,6 +448,10 @@ func TestConvertToString(t *testing.T) {
 		{json.RawMessage(`{"a":1}`), `{"a":1}`},
 		{&rawJSON, `{"a":1}`},
 		{json.RawMessage(nil), ""},
+		{json.RawMessage("null"), "null"},
+		{&nilJSON, ""},
+		{(*json.RawMessage)(nil), ""},
+		{sql.Null[json.RawMessage]{Valid: true}, ""},
 		{sql.RawBytes("raw"), "raw"},
 		{sql.Null[json.RawMessage]{V: rawJSON, Valid: true}, `{"a":1}`},
 		{net.IPv4(10, 0, 0, 1), "10.0.0.1"},
