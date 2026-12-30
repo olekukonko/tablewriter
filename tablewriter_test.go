@@ -3,9 +3,11 @@ package tablewriter
 import (
 	"bytes"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"reflect"
 	"strings"
@@ -433,6 +435,8 @@ func TestCallStringerConcurrent(t *testing.T) {
 // It verifies correct string conversion for nil, strings, SQL null types, and errors.
 func TestConvertToString(t *testing.T) {
 	table := &Table{logger: ll.New("test").Disable()}
+	type namedByte byte
+	rawJSON := json.RawMessage(`{"a":1}`)
 	tests := []struct {
 		input    interface{}
 		expected string
@@ -440,6 +444,13 @@ func TestConvertToString(t *testing.T) {
 		{nil, ""},
 		{"test", "test"},
 		{[]byte("bytes"), "bytes"},
+		{json.RawMessage(`{"a":1}`), `{"a":1}`},
+		{&rawJSON, `{"a":1}`},
+		{json.RawMessage(nil), ""},
+		{sql.RawBytes("raw"), "raw"},
+		{sql.Null[json.RawMessage]{V: rawJSON, Valid: true}, `{"a":1}`},
+		{net.IPv4(10, 0, 0, 1), "10.0.0.1"},
+		{[]namedByte{1, 2}, "[1 2]"},
 		{errors.New("err"), "err"},
 		{sql.NullString{String: "valid", Valid: true}, "valid"},
 		{sql.NullString{Valid: false}, ""},

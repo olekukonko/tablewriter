@@ -367,6 +367,11 @@ func (t *Table) convertToString(value any) string {
 		if rv.Kind() == reflect.Ptr {
 			return t.convertToString(rv.Elem().Interface())
 		}
+		// The []byte case does not match named types such as json.RawMessage
+		// and sql.RawBytes, but they hold text just the same.
+		if rv.Kind() == reflect.Slice && rv.Type().Elem() == reflect.TypeFor[byte]() {
+			return string(rv.Bytes())
+		}
 		t.logger.Debugf("convertToString: Falling back to fmt.Sprintf for type %T", value)
 		return fmt.Sprintf("%v", value) // Fallback for rare types
 	}
