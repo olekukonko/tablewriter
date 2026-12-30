@@ -424,6 +424,55 @@ func TestAutoHeaderWithNilFirstRow(t *testing.T) {
 `)
 }
 
+// Append looked for headers in the first row only, so a nil row before the
+// first struct left the table without a header.
+func TestAutoHeaderAppendAfterNilRows(t *testing.T) {
+	appendRows := func(rows ...any) string {
+		t.Helper()
+		var buf bytes.Buffer
+		table := tablewriter.NewTable(&buf,
+			tablewriter.WithBehavior(tw.Behavior{Structs: tw.Struct{AutoHeader: tw.On}}))
+		for _, row := range rows {
+			if err := table.Append(row); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := table.Render(); err != nil {
+			t.Fatal(err)
+		}
+		return buf.String()
+	}
+	alice := autoHeaderPerson{Name: "Alice", Age: 30}
+
+	visualCheck(t, "nil row first", appendRows(nil, alice), `
+┌───────┬─────┐
+│ NAME  │ AGE │
+├───────┼─────┤
+│       │     │
+│ Alice │ 30  │
+└───────┴─────┘
+`)
+
+	visualCheck(t, "several nil rows first", appendRows(nil, (*autoHeaderPerson)(nil), &alice), `
+┌───────┬─────┐
+│ NAME  │ AGE │
+├───────┼─────┤
+│       │     │
+│       │     │
+│ Alice │ 30  │
+└───────┴─────┘
+`)
+
+	// A first row that is not a struct still gets no header.
+	visualCheck(t, "string row after nil", appendRows(nil, []string{"a", "b"}, alice), `
+┌───────┬────┐
+│       │    │
+│ a     │ b  │
+│ Alice │ 30 │
+└───────┴────┘
+`)
+}
+
 // When every row is nil the headers come from the type the slice holds.
 func TestAutoHeaderWithOnlyNilRows(t *testing.T) {
 	got := autoHeaderTable(t, []*autoHeaderPerson{nil})
