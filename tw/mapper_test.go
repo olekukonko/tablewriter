@@ -44,6 +44,16 @@ func TestMapperSortedKeysBuiltinsUnchanged(t *testing.T) {
 	}
 }
 
+func TestMapperSortedKeysNaN(t *testing.T) {
+	m := Mapper[float64, int]{
+		3: 0, math.NaN(): 1, -1: 2, math.Inf(1): 3, math.NaN(): 4, math.Inf(-1): 5,
+	}
+	want := []float64{math.NaN(), math.NaN(), math.Inf(-1), -1, 3, math.Inf(1)}
+	if got := m.SortedKeys(); slices.Compare(got, want) != 0 {
+		t.Errorf("SortedKeys() = %v, want %v", got, want)
+	}
+}
+
 func TestMapperSortedKeysDefinedTypes(t *testing.T) {
 	ints := Mapper[column, string]{10: "ten", 2: "two", 3: "three"}
 	if got := ints.SortedKeys(); !slices.Equal(got, []column{2, 3, 10}) {
