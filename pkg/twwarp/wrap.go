@@ -116,7 +116,10 @@ func WrapStringWithSpaces(s string, lim int) ([]string, int) {
 	}
 
 	var lines []string
-	currentLim := lim
+	// The leading spaces are repeated on every line, so the words only get
+	// what is left of the limit.
+	leadingWidth := twwidth.Width(leadingSpaces)
+	wordLim := lim - leadingWidth
 
 	maxCoreWordWidth := 0
 	for _, v := range words {
@@ -126,11 +129,11 @@ func WrapStringWithSpaces(s string, lim int) ([]string, int) {
 		}
 	}
 
-	if maxCoreWordWidth > currentLim {
-		currentLim = maxCoreWordWidth
+	if maxCoreWordWidth > wordLim {
+		wordLim = maxCoreWordWidth
 	}
 
-	wrappedWordLines := WrapWords(words, 1, currentLim, defaultPenalty)
+	wrappedWordLines := WrapWords(words, 1, wordLim, defaultPenalty)
 
 	for i, lineWords := range wrappedWordLines {
 		joinedLine := strings.Join(lineWords, sp)
@@ -140,7 +143,7 @@ func WrapStringWithSpaces(s string, lim int) ([]string, int) {
 		}
 		lines = append(lines, finalLine)
 	}
-	return lines, currentLim
+	return lines, leadingWidth + wordLim
 }
 
 // WrapWords is the low-level line-breaking algorithm, useful if you need more
@@ -159,15 +162,23 @@ func WrapWords(words []string, spc, lim, pen int) [][]string {
 	if n == 0 {
 		return nil
 	}
+	// Bound the cost of any line so the sum of n costs cannot overflow.
+	// With negative spacing or penalties, longer lines may get cheaper.
+	budget := math.MaxInt / n
+	prune := spc >= 0 && lim >= 0 && pen >= 0 && pen < budget
+	total := 0
 	lengths := make([]int, n)
 	for i := 0; i < n; i++ {
 		lengths[i] = twwidth.Width(words[i])
+		if prune {
+			prune = lengths[i] <= math.MaxInt-total-spc
+			total += lengths[i] + spc
+		}
 	}
+	maxSlack := max(total, lim)
+	prune = prune && (maxSlack == 0 || maxSlack <= (budget-pen)/maxSlack)
 	nbrk := make([]int, n)
 	cost := make([]int, n)
-	for i := range cost {
-		cost[i] = math.MaxInt32
-	}
 	remainderLen := lengths[n-1] // Uses updated lengths
 	for i := n - 1; i >= 0; i-- {
 		if i < n-1 {
@@ -188,8 +199,14 @@ func WrapWords(words []string, spc, lim, pen int) [][]string {
 			c := d*d + cost[j]
 			if phraseLen > lim {
 				c += pen // too-long lines get a worse penalty
+				// Further breaks can only increase the line cost, and
+				// even a free suffix cannot improve on an earlier tie.
+				if prune && j > i+1 && d*d+pen >= cost[i] {
+					break
+				}
 			}
-			if c < cost[i] {
+			// the first break is always taken, so cost[i] needs no initial value
+			if j == i+1 || c < cost[i] {
 				cost[i] = c
 				nbrk[i] = j
 			}

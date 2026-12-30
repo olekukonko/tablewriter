@@ -8,6 +8,24 @@ import (
 	"github.com/olekukonko/tablewriter/tw"
 )
 
+func TestHTMLClassEscaping(t *testing.T) {
+	const class = `a"&b`
+	h := NewHTML(HTMLConfig{
+		TableClass: class, HeaderClass: class, BodyClass: class, FooterClass: class,
+		RowClass: class, HeaderRowClass: class, FooterRowClass: class,
+	})
+	var buf bytes.Buffer
+	if err := h.Start(&buf); err != nil {
+		t.Fatal(err)
+	}
+	h.Header([][]string{{"head"}}, tw.Formatting{})
+	h.Row([]string{"body"}, tw.Formatting{})
+	h.Footer([][]string{{"foot"}}, tw.Formatting{})
+	if got := strings.Count(buf.String(), `class="a&#34;&amp;b"`); got != 7 {
+		t.Fatalf("escaped %d classes, want 7: %s", got, buf.String())
+	}
+}
+
 // Cells colored for a terminal kept their escape sequences in the HTML output,
 // where a browser shows them as stray characters such as "[31m".
 func TestHTMLDropsANSISequences(t *testing.T) {
@@ -52,5 +70,15 @@ func TestHTMLDropsANSISequences(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestHTMLLiteralBreakPlaceholder(t *testing.T) {
+	const marker = "[[--HTML_RENDERER_BR_PLACEHOLDER--]]"
+	var buf strings.Builder
+	h := &HTML{config: HTMLConfig{EscapeContent: true}, w: &buf}
+	h.renderRowCell([]string{marker + "\nA&B"}, nil, tw.Row, 0)
+	if got := buf.String(); !strings.Contains(got, ">"+marker+"<br>A&amp;B</td>") {
+		t.Fatalf("unexpected content: %q", got)
 	}
 }

@@ -14,7 +14,7 @@ import (
 func (t *Table) analyzeHeaderMergeSpans(ctx *renderContext) map[int]int {
 	// Analyze header merges for optimization
 	var headerMergeSpans map[int]int
-	if t.config.Header.Formatting.MergeMode&tw.MergeHorizontal != 0 && len(ctx.headerLines) > 0 {
+	if effectiveMergeMode(t.config.Header)&tw.MergeHorizontal != 0 && len(ctx.headerLines) > 0 {
 		headerMergeSpans = make(map[int]int)
 		visitedCols := make(map[int]bool)
 		firstHeaderLine := ctx.headerLines[0]
@@ -62,19 +62,7 @@ func (t *Table) applyGlobalWidthConstraints(ctx *renderContext, workingWidths tw
 		finalWidths.Each(func(_, w int) { currentSumOfFinalColWidths += w })
 
 		// Factor in the actual Outer Borders to the total physical width
-		numSeparators := 0
-		if t.renderer != nil {
-			rCfg := t.renderer.Config()
-			if rCfg.Settings.Separators.BetweenColumns.Enabled() && ctx.numCols > 1 {
-				numSeparators += (ctx.numCols - 1) * twwidth.Width(rCfg.Symbols.Column())
-			}
-			if rCfg.Borders.Left.Enabled() {
-				numSeparators += twwidth.Width(rCfg.Symbols.Column())
-			}
-			if rCfg.Borders.Right.Enabled() {
-				numSeparators += twwidth.Width(rCfg.Symbols.Column())
-			}
-		}
+		numSeparators := t.bordersWidth(ctx.numCols)
 
 		totalCurrentTablePhysicalWidth := currentSumOfFinalColWidths + numSeparators
 		if totalCurrentTablePhysicalWidth > globalLimit {
@@ -292,7 +280,7 @@ func (t *Table) computeNaturalColumnWidths(ctx *renderContext, headerMergeSpans 
 			maxRowFooterWidth := tw.Max(t.rowWidths.Get(i), t.footerWidths.Get(i))
 			headerCellOriginalWidth := t.headerWidths.Get(i)
 			if t.config.Behavior.Compact.Merge.Enabled() &&
-				t.config.Header.Formatting.MergeMode&tw.MergeHorizontal != 0 &&
+				effectiveMergeMode(t.config.Header)&tw.MergeHorizontal != 0 &&
 				headerMergeSpans != nil {
 				isColInHeaderMerge := false
 				for startCol, span := range headerMergeSpans {
@@ -330,6 +318,12 @@ func (t *Table) computeNaturalColumnWidths(ctx *renderContext, headerMergeSpans 
 }
 
 func (t *Table) contentWidths(ctx *renderContext) {
+	// The widths belong to this render. Whatever an earlier render measured
+	// may no longer be there: a header can be replaced, padding changed.
+	t.headerWidths = tw.NewMapper[int, int]()
+	t.rowWidths = tw.NewMapper[int, int]()
+	t.footerWidths = tw.NewMapper[int, int]()
+
 	// Compute content-based widths for each section
 	for _, lines := range ctx.headerLines {
 		t.updateWidths(lines, t.headerWidths, t.config.Header.Padding)
@@ -352,6 +346,26 @@ func (t *Table) contentWidths(ctx *renderContext) {
 	}
 	ctx.logger.Debugf("Content-based widths: header=%v, row=%v, footer=%v", t.headerWidths, t.rowWidths, t.footerWidths)
 
+}
+
+// bordersWidth returns the width of the outer borders and of the separators
+// between numCols columns.
+func (t *Table) bordersWidth(numCols int) int {
+	if t.renderer == nil {
+		return 0
+	}
+	rCfg := t.renderer.Config()
+	count := 0
+	if rCfg.Settings.Separators.BetweenColumns.Enabled() && numCols > 1 {
+		count += numCols - 1
+	}
+	if rCfg.Borders.Left.Enabled() {
+		count++
+	}
+	if rCfg.Borders.Right.Enabled() {
+		count++
+	}
+	return count * twwidth.Width(rCfg.Symbols.Column())
 }
 
 // effectiveMaxWidth returns Widths.Global when set, otherwise MaxWidth.
@@ -390,7 +404,7 @@ func (t *Table) ensureStreamWidthsCalculated(sampleData []string, sectionConfig 
 func (t *Table) expandMergedHeaderWidths(ctx *renderContext, naturalColumnWidths tw.Mapper[int, int], headerMergeSpans map[int]int) tw.Mapper[int, int] {
 	// Expand columns for merged header content if needed
 	workingWidths := naturalColumnWidths.Clone()
-	if t.config.Header.Formatting.MergeMode&tw.MergeHorizontal != 0 && headerMergeSpans != nil {
+	if effectiveMergeMode(t.config.Header)&tw.MergeHorizontal != 0 && headerMergeSpans != nil {
 		if span, isOneBigMerge := headerMergeSpans[0]; isOneBigMerge && span == ctx.numCols && ctx.numCols > 0 {
 			var firstHeaderCellLogicalContentBuilder strings.Builder
 			for _, hLine := range ctx.headerLines {

@@ -1,11 +1,88 @@
 package tw
 
 import (
+	"fmt"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/olekukonko/tablewriter/pkg/twwidth"
 )
+
+// Add used to return only its arguments and drop the alignments already held.
+func TestAlignmentAddKeepsExisting(t *testing.T) {
+	base := Alignment{AlignLeft, AlignCenter}
+	got := base.Add(AlignRight, AlignNone)
+
+	want := Alignment{AlignLeft, AlignCenter, AlignRight, AlignNone}
+	if !slices.Equal(got, want) {
+		t.Errorf("Add() = %v, want %v", got, want)
+	}
+	if !slices.Equal(base, Alignment{AlignLeft, AlignCenter}) {
+		t.Errorf("Add() changed the receiver: %v", base)
+	}
+
+	// The result must not share memory with the receiver.
+	got[0] = AlignRight
+	if base[0] != AlignLeft {
+		t.Errorf("Add() result aliases the receiver: %v", base)
+	}
+
+	if got := (Alignment(nil)).Add(AlignLeft); !slices.Equal(got, Alignment{AlignLeft}) {
+		t.Errorf("nil.Add() = %v, want [left]", got)
+	}
+	if got := base.Add(); !slices.Equal(got, base) {
+		t.Errorf("Add() with no arguments = %v, want %v", got, base)
+	}
+}
+
+// Every defined style has a name of its own, and the last one is still the
+// last entry of the list.
+func TestBorderStyleStringDefined(t *testing.T) {
+	for style, want := range map[BorderStyle]string{
+		StyleNone:    "None",
+		StyleLight:   "Light",
+		StyleDefault: "Default",
+		StyleCircuit: "Circuit",
+		StyleHypno:   "Hypno",
+	} {
+		if got := style.String(); got != want {
+			t.Errorf("BorderStyle(%d).String() = %q, want %q", int(style), got, want)
+		}
+	}
+	seen := map[string]BorderStyle{}
+	for style := range Styles {
+		name := style.String()
+		if other, dup := seen[name]; dup {
+			t.Errorf("styles %d and %d share the name %q", int(style), int(other), name)
+		}
+		seen[name] = style
+	}
+}
+
+// String indexed a fixed list of names with the value itself, so a value
+// outside the defined styles panicked instead of being named.
+func TestBorderStyleStringOutOfRange(t *testing.T) {
+	for style, want := range map[BorderStyle]string{
+		-1:             "BorderStyle(-1)",
+		StyleHypno + 1: "BorderStyle(45)",
+		1000:           "BorderStyle(1000)",
+	} {
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					t.Errorf("BorderStyle(%d).String() panicked: %v", int(style), r)
+				}
+			}()
+			if got := style.String(); got != want {
+				t.Errorf("BorderStyle(%d).String() = %q, want %q", int(style), got, want)
+			}
+		}()
+	}
+	if got, want := fmt.Sprint(BorderStyle(99)), "BorderStyle(99)"; got != want {
+		t.Errorf("fmt.Sprint = %q, want %q", got, want)
+	}
+}
 
 func TestBreakPoint(t *testing.T) {
 	tests := []struct {
@@ -78,6 +155,52 @@ func TestBreakPoint(t *testing.T) {
 	}
 }
 
+// IsNumeric used to accept everything strconv.ParseFloat does, which includes
+// the words "NaN", "Inf" and "Infinity" and hexadecimal floats.
+func TestIsNumericRejectsNonNumbers(t *testing.T) {
+	tests := []struct {
+		in   string
+		want bool
+	}{
+		{"NaN", false},
+		{"nan", false},
+		{"Inf", false},
+		{"+inf", false},
+		{"-Infinity", false},
+		{"infinity", false},
+		{"0x1p-2", false},
+		{"0x1F", false},
+		{"1_000", false},
+		{"", false},
+		{"   ", false},
+		{"abc", false},
+		{"1.2.3", false},
+		{"-", false},
+		{".", false},
+		{"e5", false},
+
+		{"0", true},
+		{"42", true},
+		{"-7", true},
+		{"+7", true},
+		{" 12 ", true},
+		{"3.14", true},
+		{"-0.5", true},
+		{".5", true},
+		{"5.", true},
+		{"1e10", true},
+		{"1.5E-3", true},
+		{"007", true},
+		{"123456789012345678901234567890", true},
+		{"1e999", true},
+	}
+	for _, tc := range tests {
+		if got := IsNumeric(tc.in); got != tc.want {
+			t.Errorf("IsNumeric(%q) = %v, want %v", tc.in, got, tc.want)
+		}
+	}
+}
+
 func TestNormalizeNewLines(t *testing.T) {
 	tests := []struct {
 		input    string
@@ -138,6 +261,18 @@ func TestParseVocabulary(t *testing.T) {
 	}
 	if mode := ParseMergeMode("unknown"); mode != MergeNone {
 		t.Errorf("ParseMergeMode(unknown) = %d, want MergeNone", mode)
+	}
+}
+
+func TestSlicerPrependPreservesPrefix(t *testing.T) {
+	values := []string{"prefix", "keep", "also keep"}
+	got := Slicer[string]{"a", "b"}.Prepend(values[:1]...)
+
+	if want := []string{"prefix", "a", "b"}; !slices.Equal(got, want) {
+		t.Fatalf("Prepend() = %v, want %v", got, want)
+	}
+	if want := []string{"prefix", "keep", "also keep"}; !slices.Equal(values, want) {
+		t.Errorf("Prepend changed the input to %v, want %v", values, want)
 	}
 }
 

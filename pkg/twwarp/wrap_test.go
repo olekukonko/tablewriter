@@ -232,7 +232,37 @@ func TestWrapStringWithSpacesMultiByteLastWord(t *testing.T) {
 	}
 }
 
+func TestWrapStringWithSpacesLeadingSpaces(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		in      string
+		lim     int
+		want    []string
+		wantLim int
+	}{
+		{"leading spaces reduce line budget", "    hello world foo bar", 10, []string{"    hello", "    world", "    foo", "    bar"}, 10},
+		{"trailing spaces do not move a word", "  hello world   ", 13, []string{"  hello world   "}, 13},
+		{"leading spaces wider than limit", "      foo bar", 4, []string{"      foo", "      bar"}, 9},
+		{"leading spaces plus long word raises limit", "    abcdefgh ij", 10, []string{"    abcdefgh", "    ij"}, 12},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, lim := WrapStringWithSpaces(tc.in, tc.lim)
+			if !reflect.DeepEqual(got, tc.want) || lim != tc.wantLim {
+				t.Errorf("WrapStringWithSpaces(%q, %d) = (%q, %d), want (%q, %d)", tc.in, tc.lim, got, lim, tc.want, tc.wantLim)
+			}
+			for _, line := range got {
+				if w := twwidth.Width(strings.TrimRight(line, " ")); w > lim {
+					t.Errorf("line %q has width %d, exceeds returned limit %d", line, w, lim)
+				}
+			}
+		})
+	}
+}
+
 func TestWrapWords(t *testing.T) {
+	long := strings.Repeat("x", 50000)
+	wide := strings.Repeat("あ", 25000)
+
 	for _, tc := range []struct {
 		name  string
 		words []string
@@ -257,6 +287,11 @@ func TestWrapWords(t *testing.T) {
 		{"one word per line", []string{"the", "quick", "brown", "fox"}, 1, 5, [][]string{{"the"}, {"quick"}, {"brown"}, {"fox"}}},
 		{"all on one line", []string{"a", "b", "c"}, 1, 100, [][]string{{"a", "b", "c"}}},
 		{"no space between words", []string{"aaa", "bbb"}, 0, 3, [][]string{{"aaa"}, {"bbb"}}},
+
+		// A squared slack above math.MaxInt32 used to leave a line without a break.
+		{"long word last", []string{"a", long}, 1, 50000, [][]string{{"a"}, {long}}},
+		{"long word in the middle", []string{"a", long, "b"}, 1, 80, [][]string{{"a"}, {long}, {"b"}}},
+		{"long word of wide runes", []string{"あ", wide}, 1, 50000, [][]string{{"あ"}, {wide}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			done := make(chan [][]string, 1)
@@ -265,7 +300,7 @@ func TestWrapWords(t *testing.T) {
 			case got := <-done:
 				checkEqual(t, got, tc.want)
 			case <-time.After(5 * time.Second):
-				t.Fatalf("WrapWords(%q, %d, %d) did not return", tc.words, tc.spc, tc.lim)
+				t.Fatalf("WrapWords(%d words, %d, %d) did not return", len(tc.words), tc.spc, tc.lim)
 			}
 		})
 	}
@@ -298,5 +333,25 @@ func BenchmarkWrapStringWithSpaces(b *testing.B) {
 	}
 	for i := 0; i < b.N; i++ {
 		WrapStringWithSpaces(s, 128)
+	}
+}
+
+func TestWrapWordsBreakCost(t *testing.T) {
+	// An overlong line can still win when its penalty is small.
+	words := []string{"abc", "de", "fghij"}
+	want := [][]string{{"abc", "de"}, {"fghij"}}
+	if got := WrapWords(words, 1, 5, 1); !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
+func BenchmarkWrapWordsParagraph(b *testing.B) {
+	for _, count := range []int{1, 10, 30} {
+		words := strings.Fields(strings.Repeat("The build completed with warnings and the report is available in the artifacts directory. ", count))
+		b.Run(fmt.Sprintf("%d_words", len(words)), func(b *testing.B) {
+			for i := 0; i < b.N; i++ {
+				WrapWords(words, 1, 40, defaultPenalty)
+			}
+		})
 	}
 }

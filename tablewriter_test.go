@@ -3,14 +3,18 @@ package tablewriter
 import (
 	"bytes"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"os"
 	"reflect"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/olekukonko/ll"
 
@@ -86,6 +90,58 @@ func TestAppendNilStringerAndFormatterCells(t *testing.T) {
 	}
 }
 
+// TestCallStringerConcurrent tests the convertToStringer function under concurrent access.
+// It verifies thread-safety of the stringer cache with multiple goroutines.
+func TestAppendReusedStringerBuffer(t *testing.T) {
+	var buf bytes.Buffer
+	row := make([]string, 1)
+	table := NewTable(&buf, WithStringer(func(n int) []string {
+		row[0] = fmt.Sprintf("item%d", n)
+		return row
+	}))
+	for _, n := range []int{1, 2} {
+		if err := table.Append(n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := table.Render(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(buf.String(), "item1") || !strings.Contains(buf.String(), "item2") {
+		t.Fatalf("expected both items, got %q", buf.String())
+	}
+}
+
+func TestAppendVariadicStringer(t *testing.T) {
+	type item string
+	table := NewTable(nil, WithStringer(func(items ...item) []string {
+		return []string{string(items[0]), string(items[1])}
+	}))
+	for i := 0; i < 2; i++ {
+		if err := table.Append([]item{"left", "right"}); err != nil {
+			t.Fatal(err)
+		}
+		if row := table.rows[i]; len(row) != 2 || row[0] != "left" || row[1] != "right" {
+			t.Fatalf("unexpected row %v", row)
+		}
+	}
+}
+
+func TestAutoHeaderPreservesReader(t *testing.T) {
+	type Details struct{ Message *strings.Reader }
+	type Row struct{ Details }
+	table := NewTable(nil)
+	table.Configure(func(cfg *Config) { cfg.Behavior.Structs.AutoHeader = tw.On })
+	if err := table.Bulk([]Row{{Details{strings.NewReader("first")}}, {Details{strings.NewReader("second")}}}); err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []string{"first", "second"} {
+		if got := table.rows[i][0]; got != want {
+			t.Errorf("row %d = %q, want %q", i, got, want)
+		}
+	}
+}
+
 // TestBuildPaddingLineContents tests the buildPaddingLineContents function with various configurations.
 // It verifies padding line construction with different widths and merge states.
 func TestBuildPaddingLineContents(t *testing.T) {
@@ -118,6 +174,47 @@ func TestBuildPaddingLineContents(t *testing.T) {
 			t.Errorf("Expected %v, got %v", expected, line)
 		}
 	})
+}
+
+func TestBulkNilEmbeddedPointer(t *testing.T) {
+	type Location struct {
+		Zip    int
+		Hidden string `tw:"-"`
+	}
+	type Details struct {
+		City string `tw:"name=Town"`
+		*Location
+	}
+	type Row struct {
+		Name string
+		*Details
+		Status string `tw:"align=right"`
+	}
+	alice := Row{"Alice", &Details{"Paris", &Location{75000, "hidden"}}, "active"}
+	bob := Row{Name: "Bob", Status: "inactive"}
+	for _, rows := range [][]Row{{alice, bob}, {bob, alice}} {
+		tbl := NewTable(nil)
+		tbl.Configure(func(cfg *Config) { cfg.Behavior.Structs.AutoHeader = tw.On })
+		if err := tbl.Bulk(rows); err != nil {
+			t.Fatal(err)
+		}
+		for i, row := range rows {
+			want := []string{"Bob", "", "", "inactive"}
+			if row.Name == "Alice" {
+				want = []string{"Alice", "Paris", "75000", "active"}
+			}
+			if !reflect.DeepEqual(tbl.rows[i], want) {
+				t.Errorf("row %d = %q, want %q", i, tbl.rows[i], want)
+			}
+		}
+		headers := tbl.extractHeadersFromStruct(bob)
+		if want := []string{"NAME", "Town", "ZIP", "STATUS"}; !reflect.DeepEqual(headers, want) {
+			t.Errorf("headers = %q, want %q", headers, want)
+		}
+		if got := tbl.config.Row.Alignment.PerColumn; len(got) != 4 || got[3] != tw.AlignRight {
+			t.Errorf("alignment = %v", got)
+		}
+	}
 }
 
 // TestCalculateContentMaxWidth tests the calculateContentMaxWidth function in batch and streaming modes.
@@ -338,6 +435,8 @@ func TestCallStringerConcurrent(t *testing.T) {
 // It verifies correct string conversion for nil, strings, SQL null types, and errors.
 func TestConvertToString(t *testing.T) {
 	table := &Table{logger: ll.New("test").Disable()}
+	type namedByte byte
+	rawJSON := json.RawMessage(`{"a":1}`)
 	tests := []struct {
 		input    interface{}
 		expected string
@@ -345,6 +444,13 @@ func TestConvertToString(t *testing.T) {
 		{nil, ""},
 		{"test", "test"},
 		{[]byte("bytes"), "bytes"},
+		{json.RawMessage(`{"a":1}`), `{"a":1}`},
+		{&rawJSON, `{"a":1}`},
+		{json.RawMessage(nil), ""},
+		{sql.RawBytes("raw"), "raw"},
+		{sql.Null[json.RawMessage]{V: rawJSON, Valid: true}, `{"a":1}`},
+		{net.IPv4(10, 0, 0, 1), "10.0.0.1"},
+		{[]namedByte{1, 2}, "[1 2]"},
 		{errors.New("err"), "err"},
 		{sql.NullString{String: "valid", Valid: true}, "valid"},
 		{sql.NullString{Valid: false}, ""},
@@ -833,6 +939,44 @@ func TestMergeCellConfig(t *testing.T) {
 	}
 }
 
+func TestNewCSVReader_NilReader(t *testing.T) {
+	var buf bytes.Buffer
+	tbl, err := NewCSVReader(&buf, nil, true)
+	if err == nil {
+		t.Fatal("expected error when nil csv.Reader is passed")
+	}
+	if tbl != nil {
+		t.Fatal("expected nil Table on error")
+	}
+}
+
+func TestNilOptions(t *testing.T) {
+	var buf bytes.Buffer
+	tbl := NewTable(&buf, nil)
+	if tbl == nil {
+		t.Fatal("expected non-nil Table when nil Option is passed")
+	}
+	tbl.Options(nil)
+}
+
+func TestNilRecursiveEmbeddedPointer(t *testing.T) {
+	type Node struct {
+		*Node
+		Value int
+	}
+	tbl := NewTable(nil)
+	headers, values := tbl.extractFieldsAndValuesFromStruct(struct {
+		*Node
+		Status string
+	}{Status: "ok"})
+	if want := []string{"VALUE", "STATUS"}; !reflect.DeepEqual(headers, want) {
+		t.Fatalf("headers = %q, want %q", headers, want)
+	}
+	if want := []string{"", "ok"}; !reflect.DeepEqual(values, want) {
+		t.Fatalf("values = %q, want %q", values, want)
+	}
+}
+
 func TestParseTwAlign(t *testing.T) {
 	tbl := NewTable(nil)
 	cases := map[string]tw.Align{
@@ -866,6 +1010,161 @@ func TestParseTwState(t *testing.T) {
 	}
 }
 
+func TestReaderCellTruncationKeepsValidUTF8(t *testing.T) {
+	table := NewTable(io.Discard)
+
+	tests := []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{"cut inside a two-byte character", "a" + strings.Repeat("é", 300), "a" + strings.Repeat("é", 255) + tw.CharEllipsis},
+		{"cut inside a three-byte character", "a" + strings.Repeat("日", 300), "a" + strings.Repeat("日", 170) + tw.CharEllipsis},
+		{"cut inside a four-byte character", "a" + strings.Repeat("😀", 200), "a" + strings.Repeat("😀", 127) + tw.CharEllipsis},
+		{"cut between characters", strings.Repeat("é", 300), strings.Repeat("é", 256) + tw.CharEllipsis},
+		{"ascii", strings.Repeat("x", 600), strings.Repeat("x", 512) + tw.CharEllipsis},
+		{"exact limit ascii", strings.Repeat("x", 512), strings.Repeat("x", 512)},
+		{"exact limit multibyte", strings.Repeat("\u00e9", 256), strings.Repeat("\u00e9", 256)},
+		{"one byte over limit", strings.Repeat("x", 513), strings.Repeat("x", 512) + tw.CharEllipsis},
+		{"short", "héllo", "héllo"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := table.convertToString(strings.NewReader(tt.input))
+			if !utf8.ValidString(got) {
+				t.Errorf("cell is not valid UTF-8: %q", got)
+			}
+			if got != tt.want {
+				t.Errorf("got %q, want %q", got, tt.want)
+			}
+			// A truncated cell ends in exactly one ellipsis.
+			if n := strings.Count(got, tw.CharEllipsis); n > 1 {
+				t.Errorf("cell has %d ellipses, want at most one: %q", n, got)
+			}
+		})
+	}
+
+	t.Run("bytes that are not UTF-8 are kept", func(t *testing.T) {
+		input := strings.Repeat("\xff", 600)
+		want := strings.Repeat("\xff", 512) + tw.CharEllipsis
+		if got := table.convertToString(strings.NewReader(input)); got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	})
+}
+
+// boundaryReader reports terminalErr with the last bytes, if any. A later
+// Read is allowed for the short-input cases, but must not happen at the limit.
+type boundaryReader struct {
+	data        string
+	terminalErr error
+	reads       int
+}
+
+func (r *boundaryReader) Read(p []byte) (int, error) {
+	r.reads++
+	if len(r.data) == 0 {
+		return 0, io.EOF
+	}
+	n := copy(p, r.data)
+	r.data = r.data[n:]
+	if len(r.data) == 0 {
+		return n, r.terminalErr
+	}
+	return n, nil
+}
+
+func TestReaderCellStreamingBoundary(t *testing.T) {
+	data := strings.Repeat("a", 512)
+	boom := errors.New("stream failed")
+	tests := []struct {
+		name        string
+		data        string
+		terminalErr error
+		want        string
+		wantReads   int
+		remaining   string
+	}{
+		{"511 bytes then EOF", data[:511], nil, data[:511], 2, ""},
+		{"511 bytes with EOF", data[:511], io.EOF, data[:511], 1, ""},
+		{"511 bytes with error", data[:511], boom, "[reader error: stream failed]", 1, ""},
+		{"512 bytes without EOF", data, nil, data + tw.CharEllipsis, 1, ""},
+		{"512 bytes with EOF", data, io.EOF, data + tw.CharEllipsis, 1, ""},
+		{"512 bytes with error", data, boom, data + tw.CharEllipsis, 1, ""},
+		{"513 bytes without EOF", data + "b", nil, data + tw.CharEllipsis, 1, "b"},
+		{"UTF-8 crossing limit", data[:511] + "é", nil, data[:511] + tw.CharEllipsis, 1, "\xa9"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := &boundaryReader{data: tt.data, terminalErr: tt.terminalErr}
+			table := NewTable(io.Discard)
+			if err := table.Append([]any{r}); err != nil {
+				t.Fatal(err)
+			}
+			if got := table.rows[0][0]; got != tt.want {
+				t.Errorf("got %q, want %q", got, tt.want)
+			}
+			if r.reads != tt.wantReads || r.data != tt.remaining {
+				t.Errorf("Read called %d times, remaining %q; want %d, %q", r.reads, r.data, tt.wantReads, tt.remaining)
+			}
+		})
+	}
+}
+
+func TestReaderCellKnownFiniteBoundary(t *testing.T) {
+	type finiteReader interface {
+		io.Reader
+		Len() int
+	}
+	constructors := map[string]func(string) finiteReader{
+		"strings.Reader": func(s string) finiteReader { return strings.NewReader(s) },
+		"bytes.Reader":   func(s string) finiteReader { return bytes.NewReader([]byte(s)) },
+		"bytes.Buffer":   func(s string) finiteReader { return bytes.NewBufferString(s) },
+	}
+	data := strings.Repeat("é", 256)
+	for name, newReader := range constructors {
+		t.Run(name, func(t *testing.T) {
+			for _, suffix := range []string{"", "b"} {
+				t.Run("suffix="+suffix, func(t *testing.T) {
+					// Exercise the remaining length, not the original size.
+					r := newReader("x" + data + suffix)
+					if n, err := r.Read(make([]byte, 1)); n != 1 || err != nil {
+						t.Fatalf("unexpected prefix read: %d, %v", n, err)
+					}
+					table := NewTable(io.Discard)
+					want := data
+					if suffix != "" {
+						want += tw.CharEllipsis
+					}
+					if err := table.Append([]any{r}); err != nil {
+						t.Fatal(err)
+					}
+					if got := table.rows[0][0]; got != want {
+						t.Errorf("got %q, want %q", got, want)
+					}
+					if got := r.Len(); got != len(suffix) {
+						t.Errorf("remaining %d, want %d", got, len(suffix))
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestReaderCellUnknownLengthWrapper(t *testing.T) {
+	// Even a wrapper exposing Len is not a recognized concrete reader type.
+	type wrapper struct{ *strings.Reader }
+	data := strings.Repeat("x", 512)
+	r := wrapper{strings.NewReader(data)}
+	table := NewTable(io.Discard)
+	if err := table.Append([]any{r}); err != nil {
+		t.Fatal(err)
+	}
+	if got := table.rows[0][0]; got != data+tw.CharEllipsis {
+		t.Errorf("got %q, want %q", got, data+tw.CharEllipsis)
+	}
+}
+
 func TestSetTwColumnAlignmentUnknownPositionIsNoop(t *testing.T) {
 	tbl := NewTable(nil)
 	tbl.setTwColumnAlignment(tw.Position("bogus"), 0, tw.AlignCenter)
@@ -878,28 +1177,6 @@ func TestSetTwColumnAlignmentUnknownPositionIsNoop(t *testing.T) {
 	}
 	if len(tbl.config.Footer.Alignment.PerColumn) != 0 {
 		t.Errorf("Footer.Alignment.PerColumn should be untouched, got %#v", tbl.config.Footer.Alignment.PerColumn)
-	}
-}
-
-// TestCallStringerConcurrent tests the convertToStringer function under concurrent access.
-// It verifies thread-safety of the stringer cache with multiple goroutines.
-func TestAppendReusedStringerBuffer(t *testing.T) {
-	var buf bytes.Buffer
-	row := make([]string, 1)
-	table := NewTable(&buf, WithStringer(func(n int) []string {
-		row[0] = fmt.Sprintf("item%d", n)
-		return row
-	}))
-	for _, n := range []int{1, 2} {
-		if err := table.Append(n); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := table.Render(); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(buf.String(), "item1") || !strings.Contains(buf.String(), "item2") {
-		t.Fatalf("expected both items, got %q", buf.String())
 	}
 }
 
@@ -1059,5 +1336,16 @@ func TestTwTagWrapAllModes(t *testing.T) {
 		if got := tbl.config.Row.Formatting.AutoWrap; got != c.want {
 			t.Errorf("wrap=%s: AutoWrap = %v, want %v", c.token, got, c.want)
 		}
+	}
+}
+
+func TestTypedNilStringer(t *testing.T) {
+	var format func(int) []string
+	table := NewTable(nil, WithStringer(format))
+	if err := table.Append(42); err != nil {
+		t.Fatal(err)
+	}
+	if row := table.rows[0]; len(row) != 1 || row[0] != "42" {
+		t.Fatalf("unexpected row %v", row)
 	}
 }

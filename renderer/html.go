@@ -338,6 +338,27 @@ func (h *HTML) Start(w io.Writer) error {
 	return nil
 }
 
+// WriteCaption writes the table's caption as a <caption> element. It has to be the
+// first element of the table, so this is called right after Start.
+func (h *HTML) WriteCaption(caption tw.Caption) error {
+	text := svgANSI.ReplaceAllLiteralString(caption.Text, tw.Empty)
+	if h.config.EscapeContent {
+		text = html.EscapeString(text)
+	}
+	text = strings.ReplaceAll(text, tw.NewLine, "<br>")
+
+	style := "caption-side: top;"
+	if caption.Spot >= tw.SpotBottomLeft && caption.Spot <= tw.SpotBottomRight {
+		style = "caption-side: bottom;"
+	}
+	switch caption.Align {
+	case tw.AlignLeft, tw.AlignCenter, tw.AlignRight:
+		style += fmt.Sprintf(" text-align: %s;", caption.Align)
+	}
+	_, err := fmt.Fprintf(h.w, `<caption style="%s">%s</caption>%s`, style, text, tw.NewLine)
+	return err
+}
+
 // closePreviousSection closes any open <thead>, <tbody> or <tfoot> sections.
 func (h *HTML) closePreviousSection() {
 	if h.theadStarted {

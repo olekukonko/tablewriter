@@ -179,10 +179,8 @@ func (t *Table) Bulk(rows interface{}) error {
 
 	// AutoHeader logic remains here, as it's a "Bulk" operation concept.
 	if t.config.Behavior.Structs.AutoHeader.Enabled() && len(t.rawHeaders) == 0 {
-		first := rv.Index(0).Interface()
 		// We can now correctly get headers from pointers or embedded structs
-		headers := t.extractHeadersFromStruct(first)
-		if len(headers) > 0 {
+		if headers := t.bulkHeaders(rv); len(headers) > 0 {
 			t.Header(headers)
 		}
 	}
@@ -193,6 +191,26 @@ func (t *Table) Bulk(rows interface{}) error {
 		if err := t.Append(row); err != nil { // Use Append
 			return err
 		}
+	}
+	return nil
+}
+
+// bulkHeaders returns the headers for the rows given to Bulk. They come from
+// the first row. A nil pointer has no fields to read, so nil rows at the start
+// are passed over; when every row is nil the headers come from the struct type
+// the slice holds.
+func (t *Table) bulkHeaders(rows reflect.Value) []string {
+	for i := 0; i < rows.Len(); i++ {
+		row := rows.Index(i).Interface()
+		if headers := t.extractHeadersFromStruct(row); len(headers) > 0 {
+			return headers
+		}
+		if !isNilValue(row) {
+			return nil
+		}
+	}
+	if elem := rows.Type().Elem(); elem.Kind() == reflect.Ptr && elem.Elem().Kind() == reflect.Struct {
+		return t.extractHeadersFromStruct(reflect.New(elem.Elem()).Interface())
 	}
 	return nil
 }
@@ -229,10 +247,12 @@ func (t *Table) Config() Config {
 }
 
 // Configure updates the table's configuration using a provided function.
-// Parameter fn is a function that modifies the Config struct.
+// Parameter fn is a function that modifies the Config struct; a nil fn changes nothing.
 // Returns the Table instance for method chaining.
 func (t *Table) Configure(fn func(cfg *Config)) *Table {
-	fn(&t.config) // Let the user modify the config directly
+	if fn != nil {
+		fn(&t.config) // Let the user modify the config directly
+	}
 	// Handle any immediate side-effects of config changes, e.g., logger state
 	if t.config.Debug {
 		t.logger.Enable()
@@ -358,6 +378,7 @@ func (t *Table) Header(elements ...any) {
 // This method is only effective if the WithLineCounter() option was used during
 // table initialization and must be called *after* Render().
 // It actively searches for the default tw.LineCounter among all active counters.
+// The count adds up over every Render() until Reset() sets it back to zero.
 // It returns -1 if the line counter was not enabled.
 func (t *Table) Lines() int {
 	for _, counter := range t.counters {
@@ -462,8 +483,19 @@ func (t *Table) Renderer() tw.Renderer {
 // with the same configuration and writer.
 // It does NOT reset the configuration itself (set by NewTable options or Configure)
 // or the underlying io.Writer.
+// Counters that have a Reset() method, such as the tw.LineCounter added by
+// WithLineCounter, are reset too, so Lines() counts only what is rendered
+// after the reset. Other counters keep their totals.
 func (t *Table) Reset() {
 	t.logger.Debug("Reset() called. Clearing table data and render state.")
+
+	// The counters keep the same instances, so Counters() still returns
+	// the ones the caller passed in.
+	for _, c := range t.counters {
+		if r, ok := c.(interface{ Reset() }); ok {
+			r.Reset()
+		}
+	}
 
 	// Clear data slices
 	t.rows = nil    // Or t.rows = make([][]string, 0)
@@ -562,19 +594,17 @@ func (t *Table) buildAligns(config tw.CellConfig) map[int]tw.Align {
 	effectiveGlobalAlign := config.Formatting.Alignment
 	if effectiveGlobalAlign == tw.Empty || effectiveGlobalAlign == tw.Skip {
 		effectiveGlobalAlign = config.Alignment.Global
-		if config.Formatting.Alignment != tw.Empty && config.Formatting.Alignment != tw.Skip {
-			t.logger.Warnf("Using deprecated CellFormatting.Alignment (%s). Migrate to CellConfig.Alignment.Global.", config.Formatting.Alignment)
-		}
+	} else {
+		t.logger.Warnf("Using deprecated CellFormatting.Alignment (%s). Migrate to CellConfig.Alignment.Global.", config.Formatting.Alignment)
 	}
 
 	// Use per-column alignments, preferring deprecated ColumnAligns
 	effectivePerColumn := config.ColumnAligns
-	if len(effectivePerColumn) == 0 && len(config.Alignment.PerColumn) > 0 {
+	if len(effectivePerColumn) > 0 {
+		t.logger.Warnf("Using deprecated CellConfig.ColumnAligns (%v). Migrate to CellConfig.Alignment.PerColumn.", config.ColumnAligns)
+	} else if len(config.Alignment.PerColumn) > 0 {
 		effectivePerColumn = make([]tw.Align, len(config.Alignment.PerColumn))
 		copy(effectivePerColumn, config.Alignment.PerColumn)
-		if len(config.ColumnAligns) > 0 {
-			t.logger.Warnf("Using deprecated CellConfig.ColumnAligns (%v). Migrate to CellConfig.Alignment.PerColumn.", config.ColumnAligns)
-		}
 	}
 
 	// Log input for debugging
@@ -649,7 +679,7 @@ func (t *Table) getLevel(position tw.Position) tw.Level {
 // Returns true if footer has content or padding, false otherwise.
 func (t *Table) hasFooterElements() bool {
 	hasContent := len(t.rawFooters) > 0 || len(t.footers) > 0
-	hasTopPadding := t.config.Footer.Padding.Global.Top != tw.Empty
+	hasTopPadding := topPadding(t.config.Footer.Padding, max(1, len(t.config.Footer.Padding.PerColumn))) != nil
 	hasBottomPaddingConfig := t.config.Footer.Padding.Global.Bottom != tw.Empty || t.hasPerColumnBottomPadding()
 	return hasContent || hasTopPadding || hasBottomPaddingConfig
 }
