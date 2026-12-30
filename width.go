@@ -380,7 +380,8 @@ func (t *Table) effectiveMaxWidth() int {
 }
 
 // ensureStreamWidthsCalculated ensures that stream widths and column count are initialized for streaming mode.
-// It uses sampleData and sectionConfig to calculate widths if not already set.
+// It uses sampleData and sectionConfig to calculate widths if not already set,
+// then renders the nil rows that were held until the column count was known.
 // Returns an error if the column count cannot be determined.
 func (t *Table) ensureStreamWidthsCalculated(sampleData []string, sectionConfig tw.CellConfig) error {
 	if t.streamWidths != nil && t.streamWidths.Len() > 0 {
@@ -398,6 +399,7 @@ func (t *Table) ensureStreamWidthsCalculated(sampleData []string, sectionConfig 
 		}
 	}
 	t.logger.Debugf("Initialized stream widths: %v", t.streamWidths)
+	t.streamRenderHeldRows()
 	return nil
 }
 

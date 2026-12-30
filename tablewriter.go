@@ -55,6 +55,7 @@ type Table struct {
 	lastRenderedMergeState  tw.Mapper[int, tw.MergeState] // Merge state of the very last line rendered (for Previous context in streaming)
 	lastRenderedPosition    tw.Position                   // Position (Header/Row/Footer/Separator) of the last line rendered (for Previous context in streaming)
 	streamNumCols           int                           // The derived number of columns in streaming mode
+	streamHeldRows          [][]string                    // Nil rows added before the column count was known, rendered once it is
 
 	// cache
 	stringerCache twcache.Cache[reflect.Type, reflect.Value] // Cache for stringer reflection
@@ -533,6 +534,7 @@ func (t *Table) Reset() {
 	t.lastRenderedMergeState = tw.NewMapper[int, tw.MergeState]() // Re-initialize
 	t.lastRenderedPosition = ""
 	t.streamNumCols = 0
+	t.streamHeldRows = nil
 
 	// The stringer and its cache are part of the table's configuration,
 	if t.stringerCache == nil {

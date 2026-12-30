@@ -65,6 +65,13 @@ func (t *Table) Close() error {
 	// A write failure from an earlier stream operation is the first error.
 	firstErr := t.streamWriteError()
 
+	// Only nil rows were added, so nothing else sets the column count.
+	if len(t.streamHeldRows) > 0 {
+		if err := t.ensureStreamWidthsCalculated(t.streamHeldRows[0], t.config.Row); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+
 	// Render stored footer if any
 	if len(t.streamFooterLines) > 0 {
 		t.logger.Debug("Close(): Rendering stored footer.")
@@ -180,6 +187,7 @@ func (t *Table) Start() error {
 	t.streamFooterCounts = nil  // Reset footer line counts
 	t.streamFooterMerges = nil  // Reset footer merge states
 	t.streamNumCols = 0         // Reset derived column count
+	t.streamHeldRows = nil      // Reset held nil rows
 
 	// Defer width calculation until the first data (Header, Row, or Footer) arrives
 	// so partial Config.Widths.PerColumn maps can combine with derived widths for
@@ -485,10 +493,19 @@ func (t *Table) streamAppendRow(row interface{}) error {
 
 	if len(rawCellsSlice) == 0 {
 		t.logger.Debug("streamAppendRow: No raw cells after conversion, skipping row rendering.")
-		if !t.firstRowRendered {
+		// A held nil row is still the first row to draw and needs the top border.
+		if !t.firstRowRendered && len(t.streamHeldRows) == 0 {
 			t.firstRowRendered = true
 			t.logger.Debug("streamAppendRow: Marked first row rendered (empty content after processing).")
 		}
+		return nil
+	}
+
+	// A nil row has no cells to count, so it must not set the column count of
+	// the stream. Hold it until a header, row or footer does.
+	if t.streamNumCols == 0 && len(rawCellsSlice) == 1 && isNilValue(row) {
+		t.logger.Debug("streamAppendRow: Holding nil row until the column count is known.")
+		t.streamHeldRows = append(t.streamHeldRows, rawCellsSlice)
 		return nil
 	}
 
@@ -519,6 +536,23 @@ func (t *Table) streamAppendRow(row interface{}) error {
 		return errors.New("cannot render row, column count is zero and could not be determined")
 	}
 
+	t.streamRenderRow(rawCellsSlice)
+	return nil
+}
+
+// streamRenderHeldRows renders the nil rows that were added before the column
+// count of the stream was known.
+func (t *Table) streamRenderHeldRows() {
+	rows := t.streamHeldRows
+	t.streamHeldRows = nil
+	for _, cells := range rows {
+		t.streamRenderRow(fitCells(cells, t.streamNumCols))
+	}
+}
+
+// streamRenderRow renders the cells of one row, with the border or separator
+// line above it. The cells must already match the stream's column count.
+func (t *Table) streamRenderRow(rawCellsSlice []string) {
 	processedRowLines, lineCounts := t.prepareContentLines(rawCellsSlice, t.config.Row, t.streamWidths)
 	processedRowLines, rowMerges := t.prepareWithMerges(processedRowLines, t.config.Row, tw.Row)
 	t.logger.Debugf("streamAppendRow: Processed row lines: %d lines", len(processedRowLines))
@@ -611,7 +645,7 @@ func (t *Table) streamAppendRow(row interface{}) error {
 			t.firstRowRendered = true
 			t.logger.Debugf("streamAppendRow: Marked first row rendered (empty content after processing).")
 		}
-		return nil
+		return
 	}
 
 	if padChars := topPadding(t.config.Row.Padding, t.streamNumCols); padChars != nil {
@@ -669,7 +703,6 @@ func (t *Table) streamAppendRow(row interface{}) error {
 	}
 
 	t.logger.Debug("streamAppendRow: Row processing completed for row starting with '%s'.", firstCellForLog)
-	return nil
 }
 
 // streamBuildCellContexts creates CellContext objects for a given line in streaming mode.
