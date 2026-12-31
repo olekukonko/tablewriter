@@ -90,79 +90,42 @@ func (t *Table) applyGlobalWidthConstraints(ctx *renderContext, workingWidths tw
 			}
 			ctx.logger.Debugf("Hard minimums: %v (sum: %d)", hardMinimums, sumOfHardMinimums)
 			if targetTotalColumnContentWidth < sumOfHardMinimums && sumOfHardMinimums > 0 {
-				ctx.logger.Warnf("Target width %d below minimums %d. Scaling.", targetTotalColumnContentWidth, sumOfHardMinimums)
-				scaleFactorMin := float64(targetTotalColumnContentWidth) / float64(sumOfHardMinimums)
-				if scaleFactorMin < 0 {
-					scaleFactorMin = 0
+				// The headers do not fit, so they are truncated. Scaling the minimums down in
+				// proportion would leave a narrow column no room for its content, while the
+				// wide ones still have plenty: let the widest columns give way first instead.
+				ctx.logger.Warnf("Target width %d below minimums %d. Truncating headers.", targetTotalColumnContentWidth, sumOfHardMinimums)
+				for i := 0; i < ctx.numCols; i++ {
+					hardMinimums.Set(i, 1)
 				}
-				tempSum := 0
-				scaledHardMinimums := tw.NewMapper[int, int]()
-				hardMinimums.Each(func(colIdx, currentMinW int) {
-					scaledMinW := int(math.Round(float64(currentMinW) * scaleFactorMin))
-					if scaledMinW < 1 && targetTotalColumnContentWidth > 0 {
-						scaledMinW = 1
-					} else if scaledMinW < 0 {
-						scaledMinW = 0
-					}
-					scaledHardMinimums.Set(colIdx, scaledMinW)
-					tempSum += scaledMinW
-				})
-				// Rounding leaves the sum a few cells off the target. Give the
-				// difference to the widest columns, or take it from them, one cell
-				// at a time: a column that is already 1 wide cannot give any.
-				for errorDiffMin := targetTotalColumnContentWidth - tempSum; errorDiffMin != 0; {
-					widest := -1
-					for _, key := range scaledHardMinimums.SortedKeys() {
-						val := scaledHardMinimums.Get(key)
-						if errorDiffMin < 0 && val <= 1 {
-							continue
-						}
-						if widest == -1 || val > scaledHardMinimums.Get(widest) {
-							widest = key
-						}
-					}
-					if widest == -1 {
-						break
-					}
-					if errorDiffMin < 0 {
-						scaledHardMinimums.Set(widest, scaledHardMinimums.Get(widest)-1)
-						errorDiffMin++
-					} else {
-						scaledHardMinimums.Set(widest, scaledHardMinimums.Get(widest)+1)
-						errorDiffMin--
+			}
+
+			excess := currentSumOfFinalColWidths - targetTotalColumnContentWidth
+			for excess > 0 {
+				maxW := -1
+				for i := 0; i < ctx.numCols; i++ {
+					w := finalWidths.Get(i)
+					minW := hardMinimums.Get(i)
+					if w > minW && w > maxW {
+						maxW = w
 					}
 				}
-				finalWidths = scaledHardMinimums.Clone()
-				ctx.logger.Debugf("Scaled minimums: %v", finalWidths)
-			} else {
-				excess := currentSumOfFinalColWidths - targetTotalColumnContentWidth
-				for excess > 0 {
-					maxW := -1
-					for i := 0; i < ctx.numCols; i++ {
-						w := finalWidths.Get(i)
-						minW := hardMinimums.Get(i)
-						if w > minW && w > maxW {
-							maxW = w
-						}
-					}
 
-					if maxW == -1 {
-						break
-					}
+				if maxW == -1 {
+					break
+				}
 
-					var maxCols []int
-					for i := 0; i < ctx.numCols; i++ {
-						if finalWidths.Get(i) == maxW {
-							maxCols = append(maxCols, i)
-						}
+				var maxCols []int
+				for i := 0; i < ctx.numCols; i++ {
+					if finalWidths.Get(i) == maxW {
+						maxCols = append(maxCols, i)
 					}
+				}
 
-					for i := len(maxCols) - 1; i >= 0; i-- {
-						colIdx := maxCols[i]
-						if excess > 0 {
-							finalWidths.Set(colIdx, maxW-1)
-							excess--
-						}
+				for i := len(maxCols) - 1; i >= 0; i-- {
+					colIdx := maxCols[i]
+					if excess > 0 {
+						finalWidths.Set(colIdx, maxW-1)
+						excess--
 					}
 				}
 			}
