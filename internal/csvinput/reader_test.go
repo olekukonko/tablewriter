@@ -6,7 +6,25 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/iotest"
 )
+
+func TestNewReaderDoesNotWaitForNextRecord(t *testing.T) {
+	// On a pipe the next record may not be available yet. Feed one byte
+	// at a time so a read past the newline is visible without a timeout.
+	const next = "y\n"
+	for _, prefix := range []string{"", utf8BOM} {
+		input := strings.NewReader(prefix + "x\n" + next)
+		reader := NewReader(iotest.OneByteReader(input))
+		got, err := reader.Read()
+		if err != nil || !slices.Equal(got, []string{"x"}) {
+			t.Fatalf("prefix %q: got %#v, %v; want [x]", prefix, got, err)
+		}
+		if input.Len() != len(next) {
+			t.Errorf("prefix %q: read into the next record", prefix)
+		}
+	}
+}
 
 func TestNewReaderRetainsFieldDataAndShortInput(t *testing.T) {
 	for _, tc := range []struct {
@@ -14,6 +32,8 @@ func TestNewReaderRetainsFieldDataAndShortInput(t *testing.T) {
 		want        []string
 	}{
 		{"short ordinary input", "A", []string{"A"}},
+		{"partial signature", "\xef\xbb", []string{"\xef\xbb"}},
+		{"different prefix", "\uff21\n", []string{"\uff21"}},
 		{"BOM only", utf8BOM, nil},
 		{"empty", "", nil},
 		{"signature is not stripped within a field", "A," + utf8BOM + "B\n", []string{"A", utf8BOM + "B"}},
@@ -31,17 +51,20 @@ func TestNewReaderRetainsFieldDataAndShortInput(t *testing.T) {
 }
 
 type failingReader struct {
-	err error
+	data string
+	err  error
 }
 
 func (r failingReader) Read(p []byte) (int, error) {
-	return copy(p, "A"), r.err
+	return copy(p, r.data), r.err
 }
 
 func TestNewReaderPreservesShortReadError(t *testing.T) {
 	want := errors.New("original source error")
-	r := NewReader(failingReader{err: want})
-	if _, err := r.Read(); !errors.Is(err, want) {
-		t.Fatalf("got error %v, want %v", err, want)
+	for _, data := range []string{"A", "\xef\xbb"} {
+		r := NewReader(failingReader{data: data, err: want})
+		if _, err := r.Read(); !errors.Is(err, want) {
+			t.Fatalf("input %q: got error %v, want %v", data, err, want)
+		}
 	}
 }

@@ -27,13 +27,22 @@ func (r *bomReader) Read(p []byte) (int, error) {
 	}
 	if !r.started {
 		r.started = true
-		prefix, err := r.input.Peek(len(utf8BOM))
-		if string(prefix) == utf8BOM {
-			_, _ = r.input.Discard(len(utf8BOM))
+		// Peeking three bytes at once can block on a pipe even when a
+		// complete record like "x\n" is ready. Stop at the first mismatch.
+		for n := 1; n <= len(utf8BOM); n++ {
+			prefix, err := r.input.Peek(n)
+			if err != nil {
+				// Peek consumes a short read's error. Replay it after the buffered bytes.
+				r.err = err
+				break
+			}
+			if prefix[n-1] != utf8BOM[n-1] {
+				break
+			}
+			if n == len(utf8BOM) {
+				_, _ = r.input.Discard(n)
+			}
 		}
-		// Peek consumes a short read's error. Replay it after the buffered
-		// bytes so the CSV reader observes the original read result.
-		r.err = err
 	}
 	if r.err != nil && r.input.Buffered() == 0 {
 		err := r.err
