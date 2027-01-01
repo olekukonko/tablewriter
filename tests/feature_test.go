@@ -888,6 +888,34 @@ func TestMaxWidthScaledHeaderWidthsRoundDown(t *testing.T) {
 	}
 }
 
+// When the headers do not fit into MaxWidth, the widest columns shrink first. A
+// narrow column keeps its content instead of being scaled down to its padding.
+func TestMaxWidthKeepsNarrowColumnsWithLongHeaders(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf, tablewriter.WithMaxWidth(40))
+	table.Header("ID", "OK", "Description of the finding", "Recommended remediation steps")
+	for _, row := range [][]string{
+		{"17", "no", "Open port", "Close it"},
+		{"18", "yes", "Weak password", "Change"},
+	} {
+		if err := table.Append(row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := table.Render(); err != nil {
+		t.Fatal(err)
+	}
+	visualCheck(t, "MaxWidthKeepsNarrowColumnsWithLongHeaders", buf.String(), `
+┌────┬─────┬─────────────┬─────────────┐
+│ ID │ OK  │ DESCRIPTIO… │ RECOMMENDE… │
+├────┼─────┼─────────────┼─────────────┤
+│ 17 │ no  │ Open port   │ Close it    │
+│ 18 │ yes │ Weak        │ Change      │
+│    │     │ password    │             │
+└────┴─────┴─────────────┴─────────────┘
+`)
+}
+
 func TestRendererCompatibilityOptionsApply(t *testing.T) {
 	t.Run("WithBorders", func(t *testing.T) {
 		var buf bytes.Buffer
