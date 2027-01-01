@@ -56,8 +56,14 @@ func NewLRUEvict[K comparable, V any](size int, onEvict EvictCallback[K, V]) *LR
 	}
 }
 
+// A key containing NaN cannot be looked up or deleted from the map on eviction.
+func cacheableKey[K comparable](key K) bool {
+	return key == key //nolint:gocritic // Intentional self-comparison also handles composite keys.
+}
+
 // Add inserts or updates a key-value pair.
 // Evicts the oldest if cache is full.
+// Keys unequal to themselves (such as NaN) are not stored.
 // Returns true if an eviction occurred.
 func (c *LRU[K, V]) Add(key K, value V) (evicted bool) {
 	if c == nil || c.size <= 0 {
@@ -72,6 +78,9 @@ func (c *LRU[K, V]) Add(key K, value V) (evicted bool) {
 		if e, ok := c.items[key]; ok {
 			e.value = value
 			c.moveToFront(e)
+			return
+		}
+		if !cacheableKey(key) {
 			return
 		}
 		if len(c.items) >= c.size {
@@ -117,7 +126,8 @@ func (c *LRU[K, V]) Get(key K) (V, bool) {
 }
 
 // GetOrCompute retrieves a value or computes it if missing.
-// Ensures no double computation under concurrency.
+// Ensures no double computation under concurrency for cacheable keys.
+// Keys unequal to themselves always compute a value without storing it.
 // Ideal for expensive computations like twwidth.
 func (c *LRU[K, V]) GetOrCompute(key K, compute func() V) V {
 	if c == nil || c.size <= 0 {
@@ -139,6 +149,9 @@ func (c *LRU[K, V]) GetOrCompute(key K, compute func() V) V {
 		// Keep the lock held while computing so concurrent callers
 		// do not duplicate the work.
 		v := compute()
+		if !cacheableKey(key) {
+			return v
+		}
 		// Double-check: someone might have added it while computing
 		if e, ok := c.items[key]; ok {
 			e.value = v
