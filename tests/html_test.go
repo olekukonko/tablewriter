@@ -36,6 +36,95 @@ func TestHTMLBasicTable(t *testing.T) {
 	}
 }
 
+func TestHTMLAutoHide(t *testing.T) {
+	var buf bytes.Buffer
+	r := renderer.NewHTML()
+	table := tablewriter.NewTable(&buf,
+		tablewriter.WithRenderer(r),
+		tablewriter.WithConfig(tablewriter.Config{
+			Header: tw.CellConfig{Merging: tw.CellMerging{Mode: tw.MergeHorizontal}},
+			Row:    tw.CellConfig{Merging: tw.CellMerging{Mode: tw.MergeVertical}},
+			Footer: tw.CellConfig{Merging: tw.CellMerging{Mode: tw.MergeHorizontal}},
+		}),
+		tablewriter.WithAutoHide(tw.On),
+	)
+	table.Header("Sales", "Sales", "Sales", "Sales", "Notes")
+	if err := table.Append("", "Tea", "", "4", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := table.Append("", "Tea", "", "2", ""); err != nil {
+		t.Fatal(err)
+	}
+	table.Footer("Total", "Total", "", "6", "Notes")
+	if err := table.Render(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Both merged cells start in a hidden column. The header still covers
+	// two visible columns, while the footer label only covers one.
+	expected := `
+<table>
+<thead>
+<tr><th colspan="2" style="text-align: center;">SALES</th></tr>
+</thead>
+<tbody>
+<tr><td rowspan="2" style="text-align: left;">Tea</td><td style="text-align: left;">4</td></tr>
+<tr><td style="text-align: left;">2</td></tr>
+</tbody>
+<tfoot>
+<tr><td style="text-align: right;">Total</td><td style="text-align: right;">6</td></tr>
+</tfoot>
+</table>`
+	if !visualCheckHTML(t, "HTMLAutoHide", buf.String(), expected) {
+		t.Errorf("unexpected table with hidden columns:\n%s", buf.String())
+	}
+
+	// Reusing the renderer must not carry the hidden columns forward.
+	buf.Reset()
+	table = tablewriter.NewTable(&buf,
+		tablewriter.WithRenderer(r),
+		tablewriter.WithColumnWidths(tw.Mapper[int, int]{0: 0}),
+	)
+	if err := table.Append("Coffee", "6"); err != nil {
+		t.Fatal(err)
+	}
+	if err := table.Render(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(buf.String(), ">Coffee</td>") {
+		t.Errorf("missing explicit zero-width column:\n%s", buf.String())
+	}
+}
+
+func TestHTMLAutoHideRowspanEndsAtHiddenStart(t *testing.T) {
+	var buf bytes.Buffer
+	r := renderer.NewHTML()
+	if err := r.Start(&buf); err != nil {
+		t.Fatal(err)
+	}
+	r.SetAutoHiddenColumns([]bool{true, false, false})
+
+	// The first two columns are merged horizontally. The rowspan must expire
+	// in both columns, including the hidden one where the next label starts.
+	span := tw.MergeStateOption{Present: true, Start: true, Span: 2}
+	merged := func(vertical tw.MergeStateOption) tw.Formatting {
+		return tw.Formatting{Row: tw.RowContext{Current: map[int]tw.CellContext{
+			0: {Merge: tw.MergeState{Horizontal: span, Vertical: vertical}},
+			1: {Align: tw.AlignCenter},
+			2: {Align: tw.AlignLeft},
+		}}}
+	}
+	r.Row([]string{"First", "", "1"}, merged(span))
+	r.Row([]string{"", "", "2"}, tw.Formatting{})
+	r.Row([]string{"Next", "", "3"}, merged(tw.MergeStateOption{}))
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(buf.String(), `<tr><td style="text-align: center;">Next</td><td style="text-align: left;">3</td></tr>`) {
+		t.Errorf("missing merged cell after rowspan:\n%s", buf.String())
+	}
+}
+
 // TestHTMLCombinedMerge verifies HTML table rendering with both horizontal and vertical cell merges.
 func TestHTMLCombinedMerge(t *testing.T) {
 	var buf bytes.Buffer
