@@ -1,6 +1,7 @@
 package tw
 
 import (
+	"cmp"
 	"fmt"
 	"reflect"
 	"sort"
@@ -246,7 +247,7 @@ func (m Mapper[K, V]) SortedKeys() []K {
 		case sortKindUint:
 			return a.Uint() < b.Uint()
 		case sortKindFloat:
-			return a.Float() < b.Float()
+			return cmp.Less(a.Float(), b.Float())
 		case sortKindString:
 			return a.String() < b.String()
 		}

@@ -139,12 +139,27 @@ func (jr *Junction) RenderJunction(leftColIdx, rightColIdx int) string {
 	return jr.borderTint.Apply(symbol)
 }
 
+// firstVisibleCol returns the lowest column index with a positive width,
+// or 0 when widths are not populated and -1 when every column is hidden.
+func (jr *Junction) firstVisibleCol() int {
+	if jr.ctx.Row.Widths.Len() == 0 {
+		return 0
+	}
+	for _, k := range jr.ctx.Row.Widths.SortedKeys() {
+		if jr.ctx.Row.Widths.Get(k) > 0 {
+			return k
+		}
+	}
+	return -1
+}
+
 // RenderLeft selects and colors the leftmost junction symbol for the current row line based on position and merges.
 func (jr *Junction) RenderLeft() string {
-	mergeAbove := jr.getMergeState(jr.ctx.Row.Current, 0)
-	mergeBelow := jr.getMergeState(jr.ctx.Row.Next, 0)
+	firstColIdx := jr.firstVisibleCol()
+	mergeAbove := jr.getMergeState(jr.ctx.Row.Current, firstColIdx)
+	mergeBelow := jr.getMergeState(jr.ctx.Row.Next, firstColIdx)
 
-	jr.logger.Debugf("RenderLeft: Level=%v, Location=%v, Previous=%v", jr.ctx.Level, jr.ctx.Row.Location, jr.ctx.Row.Previous)
+	jr.logger.Debugf("RenderLeft: firstColIdx=%d, Level=%v, Location=%v, Previous=%v", firstColIdx, jr.ctx.Level, jr.ctx.Row.Location, jr.ctx.Row.Previous)
 
 	isTopBorder := (jr.ctx.Level == tw.LevelHeader && jr.ctx.Row.Location == tw.LocationFirst) ||
 		(jr.ctx.Level == tw.LevelBody && jr.ctx.Row.Location == tw.LocationFirst && jr.ctx.Row.Previous == nil)

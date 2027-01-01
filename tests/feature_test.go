@@ -742,6 +742,97 @@ func TestLinesCounterTracksCaptionOutput(t *testing.T) {
 	}
 }
 
+// Reset clears a table for reuse, so the line counter must start again from
+// zero. It kept the lines of every table rendered before the reset, and a
+// caller moving the cursor up by Lines() to redraw went too far.
+func TestResetClearsLineCounter(t *testing.T) {
+	t.Run("batch", func(t *testing.T) {
+		var output bytes.Buffer
+		table := tablewriter.NewTable(&output, tablewriter.WithLineCounter())
+		table.Header("Name", "Count")
+		table.Append("apples", "3")
+		table.Append("pears", "5")
+		if err := table.Render(); err != nil {
+			t.Fatalf("Render: %v", err)
+		}
+		if got := table.Lines(); got != 6 {
+			t.Fatalf("first table: Lines() = %d, want 6", got)
+		}
+
+		table.Reset()
+		output.Reset()
+		table.Header("Name")
+		table.Append("plums")
+		if err := table.Render(); err != nil {
+			t.Fatalf("Render: %v", err)
+		}
+
+		expected := `
+        ┌───────┐
+        │ NAME  │
+        ├───────┤
+        │ plums │
+        └───────┘
+`
+		visualCheck(t, "ResetClearsLineCounter", output.String(), expected)
+		if got := table.Lines(); got != 5 {
+			t.Errorf("after Reset: Lines() = %d, want 5", got)
+		}
+	})
+
+	t.Run("streaming", func(t *testing.T) {
+		var output bytes.Buffer
+		table := tablewriter.NewTable(&output,
+			tablewriter.WithLineCounter(),
+			tablewriter.WithStreaming(tw.StreamConfig{Enable: true}),
+		)
+		if err := table.Start(); err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		table.Header("A")
+		table.Append("1")
+		table.Append("2")
+		if err := table.Close(); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+		if got := table.Lines(); got != 6 {
+			t.Fatalf("first stream: Lines() = %d, want 6", got)
+		}
+
+		table.Reset()
+		output.Reset()
+		if err := table.Start(); err != nil {
+			t.Fatalf("Start: %v", err)
+		}
+		table.Append("3")
+		if err := table.Close(); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+		if want := strings.Count(output.String(), "\n"); table.Lines() != want {
+			t.Errorf("after Reset: Lines() = %d, want %d", table.Lines(), want)
+		}
+	})
+
+	// A counter without a Reset method cannot be cleared, so it keeps counting.
+	t.Run("counter without Reset", func(t *testing.T) {
+		var output bytes.Buffer
+		byteCounter := &ByteCounter{}
+		table := tablewriter.NewTable(&output, tablewriter.WithCounters(byteCounter))
+		table.Append("x")
+		if err := table.Render(); err != nil {
+			t.Fatalf("Render: %v", err)
+		}
+		table.Reset()
+		table.Append("x")
+		if err := table.Render(); err != nil {
+			t.Fatalf("Render: %v", err)
+		}
+		if got, want := byteCounter.Total(), output.Len(); got != want {
+			t.Errorf("byte counter = %d, want %d", got, want)
+		}
+	})
+}
+
 // When the headers cannot wrap and do not fit the limit, their widths are
 // scaled down and rounded. The rounding difference was then taken from the
 // columns in index order, and a column that was already one cell wide was
@@ -795,6 +886,34 @@ func TestMaxWidthScaledHeaderWidthsRoundDown(t *testing.T) {
 			t.Fatalf("line %q is %d wide, want 16\n%s", line, w, buf.String())
 		}
 	}
+}
+
+// When the headers do not fit into MaxWidth, the widest columns shrink first. A
+// narrow column keeps its content instead of being scaled down to its padding.
+func TestMaxWidthKeepsNarrowColumnsWithLongHeaders(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf, tablewriter.WithMaxWidth(40))
+	table.Header("ID", "OK", "Description of the finding", "Recommended remediation steps")
+	for _, row := range [][]string{
+		{"17", "no", "Open port", "Close it"},
+		{"18", "yes", "Weak password", "Change"},
+	} {
+		if err := table.Append(row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := table.Render(); err != nil {
+		t.Fatal(err)
+	}
+	visualCheck(t, "MaxWidthKeepsNarrowColumnsWithLongHeaders", buf.String(), `
+┌────┬─────┬─────────────┬─────────────┐
+│ ID │ OK  │ DESCRIPTIO… │ RECOMMENDE… │
+├────┼─────┼─────────────┼─────────────┤
+│ 17 │ no  │ Open port   │ Close it    │
+│ 18 │ yes │ Weak        │ Change      │
+│    │     │ password    │             │
+└────┴─────┴─────────────┴─────────────┘
+`)
 }
 
 func TestRendererCompatibilityOptionsApply(t *testing.T) {

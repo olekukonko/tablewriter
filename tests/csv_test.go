@@ -182,6 +182,36 @@ func TestNewCSVReaderReuseRecord(t *testing.T) {
 	}
 }
 
+func TestNewCSVPreservesLeadingFEFFInFirstField(t *testing.T) {
+	const mark = "\ufeff"
+	for _, tc := range []struct {
+		name, input string
+		header      bool
+	}{
+		{"quoted field", "\"\ufeffTea\",Green\n", false},
+		{"quoted header after signature", "\ufeff\"\ufeffITEM\",Colour\nTea,Green\n", true},
+		{"unquoted field after signature", "\ufeff\ufeffTea,Green\n", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			file := filepath.Join(t.TempDir(), "sheet.csv")
+			if err := os.WriteFile(file, []byte(tc.input), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var buf bytes.Buffer
+			table, err := tablewriter.NewCSV(&buf, file, tc.header)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := table.Render(); err != nil {
+				t.Fatal(err)
+			}
+			if strings.Count(buf.String(), mark) != 1 {
+				t.Errorf("expected only the U+FEFF in the first cell to remain, got %q", buf.String())
+			}
+		})
+	}
+}
+
 func TestNewCSVUTF8BOM(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "sheet.csv")
 	if err := os.WriteFile(file, []byte("\ufeff\"Product\",\"Colour\"\nTea,Green\n"), 0o600); err != nil {
