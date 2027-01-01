@@ -528,22 +528,33 @@ func (m *Markdown) resolveHeaderAlignment(ctx tw.Formatting) tw.Alignment {
 // separator. A pipe after an odd number of backslashes is already escaped
 // and is left as it is.
 func escapePipes(s string) string {
-	if !strings.Contains(s, "|") {
+	var sb strings.Builder
+	start := 0
+	for offset := 0; offset < len(s); {
+		i := strings.IndexByte(s[offset:], '|')
+		if i < 0 {
+			break
+		}
+		i += offset
+		offset = i + 1
+		j := i
+		for j > 0 && s[j-1] == '\\' {
+			j--
+		}
+		if (i-j)%2 != 0 {
+			continue
+		}
+		if start == 0 {
+			sb.Grow(len(s) + strings.Count(s, "|"))
+		}
+		sb.WriteString(s[start:i])
+		sb.WriteString("\\|")
+		start = offset
+	}
+	if start == 0 {
 		return s
 	}
-	var sb strings.Builder
-	backslashes := 0
-	for _, r := range s {
-		if r == '|' && backslashes%2 == 0 {
-			sb.WriteRune('\\')
-		}
-		sb.WriteRune(r)
-		if r == '\\' {
-			backslashes++
-		} else {
-			backslashes = 0
-		}
-	}
+	sb.WriteString(s[start:])
 	return sb.String()
 }
 
