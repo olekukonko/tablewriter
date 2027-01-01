@@ -375,11 +375,20 @@ func WithLineCounter() Option {
 
 // WithLogger sets a custom logger for the table and updates the renderer if present.
 // A nil logger is ignored and the table keeps the logger it has.
+// The table switches its logger on and off to follow the debug setting, so it uses
+// a copy that writes to the same handler and leaves the given logger alone.
 // Logs the change if debugging is enabled.
 func WithLogger(logger *ll.Logger) Option {
 	return func(target *Table) {
 		if logger == nil {
 			return
+		}
+		// Isolate and silence the copy before anything can write through it.
+		logger = logger.Clone()
+		if target.config.Debug {
+			logger.Enable().Resume()
+		} else {
+			logger.Disable().Suspend()
 		}
 		target.logger = logger
 		target.logger.Debug("Option: WithLogger applied to Table.")
