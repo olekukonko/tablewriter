@@ -193,9 +193,9 @@ func (c *Colorized) Line(ctx tw.Formatting) {
 	}
 	suffix := tw.Empty
 	if c.config.Borders.Right.Enabled() {
-		originalLastColIdx := allSortedKeys[len(allSortedKeys)-1]
-		jr.colIdx = originalLastColIdx
-		suffix = jr.RenderRight(originalLastColIdx)
+		lastColIdx := effectiveKeys[len(effectiveKeys)-1]
+		jr.colIdx = lastColIdx
+		suffix = jr.RenderRight(lastColIdx)
 	}
 
 	columnWidth := twwidth.Width(c.config.Symbols.Column())
