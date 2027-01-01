@@ -81,11 +81,19 @@ func (t *Table) applyHierarchicalMerges(ctx *renderContext, mctx *mergeContext) 
 	ctx.logger.Debug("Created snapshot of original row data for hierarchical merge comparison.")
 
 	hMergeStartRow := make(map[int]int)
+	autoHide := t.config.Behavior.AutoHide.Enabled()
 
 	for r := 1; r < len(ctx.rowLines); r++ {
-		leftCellContinuedHierarchical := false
+		// The first visible column has no column to its left to follow.
+		leftCellContinuedHierarchical := true
 
 		for c := 0; c < numCols; c++ {
+			// A column that AutoHide hides is not in the table, so the next
+			// column follows the visible column before it.
+			if autoHide && c < len(ctx.emptyColumns) && ctx.emptyColumns[c] {
+				continue
+			}
+
 			// If a column map is specified, skip columns that are not in it.
 			if mergeColumnMapper != nil && !mergeColumnMapper.Has(c) {
 				leftCellContinuedHierarchical = false // Reset hierarchy tracking
@@ -120,7 +128,7 @@ func (t *Table) applyHierarchicalMerges(ctx *renderContext, mctx *mergeContext) 
 			prevStateAbove := mctx.rowMerges[r-1][c]
 
 			valuesMatch := currentVal == aboveVal && currentVal != "" && currentVal != "-"
-			hierarchyAllowed := c == 0 || leftCellContinuedHierarchical
+			hierarchyAllowed := leftCellContinuedHierarchical
 			shouldContinue := valuesMatch && hierarchyAllowed
 
 			ctx.logger.Debugf("HCompare: r=%d, c=%d; current='%s', above='%s'; match=%v; leftCont=%v; shouldCont=%v",
