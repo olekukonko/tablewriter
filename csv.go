@@ -23,11 +23,9 @@ func NewCSV(writer io.Writer, fileName string, hasHeader bool, opts ...Option) (
 	}
 	defer file.Close() // Ensure file is closed
 
-	// Create a CSV reader
-	csvReader := csvinput.NewReader(file)
-
-	// Delegate to NewCSVReader, passing through the options
-	return NewCSVReader(writer, csvReader, hasHeader, opts...)
+	// csvinput handles the signature before CSV decoding. A leading U+FEFF
+	// in the decoded first field is part of the cell, even on line one.
+	return readCSV(writer, csvinput.NewReader(file), hasHeader, false, opts...)
 }
 
 // NewCSVReader Start a New Table Writer with csv.Reader
@@ -36,6 +34,10 @@ func NewCSV(writer io.Writer, fileName string, hasHeader bool, opts ...Option) (
 // A UTF-8 byte order mark at the start of the input is not part of the first
 // field and is removed, as NewCSV does.
 func NewCSVReader(writer io.Writer, csvReader *csv.Reader, hasHeader bool, opts ...Option) (*Table, error) {
+	return readCSV(writer, csvReader, hasHeader, true, opts...)
+}
+
+func readCSV(writer io.Writer, csvReader *csv.Reader, hasHeader, stripFieldBOM bool, opts ...Option) (*Table, error) {
 	if csvReader == nil {
 		return nil, errors.New("csvReader cannot be nil")
 	}
@@ -47,7 +49,7 @@ func NewCSVReader(writer io.Writer, csvReader *csv.Reader, hasHeader bool, opts 
 	// encoding/csv keeps a byte order mark as the start of the first field.
 	// Read may skip comments and blank lines before returning the first record.
 	stripBOM := func(record []string) {
-		if len(record) == 0 || !strings.HasPrefix(record[0], utf8BOM) {
+		if !stripFieldBOM || len(record) == 0 || !strings.HasPrefix(record[0], utf8BOM) {
 			return
 		}
 		if line, column := csvReader.FieldPos(0); line == 1 && column == 1 {
