@@ -2,7 +2,6 @@ package twwarp
 
 import (
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/olekukonko/tablewriter/pkg/twwidth"
@@ -95,7 +94,7 @@ func SplitLongWords(s string, limit int) string {
 		b.WriteString(w)
 	}
 	for i, r := range s {
-		if unicode.IsSpace(r) {
+		if isBreakSpace(r) {
 			flush(i)
 			b.WriteRune(r)
 			word = i + utf8.RuneLen(r)
