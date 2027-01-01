@@ -3,6 +3,7 @@ package tests
 import (
 	"bytes"
 	"encoding/xml"
+	"io"
 	"math"
 	"regexp"
 	"slices"
@@ -943,5 +944,56 @@ func TestSVGCellsAfterVerticalMerge(t *testing.T) {
 	}
 	if t.Failed() {
 		t.Error(table.Debug())
+	}
+}
+
+// A caption must be drawn inside the <svg> element: text before or after it
+// leaves a document that XML parsers and browsers reject.
+func TestSVGCaption(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		caption tw.Caption
+		rows    bool
+	}{
+		{"bottom", tw.Caption{Text: "Requests <50ms & up"}, true},
+		{"top, two lines", tw.Caption{Text: "Q1\nQ2", Spot: tw.SpotTopLeft}, true},
+		{"empty table", tw.Caption{Text: "nothing yet"}, false},
+		{"no caption", tw.Caption{}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			table := tablewriter.NewTable(&buf, tablewriter.WithRenderer(renderer.NewSVG()))
+			table.Caption(tc.caption)
+			if tc.rows {
+				table.Header("Name")
+				table.Append("a")
+			}
+			if err := table.Render(); err != nil {
+				t.Fatal(err)
+			}
+			got := strings.TrimSpace(buf.String())
+			if !strings.HasPrefix(got, "<svg") || !strings.HasSuffix(got, "</svg>") {
+				t.Fatalf("output outside the <svg> element:\n%s", got)
+			}
+			dec := xml.NewDecoder(strings.NewReader(got))
+			var text strings.Builder
+			for {
+				tok, err := dec.Token()
+				if err == io.EOF {
+					break
+				}
+				if err != nil {
+					t.Fatalf("invalid XML: %v\n%s", err, got)
+				}
+				if data, ok := tok.(xml.CharData); ok {
+					text.Write(data)
+				}
+			}
+			for _, line := range strings.Split(tc.caption.Text, "\n") {
+				if !strings.Contains(text.String(), line) {
+					t.Errorf("caption %q is missing:\n%s", line, got)
+				}
+			}
+		})
 	}
 }
