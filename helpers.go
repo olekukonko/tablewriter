@@ -1,6 +1,7 @@
 package tablewriter
 
 import (
+	"reflect"
 	"slices"
 
 	"github.com/olekukonko/tablewriter/tw"
@@ -121,4 +122,18 @@ func verticalPadding(padding tw.CellPadding, numCols int, side func(tw.Padding) 
 		return nil
 	}
 	return chars
+}
+
+// isNilRenderer reports whether r holds no renderer: a nil interface, or an
+// interface around a nil value such as a (*renderer.Blueprint)(nil).
+func isNilRenderer(r tw.Renderer) bool {
+	if r == nil {
+		return true
+	}
+	switch v := reflect.ValueOf(r); v.Kind() {
+	case reflect.Ptr, reflect.Map, reflect.Slice, reflect.Func, reflect.Chan:
+		return v.IsNil()
+	default:
+		return false
+	}
 }

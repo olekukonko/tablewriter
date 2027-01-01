@@ -81,8 +81,9 @@ func (t *Table) extractStructFields(v reflect.Value, colOffset int, nilTypes map
 	// only on the first row, to avoid redundant work on every appended row
 	// in Bulk(). Field tags are identical across rows of the same struct
 	// type, so re-applying them on every row would be wasted reflection and
-	// map writes, not a behavior change.
-	isFirstPass := len(t.rows) == 0
+	// map writes, not a behavior change. Nil rows have no tags to read, so
+	// they do not count as the first row.
+	isFirstPass := len(t.rows) == t.nilRows
 
 	for i := 0; i < typ.NumField(); i++ {
 		field := typ.Field(i)

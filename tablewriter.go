@@ -24,6 +24,7 @@ type Table struct {
 	writer       io.Writer           // Destination for table output
 	counters     []tw.Counter        // Counters for indices
 	rows         [][]string          // Row data, one slice of strings per logical row
+	nilRows      int                 // Number of rows that were added as nil
 	headers      [][]string          // Header content
 	footers      [][]string          // Footer content
 	rawHeaders   []string            // Raw header content
@@ -54,6 +55,7 @@ type Table struct {
 	lastRenderedMergeState  tw.Mapper[int, tw.MergeState] // Merge state of the very last line rendered (for Previous context in streaming)
 	lastRenderedPosition    tw.Position                   // Position (Header/Row/Footer/Separator) of the last line rendered (for Previous context in streaming)
 	streamNumCols           int                           // The derived number of columns in streaming mode
+	streamHeldRows          [][]string                    // Nil rows added before the column count was known, rendered once it is
 
 	// cache
 	stringerCache twcache.Cache[reflect.Type, reflect.Value] // Cache for stringer reflection
@@ -144,7 +146,8 @@ func (t *Table) Append(rows ...interface{}) error {
 	}
 	// Check if we should attempt to auto-generate headers from this append operation.
 	// Conditions: AutoHeader is on, no headers are set yet, and this is the first data row.
-	isFirstRow := len(t.rows) == 0
+	// Nil rows have no fields to read, so they do not count as the first row.
+	isFirstRow := len(t.rows) == t.nilRows
 	if t.config.Behavior.Structs.AutoHeader.Enabled() && len(t.rawHeaders) == 0 && isFirstRow {
 		t.logger.Debug("Append: Triggering AutoHeader for the first row.")
 		headers := t.extractHeadersFromStruct(cellsSource)
@@ -160,6 +163,9 @@ func (t *Table) Append(rows ...interface{}) error {
 		return err
 	}
 	t.rows = append(t.rows, cells)
+	if isNilValue(cellsSource) {
+		t.nilRows++
+	}
 
 	t.logger.Debugf("Append (Batch) completed for one row, total rows in table: %d", len(t.rows))
 	return nil
@@ -247,10 +253,12 @@ func (t *Table) Config() Config {
 }
 
 // Configure updates the table's configuration using a provided function.
-// Parameter fn is a function that modifies the Config struct.
+// Parameter fn is a function that modifies the Config struct; a nil fn changes nothing.
 // Returns the Table instance for method chaining.
 func (t *Table) Configure(fn func(cfg *Config)) *Table {
-	fn(&t.config) // Let the user modify the config directly
+	if fn != nil {
+		fn(&t.config) // Let the user modify the config directly
+	}
 	// Handle any immediate side-effects of config changes, e.g., logger state
 	if t.config.Debug {
 		t.logger.Enable()
@@ -376,6 +384,7 @@ func (t *Table) Header(elements ...any) {
 // This method is only effective if the WithLineCounter() option was used during
 // table initialization and must be called *after* Render().
 // It actively searches for the default tw.LineCounter among all active counters.
+// The count adds up over every Render() until Reset() sets it back to zero.
 // It returns -1 if the line counter was not enabled.
 func (t *Table) Lines() int {
 	for _, counter := range t.counters {
@@ -480,13 +489,25 @@ func (t *Table) Renderer() tw.Renderer {
 // with the same configuration and writer.
 // It does NOT reset the configuration itself (set by NewTable options or Configure)
 // or the underlying io.Writer.
+// Counters that have a Reset() method, such as the tw.LineCounter added by
+// WithLineCounter, are reset too, so Lines() counts only what is rendered
+// after the reset. Other counters keep their totals.
 func (t *Table) Reset() {
 	t.logger.Debug("Reset() called. Clearing table data and render state.")
+
+	// The counters keep the same instances, so Counters() still returns
+	// the ones the caller passed in.
+	for _, c := range t.counters {
+		if r, ok := c.(interface{ Reset() }); ok {
+			r.Reset()
+		}
+	}
 
 	// Clear data slices
 	t.rows = nil    // Or t.rows = make([][]string, 0)
 	t.headers = nil // Or t.headers = make([][]string, 0)
 	t.footers = nil // Or t.footers = make([][]string, 0)
+	t.nilRows = 0
 	t.rawHeaders = nil
 	t.rawFooters = nil
 
@@ -513,6 +534,7 @@ func (t *Table) Reset() {
 	t.lastRenderedMergeState = tw.NewMapper[int, tw.MergeState]() // Re-initialize
 	t.lastRenderedPosition = ""
 	t.streamNumCols = 0
+	t.streamHeldRows = nil
 
 	// The stringer and its cache are part of the table's configuration,
 	if t.stringerCache == nil {
@@ -580,19 +602,17 @@ func (t *Table) buildAligns(config tw.CellConfig) map[int]tw.Align {
 	effectiveGlobalAlign := config.Formatting.Alignment
 	if effectiveGlobalAlign == tw.Empty || effectiveGlobalAlign == tw.Skip {
 		effectiveGlobalAlign = config.Alignment.Global
-		if config.Formatting.Alignment != tw.Empty && config.Formatting.Alignment != tw.Skip {
-			t.logger.Warnf("Using deprecated CellFormatting.Alignment (%s). Migrate to CellConfig.Alignment.Global.", config.Formatting.Alignment)
-		}
+	} else {
+		t.logger.Warnf("Using deprecated CellFormatting.Alignment (%s). Migrate to CellConfig.Alignment.Global.", config.Formatting.Alignment)
 	}
 
 	// Use per-column alignments, preferring deprecated ColumnAligns
 	effectivePerColumn := config.ColumnAligns
-	if len(effectivePerColumn) == 0 && len(config.Alignment.PerColumn) > 0 {
+	if len(effectivePerColumn) > 0 {
+		t.logger.Warnf("Using deprecated CellConfig.ColumnAligns (%v). Migrate to CellConfig.Alignment.PerColumn.", config.ColumnAligns)
+	} else if len(config.Alignment.PerColumn) > 0 {
 		effectivePerColumn = make([]tw.Align, len(config.Alignment.PerColumn))
 		copy(effectivePerColumn, config.Alignment.PerColumn)
-		if len(config.ColumnAligns) > 0 {
-			t.logger.Warnf("Using deprecated CellConfig.ColumnAligns (%v). Migrate to CellConfig.Alignment.PerColumn.", config.ColumnAligns)
-		}
 	}
 
 	// Log input for debugging

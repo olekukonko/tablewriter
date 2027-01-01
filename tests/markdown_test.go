@@ -381,6 +381,34 @@ func TestMarkdownEscapedPipesWidenColumn(t *testing.T) {
 	}
 }
 
+func TestMarkdownStreamEscapedPipesWidenColumn(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf,
+		tablewriter.WithRenderer(renderer.NewMarkdown()),
+		tablewriter.WithStreaming(tw.StreamConfig{Enable: true}),
+	)
+	if err := table.Start(); err != nil {
+		t.Fatal(err)
+	}
+	table.Header("rain|rain|rain|rain", "university town")
+	if err := table.Append("Four seasons", "Portsmouth"); err != nil {
+		t.Fatal(err)
+	}
+	if err := table.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	lines := strings.Split(strings.TrimSuffix(buf.String(), "\n"), "\n")
+	if len(lines) != 3 || !strings.Contains(lines[0], `RAIN\|RAIN\|RAIN\|RAIN`) {
+		t.Fatalf("unexpected Markdown output:\n%s", buf.String())
+	}
+	for _, line := range lines[1:] {
+		if twwidth.Width(line) != twwidth.Width(lines[0]) {
+			t.Fatalf("streamed lines have different widths:\n%s", buf.String())
+		}
+	}
+}
+
 func TestMarkdownEscapesPipes(t *testing.T) {
 	var buf bytes.Buffer
 	table := tablewriter.NewTable(&buf,
@@ -589,6 +617,91 @@ func TestMarkdownLongValues(t *testing.T) {
 	if !visualCheck(t, "MarkdownLongValues", buf.String(), expected) {
 		t.Error(table.Debug())
 	}
+}
+
+// A Markdown row is a single line, so a word wider than its column can't be
+// broken: joining the parts with a space would change the word.
+func TestMarkdownLongWords(t *testing.T) {
+	const link = "https://example.com/some/long/path"
+	run := func(t *testing.T, stream bool, opts ...tablewriter.Option) string {
+		t.Helper()
+		var buf bytes.Buffer
+		opts = append(opts,
+			tablewriter.WithRenderer(renderer.NewMarkdown()),
+			tablewriter.WithHeaderAutoFormat(tw.Off),
+			tablewriter.WithStreaming(tw.StreamConfig{Enable: stream}),
+		)
+		table := tablewriter.NewTable(&buf, opts...)
+		if stream {
+			if err := table.Start(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		table.Header([]string{"Name", "Link"})
+		table.Append([]string{"Ann", "none"})
+		table.Append([]string{link, "see " + link})
+		table.Footer([]string{link, link})
+		finish := table.Render
+		if stream {
+			finish = table.Close
+		}
+		if err := finish(); err != nil {
+			t.Fatal(err)
+		}
+		return buf.String()
+	}
+
+	t.Run("streaming with default options", func(t *testing.T) {
+		expected := `
+|  Name  |  Link  |
+|:-------|:-------|
+| Ann    | none   |
+| https://example.com/some/long/path | see https://example.com/some/long/path |
+| https://example.com/some/long/path | https://example.com/some/long/path |
+`
+		visualCheck(t, "MarkdownLongWordsStreaming", run(t, true), expected)
+	})
+
+	limits := map[string]tablewriter.Option{
+		"row width":    tablewriter.WithRowMaxWidth(20),
+		"footer width": tablewriter.WithFooterMaxWidth(20),
+		"table width":  tablewriter.WithMaxWidth(30),
+	}
+	wraps := map[string]int{"normal": tw.WrapNormal, "break": tw.WrapBreak}
+	for limitName, limit := range limits {
+		for wrapName, wrap := range wraps {
+			for _, stream := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s, wrap %s, stream %v", limitName, wrapName, stream), func(t *testing.T) {
+					out := run(t, stream, limit, tablewriter.WithRowAutoWrap(wrap), tablewriter.WithFooterAutoWrap(wrap))
+					// one link in each cell of the last row and of the footer
+					if got := strings.Count(out, link); got != 4 {
+						t.Errorf("got %d of 4 links in\n%s", got, out)
+					}
+				})
+			}
+		}
+	}
+
+	t.Run("header", func(t *testing.T) {
+		var buf bytes.Buffer
+		table := tablewriter.NewTable(&buf,
+			tablewriter.WithRenderer(renderer.NewMarkdown()),
+			tablewriter.WithHeaderAutoFormat(tw.Off),
+			tablewriter.WithHeaderAutoWrap(tw.WrapNormal),
+			tablewriter.WithHeaderMaxWidth(10),
+		)
+		table.Header([]string{"Configuration key", "Documentation"})
+		table.Append([]string{"a", "b"})
+		if err := table.Render(); err != nil {
+			t.Fatal(err)
+		}
+		expected := `
+| Configuration key | Documentation |
+|:--------------|:--------------|
+| a             | b             |
+`
+		visualCheck(t, "MarkdownLongWordsHeader", buf.String(), expected)
+	})
 }
 
 func TestMarkdownMixedAlignments(t *testing.T) {

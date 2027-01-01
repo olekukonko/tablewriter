@@ -1899,7 +1899,7 @@ echo dance,with,me | csv2table -p=true -h=false
 A typical run looks like this:
 
 ```bash
-csv2table -f test.csv -h true -a left
+csv2table -f test.csv -h=true -a left
 ```
 
 ### Flags
