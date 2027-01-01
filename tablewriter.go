@@ -795,6 +795,12 @@ func (t *Table) printTopBottomCaption(w io.Writer, actualTableWidth int) {
 	}
 	t.logger.Debugf("[printCaption] Final paddingTargetWidth for tw.Pad: %d", paddingTargetWidth)
 
+	_, isMarkdown := t.renderer.(*renderer.Markdown)
+	isTopCaption := currentCaptionSpot <= tw.SpotTopRight
+	if isMarkdown && !isTopCaption {
+		w.Write([]byte(tw.NewLine))
+	}
+
 	for i, line := range wrappedCaptionLines {
 		align := t.caption.Align
 		if align == "" || align == tw.AlignNone {
@@ -806,7 +812,7 @@ func (t *Table) printTopBottomCaption(w io.Writer, actualTableWidth int) {
 		// than the table stays on one over-long line; padding it here would
 		// silently drop the overflow. Emit such a line unchanged instead.
 		var paddedLine string
-		if twwidth.Width(line) > paddingTargetWidth {
+		if isMarkdown || twwidth.Width(line) > paddingTargetWidth {
 			paddedLine = line
 		} else {
 			paddedLine = tw.Pad(line, " ", paddingTargetWidth, align)
@@ -814,6 +820,10 @@ func (t *Table) printTopBottomCaption(w io.Writer, actualTableWidth int) {
 		t.logger.Debugf("[printCaption] Printing line %d: InputLine=%q, Align=%s, PaddingTargetWidth=%d, PaddedLine=%q",
 			i, line, align, paddingTargetWidth, paddedLine)
 		w.Write([]byte(paddedLine))
+		w.Write([]byte(tw.NewLine))
+	}
+
+	if isMarkdown && isTopCaption {
 		w.Write([]byte(tw.NewLine))
 	}
 

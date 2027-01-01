@@ -375,3 +375,46 @@ text.
 		}
 	})
 }
+
+func TestMarkdownCaptionIsNotTableRow(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		for _, spot := range []tw.Spot{tw.SpotTopCenter, tw.SpotBottomCenter} {
+			var buf bytes.Buffer
+			table := tablewriter.NewTable(&buf,
+				tablewriter.WithRenderer(renderer.NewMarkdown()),
+				tablewriter.WithStreaming(tw.StreamConfig{Enable: stream}))
+			table.Caption(tw.Caption{Text: "cap", Spot: spot})
+			if stream {
+				if err := table.Start(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			table.Header("Name", "Description")
+			table.Append("a", "a long enough cell")
+			var err error
+			if stream {
+				err = table.Close()
+			} else {
+				err = table.Render()
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			body := strings.Trim(buf.String(), "\n")
+			if spot == tw.SpotTopCenter {
+				body = strings.TrimPrefix(body, "cap\n\n")
+			} else {
+				body = strings.TrimSuffix(body, "\n\ncap")
+			}
+			lines := strings.Split(body, "\n")
+			if len(lines) != 3 {
+				t.Errorf("stream=%v spot=%v: caption is not separated from the table:\n%s", stream, spot, buf.String())
+			}
+			for _, line := range lines {
+				if !strings.HasPrefix(line, "|") {
+					t.Errorf("stream=%v spot=%v: line %q is not a table row", stream, spot, line)
+				}
+			}
+		}
+	}
+}
