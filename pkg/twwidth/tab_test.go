@@ -2,6 +2,8 @@ package twwidth_test
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/olekukonko/tablewriter/pkg/twwidth"
@@ -64,5 +66,37 @@ func TestTabinalSetWidth(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestEditorConfigStopsAtRoot(t *testing.T) {
+	for _, name := range []string{"TABWIDTH", "TS", "VIM_TABSTOP", "TERM"} {
+		t.Setenv(name, "")
+	}
+	parent := t.TempDir()
+	project := filepath.Join(parent, "project")
+	if err := os.Mkdir(project, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for dir, content := range map[string]string{
+		parent:  "[*]\nindent_size = 3\n",
+		project: "root = true\n\n[*]\ncharset = utf-8\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, ".editorconfig"), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(project); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(wd) })
+
+	var tab twwidth.Tabinal
+	if got := tab.Size(); got != twwidth.TabWidthDefault {
+		t.Errorf("Size() = %d, want %d: the search went past root = true", got, twwidth.TabWidthDefault)
 	}
 }
