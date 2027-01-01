@@ -59,6 +59,12 @@ func TestParseDelimiter(t *testing.T) {
 		{in: "ab", wantRune: 'a', wantOK: true},
 		{in: "§", wantRune: '§', wantOK: true},
 		{in: "", wantRune: ',', wantOK: false},
+		{in: "\"abc", wantRune: ',', wantOK: false},
+		{in: "\x00", wantRune: ',', wantOK: false},
+		{in: "\r", wantRune: ',', wantOK: false},
+		{in: "\n", wantRune: ',', wantOK: false},
+		{in: "\xff", wantRune: ',', wantOK: false},
+		{in: "\ufffd", wantRune: ',', wantOK: false},
 	}
 	for _, tc := range tests {
 		gotRune, gotOK := parseDelimiter(tc.in)
