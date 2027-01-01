@@ -73,6 +73,37 @@ func TestHTMLDropsANSISequences(t *testing.T) {
 	}
 }
 
+func TestHTMLBatchedHeaderAndFooter(t *testing.T) {
+	h := NewHTML(HTMLConfig{EscapeContent: true, HeaderRowClass: "head", FooterRowClass: "foot"})
+	var buf strings.Builder
+	if err := h.Start(&buf); err != nil {
+		t.Fatal(err)
+	}
+	h.Header([][]string{{"Sales"}, {"Q1", "Q2"}}, tw.Formatting{})
+	h.Row([]string{"3", "4"}, tw.Formatting{})
+	h.Footer([][]string{nil, {"Total", "7"}, {"A & B"}}, tw.Formatting{})
+	if err := h.Close(); err != nil {
+		t.Fatal(err)
+	}
+	const want = `<table>
+<thead>
+  <tr class="head"><th style="text-align: center;">Sales</th></tr>
+  <tr class="head"><th style="text-align: center;">Q1</th><th style="text-align: center;">Q2</th></tr>
+</thead>
+<tbody>
+  <tr><td style="text-align: left;">3</td><td style="text-align: left;">4</td></tr>
+</tbody>
+<tfoot>
+  <tr class="foot"><td style="text-align: right;">Total</td><td style="text-align: right;">7</td></tr>
+  <tr class="foot"><td style="text-align: right;">A &amp; B</td></tr>
+</tfoot>
+</table>
+`
+	if got := buf.String(); got != want {
+		t.Fatalf("batched sections rendered as:\n%s\nwant:\n%s", got, want)
+	}
+}
+
 func TestHTMLLiteralBreakPlaceholder(t *testing.T) {
 	const marker = "[[--HTML_RENDERER_BR_PLACEHOLDER--]]"
 	var buf strings.Builder
