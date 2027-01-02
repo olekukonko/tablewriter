@@ -907,3 +907,41 @@ func TestSVGCellsAfterHorizontalMerge(t *testing.T) {
 		t.Error(table.Debug())
 	}
 }
+
+// TestSVGCellsAfterVerticalMerge verifies that the cells after a vertically merged cell
+// with several lines stay in their own columns on every line.
+func TestSVGCellsAfterVerticalMerge(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf,
+		tablewriter.WithRenderer(renderer.NewSVG(defaultSVGConfigForTests(false))),
+		tablewriter.WithRowMergeMode(tw.MergeVertical),
+	)
+	for _, row := range [][]string{
+		{"Red\nfruit", "Apple\nsweet", "1"},
+		{"Red\nfruit", "Cherry\nsour", "2"},
+	} {
+		if err := table.Append(row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := table.Render(); err != nil {
+		t.Fatal(err)
+	}
+
+	// The texts of each column from top to bottom, by the x position they start at.
+	columns := map[string][]string{}
+	for _, m := range regexp.MustCompile(`<text x="([0-9.]+)"[^>]*>([^<]*)</text>`).FindAllStringSubmatch(buf.String(), -1) {
+		columns[m[1]] = append(columns[m[1]], m[2])
+	}
+	for x, expected := range map[string][]string{
+		"41.00": {"Apple", "sweet", "Cherry", "sour"},
+		"84.00": {"1", "", "2", ""},
+	} {
+		if !slices.Equal(columns[x], expected) {
+			t.Errorf("column at x=%s: got %q, want %q", x, columns[x], expected)
+		}
+	}
+	if t.Failed() {
+		t.Error(table.Debug())
+	}
+}
