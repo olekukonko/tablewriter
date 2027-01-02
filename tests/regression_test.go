@@ -1007,6 +1007,28 @@ func TestWrapNormalSplitColoredWordStaysBalanced(t *testing.T) {
 	}
 }
 
+func TestWrapNormalPreservesLongNumbersWithNoBreakSpaces(t *testing.T) {
+	for _, space := range []rune{'\u00a0', '\u2007', '\u202f'} {
+		t.Run(fmt.Sprintf("%U", space), func(t *testing.T) {
+			var buf bytes.Buffer
+			table := tablewriter.NewTable(&buf, tablewriter.WithMaxWidth(10), tablewriter.WithRowAutoWrap(tw.WrapNormal))
+			integer := "12" + string(space) + "345"
+			if err := table.Append([]string{integer + ".67"}); err != nil {
+				t.Fatal(err)
+			}
+			if err := table.Render(); err != nil {
+				t.Fatal(err)
+			}
+
+			// Six columns of content fit between the borders and padding.
+			want := "┌────────┐\n│ " + integer + " │\n│ .67    │\n└────────┘\n"
+			if got := buf.String(); got != want {
+				t.Fatalf("got:\n%s\nwant:\n%s", got, want)
+			}
+		})
+	}
+}
+
 // Regression Test
 // twwarp.WrapString widens its limit to the longest word, so a word wider than
 // a fixed column made WrapNormal build lines wider than the column, and the
