@@ -174,6 +174,7 @@ func WithFooterAutoWrap(wrap int) Option {
 func WithFooterCallbacks(callbacks tw.CellCallbacks) Option {
 	return func(target *Table) {
 		target.config.Footer.Callbacks = callbacks
+		target.config.Footer.Callbacks.PerColumn = clonePerColumn(callbacks.PerColumn)
 		if target.logger != nil {
 			target.logger.Debug("Option: WithFooterCallbacks applied to Table.")
 		}
@@ -207,6 +208,7 @@ func WithFooterControl(control tw.Control) Option {
 func WithFooterFilter(filter tw.CellFilter) Option {
 	return func(target *Table) {
 		target.config.Footer.Filter = filter
+		target.config.Footer.Filter.PerColumn = clonePerColumn(filter.PerColumn)
 		if target.logger != nil {
 			target.logger.Debug("Option: WithFooterFilter applied to Table.")
 		}
@@ -301,6 +303,7 @@ func WithHeaderAutoWrap(wrap int) Option {
 func WithHeaderCallbacks(callbacks tw.CellCallbacks) Option {
 	return func(target *Table) {
 		target.config.Header.Callbacks = callbacks
+		target.config.Header.Callbacks.PerColumn = clonePerColumn(callbacks.PerColumn)
 		if target.logger != nil {
 			target.logger.Debug("Option: WithHeaderCallbacks applied to Table.")
 		}
@@ -334,6 +337,7 @@ func WithHeaderControl(control tw.Control) Option {
 func WithHeaderFilter(filter tw.CellFilter) Option {
 	return func(target *Table) {
 		target.config.Header.Filter = filter
+		target.config.Header.Filter.PerColumn = clonePerColumn(filter.PerColumn)
 		if target.logger != nil {
 			target.logger.Debug("Option: WithHeaderFilter applied to Table.")
 		}
@@ -514,6 +518,7 @@ func WithRowAutoWrap(wrap int) Option {
 func WithRowCallbacks(callbacks tw.CellCallbacks) Option {
 	return func(target *Table) {
 		target.config.Row.Callbacks = callbacks
+		target.config.Row.Callbacks.PerColumn = clonePerColumn(callbacks.PerColumn)
 		if target.logger != nil {
 			target.logger.Debug("Option: WithRowCallbacks applied to Table.")
 		}
@@ -536,6 +541,7 @@ func WithRowConfig(config tw.CellConfig) Option {
 func WithRowFilter(filter tw.CellFilter) Option {
 	return func(target *Table) {
 		target.config.Row.Filter = filter
+		target.config.Row.Filter.PerColumn = clonePerColumn(filter.PerColumn)
 		if target.logger != nil {
 			target.logger.Debug("Option: WithRowFilter applied to Table.")
 		}
