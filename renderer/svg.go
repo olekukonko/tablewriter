@@ -461,9 +461,8 @@ func (s *SVG) calculateAllColumnWidths() {
 			}
 			lineCtx := s.allVisualLineCtx[sectionIdx][lineIdx]
 			currentTableCol := 0
-			currentVisualCol := 0
-			for currentVisualCol < len(visualLineData) && currentTableCol < s.maxCols {
-				cellContent := visualLineData[currentVisualCol]
+			for currentTableCol < len(visualLineData) && currentTableCol < s.maxCols {
+				cellContent := visualLineData[currentTableCol]
 				cellCtx := tw.CellContext{}
 				if lineCtx.Row.Current != nil {
 					if c, ok := lineCtx.Row.Current[currentTableCol]; ok {
@@ -506,7 +505,6 @@ func (s *SVG) calculateAllColumnWidths() {
 					}
 				}
 				currentTableCol += hSpan
-				currentVisualCol++
 			}
 		}
 	}
@@ -664,7 +662,6 @@ func (s *SVG) renderVisualLine(visualLineData []string, ctx tw.Formatting, posit
 		}
 	}
 	currentX := s.config.StrokeWidth
-	currentVisualCellIdx := 0
 	for tableColIdx := 0; tableColIdx < s.maxCols; {
 		if tableColIdx >= len(s.calculatedColWidths) {
 			s.debug("Table Col %d out of bounds for widths", tableColIdx)
@@ -684,8 +681,8 @@ func (s *SVG) renderVisualLine(visualLineData []string, ctx tw.Formatting, posit
 			continue
 		}
 		cellContentFromVisualLine := tw.Empty
-		if currentVisualCellIdx < len(visualLineData) {
-			cellContentFromVisualLine = visualLineData[currentVisualCellIdx]
+		if tableColIdx < len(visualLineData) {
+			cellContentFromVisualLine = visualLineData[tableColIdx]
 		}
 		cellCtx := tw.CellContext{}
 		if ctx.Row.Current != nil {
@@ -749,9 +746,6 @@ func (s *SVG) renderVisualLine(visualLineData []string, ctx tw.Formatting, posit
 		}
 		if rectWidth <= 0 {
 			tableColIdx += hSpan
-			if hSpan > 0 {
-				currentVisualCellIdx++
-			}
 			continue
 		}
 		row := s.numVisualRowsDrawn - 1
@@ -810,7 +804,6 @@ func (s *SVG) renderVisualLine(visualLineData []string, ctx tw.Formatting, posit
 			textX, textY, html.EscapeString(textColor), cellTextAnchor, escapedCell, "\n")
 		currentX += rectWidth + s.config.StrokeWidth
 		tableColIdx += hSpan
-		currentVisualCellIdx++
 	}
 	s.currentY += singleVisualRowHeight + s.config.StrokeWidth
 }
