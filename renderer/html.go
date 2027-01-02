@@ -123,47 +123,21 @@ func (h *HTML) Footer(footers [][]string, ctx tw.Formatting) {
 		h.logger.Debug("WARN: Footer called before Start")
 		return
 	}
-	if len(footers) == 0 || len(footers[0]) == 0 {
-		h.logger.Debug("Footer: No footers")
-		return
-	}
-
-	// Each line of a multi-line footer arrives as its own call; keep them in one <tfoot>.
-	if !h.tfootStarted {
-		h.closePreviousSection()
-		classAttr := tw.Empty
-		if h.config.FooterClass != tw.Empty {
-			classAttr = fmt.Sprintf(` class="%s"`, html.EscapeString(h.config.FooterClass))
-		}
-		fmt.Fprintf(h.w, "<tfoot%s>\n", classAttr)
-		h.tfootStarted = true
-	}
-
-	footerRow := footers[0]
-	numCols := columnCountFromCells(ctx.Row.Current, len(footerRow))
-
-	indent := "  "
-	rowClassAttr := tw.Empty
-	if h.config.FooterRowClass != tw.Empty {
-		rowClassAttr = fmt.Sprintf(` class="%s"`, html.EscapeString(h.config.FooterRowClass))
-	}
-	fmt.Fprintf(h.w, "%s<tr%s>", indent, rowClassAttr)
-
-	for colIdx := 0; colIdx < numCols; {
-		// Skip columns consumed by vertical merges
-		if remainingSpan, merging := h.vMergeTrack[colIdx]; merging && remainingSpan > 1 {
-			h.logger.Debugf("Footer: Skipping col %d due to vmerge", colIdx)
-			h.vMergeTrack[colIdx]--
-			if h.vMergeTrack[colIdx] <= 1 {
-				delete(h.vMergeTrack, colIdx)
-			}
-			colIdx++
+	for _, row := range footers {
+		if len(row) == 0 {
 			continue
 		}
-
-		colIdx += h.renderRowCell(footerRow, ctx.Row.Current, tw.Footer, colIdx)
+		if !h.tfootStarted {
+			h.closePreviousSection()
+			classAttr := tw.Empty
+			if h.config.FooterClass != tw.Empty {
+				classAttr = fmt.Sprintf(` class="%s"`, html.EscapeString(h.config.FooterClass))
+			}
+			fmt.Fprintf(h.w, "<tfoot%s>\n", classAttr)
+			h.tfootStarted = true
+		}
+		h.renderRow(row, ctx.Row.Current, tw.Footer, h.config.FooterRowClass)
 	}
-	fmt.Fprintf(h.w, "</tr>\n")
 }
 
 // Header renders the <thead> section with header rows, supporting horizontal merges.
@@ -172,47 +146,21 @@ func (h *HTML) Header(headers [][]string, ctx tw.Formatting) {
 		h.logger.Debug("WARN: Header called before Start")
 		return
 	}
-	if len(headers) == 0 || len(headers[0]) == 0 {
-		h.logger.Debug("Header: No headers")
-		return
-	}
-
-	// Each line of a multi-line header arrives as its own call; keep them in one <thead>.
-	if !h.theadStarted {
-		h.closePreviousSection()
-		classAttr := tw.Empty
-		if h.config.HeaderClass != tw.Empty {
-			classAttr = fmt.Sprintf(` class="%s"`, html.EscapeString(h.config.HeaderClass))
-		}
-		fmt.Fprintf(h.w, "<thead%s>\n", classAttr)
-		h.theadStarted = true
-	}
-
-	headerRow := headers[0]
-	numCols := columnCountFromCells(ctx.Row.Current, len(headerRow))
-
-	indent := "  "
-	rowClassAttr := tw.Empty
-	if h.config.HeaderRowClass != tw.Empty {
-		rowClassAttr = fmt.Sprintf(` class="%s"`, html.EscapeString(h.config.HeaderRowClass))
-	}
-	fmt.Fprintf(h.w, "%s<tr%s>", indent, rowClassAttr)
-
-	for colIdx := 0; colIdx < numCols; {
-		// Skip columns consumed by vertical merges
-		if remainingSpan, merging := h.vMergeTrack[colIdx]; merging && remainingSpan > 1 {
-			h.logger.Debugf("Header: Skipping col %d due to vmerge", colIdx)
-			h.vMergeTrack[colIdx]--
-			if h.vMergeTrack[colIdx] <= 1 {
-				delete(h.vMergeTrack, colIdx)
-			}
-			colIdx++
+	for _, row := range headers {
+		if len(row) == 0 {
 			continue
 		}
-
-		colIdx += h.renderRowCell(headerRow, ctx.Row.Current, tw.Header, colIdx)
+		if !h.theadStarted {
+			h.closePreviousSection()
+			classAttr := tw.Empty
+			if h.config.HeaderClass != tw.Empty {
+				classAttr = fmt.Sprintf(` class="%s"`, html.EscapeString(h.config.HeaderClass))
+			}
+			fmt.Fprintf(h.w, "<thead%s>\n", classAttr)
+			h.theadStarted = true
+		}
+		h.renderRow(row, ctx.Row.Current, tw.Header, h.config.HeaderRowClass)
 	}
-	fmt.Fprintf(h.w, "</tr>\n")
 }
 
 // Line is a no-op for HTML rendering, as structural lines are handled by tags.
@@ -293,12 +241,16 @@ func (h *HTML) flushRow() {
 	h.pendingRow = nil
 
 	h.logger.Debugf("Rendering row data: %v", row)
-	numCols := columnCountFromCells(ctx.Row.Current, len(row))
+	h.renderRow(row, ctx.Row.Current, tw.Row, h.config.RowClass)
+}
+
+func (h *HTML) renderRow(row []string, cells map[int]tw.CellContext, pos tw.Position, class string) {
+	numCols := columnCountFromCells(cells, len(row))
 
 	indent := "  "
 	rowClassAttr := tw.Empty
-	if h.config.RowClass != tw.Empty {
-		rowClassAttr = fmt.Sprintf(` class="%s"`, html.EscapeString(h.config.RowClass))
+	if class != tw.Empty {
+		rowClassAttr = fmt.Sprintf(` class="%s"`, html.EscapeString(class))
 	}
 	fmt.Fprintf(h.w, "%s<tr%s>", indent, rowClassAttr)
 
@@ -314,7 +266,7 @@ func (h *HTML) flushRow() {
 			continue
 		}
 
-		colIdx += h.renderRowCell(row, ctx.Row.Current, tw.Row, colIdx)
+		colIdx += h.renderRowCell(row, cells, pos, colIdx)
 	}
 	fmt.Fprintf(h.w, "</tr>\n")
 }
