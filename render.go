@@ -344,7 +344,7 @@ func (t *Table) processVariadic(elements []any) []any {
 
 // unpackCells returns the elements of a slice or array as separate cells, so
 // that Header and Footer read []int, []float64, an array or a named slice type
-// the way Append does. A value that formats itself and a []byte, which is
+// the way Append does. A value that formats itself and a byte slice, which is
 // text, stay one cell.
 func unpackCells(value any) ([]any, bool) {
 	switch value.(type) {
@@ -353,6 +353,12 @@ func unpackCells(value any) ([]any, bool) {
 	}
 	rv := reflect.ValueOf(value)
 	if rv.Kind() != reflect.Slice && rv.Kind() != reflect.Array {
+		return nil, false
+	}
+	// The []byte case above does not match named types such as sql.RawBytes,
+	// but they hold text just the same, so they stay one cell instead of
+	// becoming one cell per byte.
+	if rv.Kind() == reflect.Slice && rv.Type().Elem() == reflect.TypeFor[byte]() {
 		return nil, false
 	}
 	out := make([]any, rv.Len())
