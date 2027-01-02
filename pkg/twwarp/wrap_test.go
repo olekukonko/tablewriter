@@ -369,3 +369,26 @@ func TestSplitLongWordsSplitsAcrossNoBreakSpaces(t *testing.T) {
 		}
 	}
 }
+
+func TestSplitLongWordsWithSpaces(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		in   string
+		lim  int
+		want []string
+	}{
+		{"no leading spaces", "abcdefgh ij", 4, []string{"abcd", "efgh", "ij"}},
+		{"words fit", "  ab cd", 6, []string{"  ab", "  cd"}},
+		{"word fits only without the spaces", "  abcdef", 6, []string{"  abcd", "  ef"}},
+		{"wide characters", " 日本語", 4, []string{" 日", " 本", " 語"}},
+		{"leading spaces wider than limit", "        abcde", 6, []string{"  abcd", "  e"}},
+		{"no room for leading spaces", "  日本", 2, []string{"日", "本"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, lim := WrapStringWithSpaces(SplitLongWordsWithSpaces(tc.in, tc.lim), tc.lim)
+			if !reflect.DeepEqual(got, tc.want) || lim > tc.lim {
+				t.Errorf("lines of %q at %d = (%q, %d), want %q", tc.in, tc.lim, got, lim, tc.want)
+			}
+		})
+	}
+}

@@ -1128,3 +1128,46 @@ func TestWrapNormalKeepsTextJoinedByNoBreakSpaces(t *testing.T) {
 		t.Errorf("got:\n%s\nwant:\n%s", got, want)
 	}
 }
+
+// Regression Test
+// With TrimSpace off the leading spaces of a cell are repeated on every wrapped
+// line, so a long word has to be split to the width left beside them. It was
+// split to the full column width and the renderer cut off the rest.
+func TestWrapNormalIndentedLongWordFitsColumn(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		var buf bytes.Buffer
+		widths := tw.NewMapper[int, int]()
+		widths.Set(0, 12)
+		table := tablewriter.NewTable(&buf, tablewriter.WithConfig(tablewriter.Config{
+			Behavior: tw.Behavior{TrimSpace: tw.Off},
+			Widths:   tw.CellWidth{PerColumn: widths},
+			Row:      tw.CellConfig{Formatting: tw.CellFormatting{AutoWrap: tw.WrapNormal}},
+			Stream:   tw.StreamConfig{Enable: stream},
+		}))
+		if stream {
+			if err := table.Start(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		table.Append([]string{"src"})
+		table.Append([]string{"  renderer"})
+		table.Append([]string{"    blueprint.go"})
+		finish := table.Render
+		if stream {
+			finish = table.Close
+		}
+		if err := finish(); err != nil {
+			t.Fatal(err)
+		}
+
+		expected := `
+┌────────────┐
+│ src        │
+│   renderer │
+│     bluepr │
+│     int.go │
+└────────────┘
+`
+		visualCheck(t, "WrapNormalIndentedLongWordFitsColumn", buf.String(), expected)
+	}
+}
