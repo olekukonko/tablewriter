@@ -25,6 +25,8 @@ type Markdown struct {
 	pendingHeader    []string
 	pendingSeparator bool
 	pendingSepCtx    tw.Formatting
+	// Columns that have a cell of their own in the separator, and so in the table
+	columns map[int]bool
 	// Lines of the current body or footer row, written as one line once the row ends
 	pendingRow    [][]string
 	pendingRowCtx tw.Formatting
@@ -130,6 +132,7 @@ func (m *Markdown) Reset() {
 	m.bodyResolved = false
 	m.pendingHeader = nil
 	m.pendingSeparator = false
+	m.columns = nil
 	m.pendingRow = nil
 	m.logger.Info("Reset: Cleared alignment caches")
 }
@@ -187,6 +190,7 @@ func (m *Markdown) Start(w io.Writer) error {
 	m.bodyResolved = false
 	m.pendingHeader = nil
 	m.pendingSeparator = false
+	m.columns = nil
 	m.pendingRow = nil
 	m.w = w
 	m.logger.Debug("Markdown.Start() called.")
@@ -325,7 +329,7 @@ func (m *Markdown) renderMarkdownLine(line []string, ctx tw.Formatting, isHeader
 	}
 	separator := m.config.Symbols.Column()
 	output.WriteString(prefix)
-	wroteCell := false
+	written := 0
 	hidden := 0
 
 	colIndex := 0
@@ -365,13 +369,13 @@ func (m *Markdown) renderMarkdownLine(line []string, ctx tw.Formatting, isHeader
 			cellCtx.Padding = defaultPadding
 		}
 
-		if wroteCell {
+		if written > 0 {
 			output.WriteString(separator)
 			m.logger.Call(func(l *ll.Logger) {
 				l.Debugf("renderMarkdownLine: Added separator '%s' before col %d", separator, colIndex)
 			})
 		}
-		wroteCell = true
+		written++
 
 		visualWidth := 0
 		if merge.Present {
@@ -389,8 +393,20 @@ func (m *Markdown) renderMarkdownLine(line []string, ctx tw.Formatting, isHeader
 			visualWidth = 0
 		}
 
+		emptyCells := ""
+		if merge.Present && !isHeaderSep {
+			missing := m.missingCells(ctx.Row.Current, colIndex+span, numCols, written)
+			emptyCells = strings.Repeat(separator, missing)
+			written += missing
+			visualWidth = max(visualWidth-twwidth.Width(emptyCells), 0)
+		}
+
 		var formattedSegment string
 		if isHeaderSep {
+			if m.columns == nil {
+				m.columns = make(map[int]bool)
+			}
+			m.columns[colIndex] = true
 			// Separator: use body alignment (if resolved) else header alignment
 			headerAlign := tw.AlignNone
 			if colIndex < len(m.headerAlignment) {
@@ -439,6 +455,7 @@ func (m *Markdown) renderMarkdownLine(line []string, ctx tw.Formatting, isHeader
 			}
 		}
 		output.WriteString(formattedSegment)
+		output.WriteString(emptyCells)
 		m.logger.Call(func(l *ll.Logger) {
 			l.Debugf("renderMarkdownLine: Wrote col %d (span %d, width %d): '%s'",
 				colIndex, span, visualWidth, formattedSegment)
@@ -446,7 +463,7 @@ func (m *Markdown) renderMarkdownLine(line []string, ctx tw.Formatting, isHeader
 		colIndex += span
 	}
 
-	if !wroteCell {
+	if written == 0 {
 		return
 	}
 	// After hiding columns, keep a leading delimiter so the last column
@@ -463,6 +480,41 @@ func (m *Markdown) renderMarkdownLine(line []string, ctx tw.Formatting, isHeader
 	}
 	m.w.Write([]byte(text))
 	m.logger.Debugf("renderMarkdownLine: Final line: %s", strings.TrimSuffix(text, tw.NewLine))
+}
+
+// missingCells returns how many empty cells to write after a merged cell so that the cell starting
+// at or after column next lands under its header, when written cells come before it. Markdown has no
+// column spans, so without them the cells after a merge move to the left. It is zero when no cell
+// follows, because a row may end early, and it never pushes a cell past the last header.
+func (m *Markdown) missingCells(row map[int]tw.CellContext, next, numCols, written int) int {
+	target, following := -1, 0
+	for next < numCols {
+		span := 1
+		if merge := row[next].Merge.Horizontal; merge.Present && merge.Start {
+			span = max(1, merge.Span)
+		}
+		for col := next; col < next+span; col++ {
+			if col < len(m.autoHidden) && m.autoHidden[col] {
+				continue
+			}
+			if following == 0 {
+				target = col
+			}
+			following++
+			break
+		}
+		next += span
+	}
+	if following == 0 {
+		return 0
+	}
+	before := -1
+	for col := range m.columns {
+		if col <= target {
+			before++
+		}
+	}
+	return max(min(before, len(m.columns)-following)-written, 0)
 }
 
 // resolveAlignmentRule applies the Deliberate Rules:

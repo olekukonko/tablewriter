@@ -558,6 +558,168 @@ func TestMarkdownHorizontalMerge(t *testing.T) {
 	}
 }
 
+// TestMarkdownMergeKeepsColumns verifies that the cells after a merged cell stay in their
+// own columns. Markdown has no column spans, so the merge leaves empty cells ("||").
+func TestMarkdownMergeKeepsColumns(t *testing.T) {
+	merge := tw.CellConfig{Merging: tw.CellMerging{Mode: tw.MergeHorizontal}}
+	tests := []struct {
+		name     string
+		config   tablewriter.Config
+		opts     []tablewriter.Option
+		header   []string
+		rows     [][]string
+		footer   []string
+		expected string
+		streamed string // empty when streaming is not tested
+	}{
+		{
+			name:   "row and footer",
+			config: tablewriter.Config{Row: merge, Footer: merge},
+			header: []string{"Item", "Note", "Price"},
+			rows:   [][]string{{"Milk", "Milk", "2"}, {"Eggs", "large", "3"}, {"none", "none", "none"}},
+			footer: []string{"Total", "Total", "5"},
+			expected: `
+| ITEM  | NOTE  | PRICE |
+|:------|:------|:------|
+| Milk         || 2     |
+| Eggs  | large | 3     |
+| none                  |
+| Total        || 5     |
+`,
+			streamed: `
+|  ITEM  |  NOTE  |  PRICE  |
+|:-------|:-------|:--------|
+| Milk           || 2       |
+| Eggs   | large  | 3       |
+| none                      |
+| Total          || 5       |
+`,
+		},
+		{
+			name:   "three columns",
+			config: tablewriter.Config{Row: merge},
+			header: []string{"A", "B", "C", "D"},
+			rows:   [][]string{{"same", "same", "same", "x"}},
+			expected: `
+|  A   |  B   |  C   | D |
+|:-----|:-----|:-----|:--|
+| same             ||| x |
+`,
+		},
+		{
+			name:   "header merged too",
+			config: tablewriter.Config{Header: merge, Row: merge},
+			header: []string{"Name", "Name", "City", "Age"},
+			rows:   [][]string{{"Bob", "Bob", "Rome", "30"}, {"Ann", "Ann", "Ann", "25"}},
+			expected: `
+|    NAME     | CITY | AGE |
+|:------------|:-----|:----|
+| Bob         | Rome | 30  |
+| Ann               || 25  |
+`,
+		},
+		{
+			name:   "merge starts inside a merged header",
+			config: tablewriter.Config{Header: merge, Row: merge},
+			header: []string{"Name", "Name", "City", "Age"},
+			rows:   [][]string{{"x", "y", "y", "30"}},
+			expected: `
+|    NAME     | CITY | AGE |
+|:------------|:-----|:----|
+| x    | y           | 30  |
+`,
+		},
+		{
+			name:   "merge ends inside a merged header",
+			config: tablewriter.Config{Header: merge, Row: merge},
+			header: []string{"Name", "City", "City", "Age"},
+			rows:   [][]string{{"x", "x", "y", "30"}},
+			expected: `
+| NAME |    CITY     | AGE |
+|:-----|:------------|:----|
+| x           | y    | 30  |
+`,
+		},
+		{
+			name:   "no value pushed past the last header",
+			config: tablewriter.Config{Header: merge, Row: merge},
+			header: []string{"A", "B", "City", "City"},
+			rows:   [][]string{{"x", "x", "y", "z"}},
+			expected: `
+| A | B |    CITY     |
+|:--|:--|:------------|
+| x     | y    | z    |
+`,
+		},
+		{
+			name:   "merge in the middle",
+			config: tablewriter.Config{Row: merge},
+			header: []string{"A", "B", "C", "D"},
+			rows:   [][]string{{"p", "same", "same", "q"}},
+			expected: `
+| A |  B   |  C   | D |
+|:--|:-----|:-----|:--|
+| p | same       || q |
+`,
+		},
+		{
+			name:   "hidden column in the merge",
+			config: tablewriter.Config{Footer: merge},
+			opts:   []tablewriter.Option{tablewriter.WithAutoHide(tw.On)},
+			header: []string{"A", "Empty", "C", "D"},
+			rows:   [][]string{{"x", "", "y", "1"}},
+			footer: []string{"", "", "Total", "1"},
+			expected: `
+| A |   C   | D |
+|:--|:------|:--|
+| x | y     | 1 |
+| Total    || 1 |
+`,
+		},
+	}
+	for _, tt := range tests {
+		for _, streaming := range []bool{false, true} {
+			expected := tt.expected
+			if streaming {
+				expected = tt.streamed
+			}
+			if expected == "" {
+				continue
+			}
+			t.Run(fmt.Sprintf("%s/streaming=%v", tt.name, streaming), func(t *testing.T) {
+				var buf bytes.Buffer
+				table := tablewriter.NewTable(&buf, append([]tablewriter.Option{
+					tablewriter.WithConfig(tt.config),
+					tablewriter.WithRenderer(renderer.NewMarkdown()),
+					tablewriter.WithStreaming(tw.StreamConfig{Enable: streaming}),
+				}, tt.opts...)...)
+				if streaming {
+					if err := table.Start(); err != nil {
+						t.Fatal(err)
+					}
+				}
+				table.Header(tt.header)
+				if err := table.Bulk(tt.rows); err != nil {
+					t.Fatal(err)
+				}
+				if tt.footer != nil {
+					table.Footer(tt.footer)
+				}
+				finish := table.Render
+				if streaming {
+					finish = table.Close
+				}
+				if err := finish(); err != nil {
+					t.Fatal(err)
+				}
+				if !visualCheck(t, t.Name(), buf.String(), expected) {
+					t.Error(table.Debug())
+				}
+			})
+		}
+	}
+}
+
 func TestMarkdownLongHeaders(t *testing.T) {
 	var buf bytes.Buffer
 	c := tablewriter.Config{
