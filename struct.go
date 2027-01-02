@@ -1,6 +1,7 @@
 package tablewriter
 
 import (
+	"fmt"
 	"reflect"
 	"strconv"
 	"strings"
@@ -145,6 +146,29 @@ func (t *Table) extractStructFields(v reflect.Value, colOffset int, nilTypes map
 				delete(nilTypes, fieldValue.Type())
 				for j := range val {
 					val[j] = ""
+				}
+			}
+			if len(h) == 0 && fieldValue.CanInterface() {
+				// An embedded struct with no exported fields of its own
+				// (time.Time is the common case) expands to nothing, so
+				// the column silently vanished. Render it as a single
+				// cell through convertToString, as a named field of the
+				// same type would be, when it has a string form.
+				if _, isStringer := fieldValue.Interface().(fmt.Stringer); isStringer {
+					headerName := tw.Title(field.Name)
+					for _, p := range strings.Split(twTag, ",") {
+						if kv := strings.SplitN(p, "=", 2); len(kv) == 2 &&
+							strings.TrimSpace(kv[0]) == twKeyName {
+							headerName = kv[1]
+						}
+					}
+					headers = append(headers, headerName)
+					value := ""
+					if readValues && !nilEmbedded {
+						value = t.convertToString(fieldValue.Interface())
+					}
+					values = append(values, value)
+					continue
 				}
 			}
 			if h != nil {

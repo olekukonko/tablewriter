@@ -58,25 +58,42 @@ func (t *Table) convertCellsToStrings(rowInput any, cellCfg tw.CellConfig) ([]st
 
 	var cells []string
 	var err error
-	switch v := rowInput.(type) {
-	case tw.Formatter:
-		t.logger.Debugf("convertCellsToStrings: Input is a single tw.Formatter. Using Format().")
-		cells = []string{""}
-		if !isNilValue(v) {
-			cells[0] = v.Format()
+	// A struct row renders as one cell per field, even when the struct
+	// also implements fmt.Stringer or tw.Formatter (its own String method,
+	// or one promoted from an embedded field such as time.Time). Matching
+	// Stringer first collapsed such rows to a single cell and dropped the
+	// other fields. Structs with no exported fields (time.Time itself,
+	// big.Int) still fall through to Stringer below, as does a table with
+	// a custom stringer, which takes precedence in convertItemToCells.
+	if t.stringer == nil && !isNilValue(rowInput) {
+		if rv := reflect.ValueOf(rowInput); rv.Kind() == reflect.Struct ||
+			(rv.Kind() == reflect.Ptr && rv.Elem().Kind() == reflect.Struct) {
+			if _, values := t.extractFieldsAndValuesFromStruct(rowInput); len(values) > 0 {
+				cells = values
+			}
 		}
-	case fmt.Stringer:
-		t.logger.Debugf("convertCellsToStrings: Input is a single fmt.Stringer. Using String().")
-		cells = []string{""}
-		if !isNilValue(v) {
-			cells[0] = v.String()
-		}
-	default:
-		t.logger.Debugf("convertCellsToStrings: Default case for type %T. Dispatching to convertItemToCells.", rowInput)
-		cells, err = t.convertItemToCells(rowInput)
-		if err != nil {
-			t.logger.Errorf("convertCellsToStrings: Error from convertItemToCells for type %T: %v", rowInput, err)
-			return nil, err
+	}
+	if cells == nil {
+		switch v := rowInput.(type) {
+		case tw.Formatter:
+			t.logger.Debugf("convertCellsToStrings: Input is a single tw.Formatter. Using Format().")
+			cells = []string{""}
+			if !isNilValue(v) {
+				cells[0] = v.Format()
+			}
+		case fmt.Stringer:
+			t.logger.Debugf("convertCellsToStrings: Input is a single fmt.Stringer. Using String().")
+			cells = []string{""}
+			if !isNilValue(v) {
+				cells[0] = v.String()
+			}
+		default:
+			t.logger.Debugf("convertCellsToStrings: Default case for type %T. Dispatching to convertItemToCells.", rowInput)
+			cells, err = t.convertItemToCells(rowInput)
+			if err != nil {
+				t.logger.Errorf("convertCellsToStrings: Error from convertItemToCells for type %T: %v", rowInput, err)
+				return nil, err
+			}
 		}
 	}
 

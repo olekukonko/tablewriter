@@ -1025,3 +1025,32 @@ func TestWithAlignmentKeepsSectionsIndependent(t *testing.T) {
 		})
 	}
 }
+
+type stringerRow struct {
+	Name string
+	Age  int
+}
+
+func (r stringerRow) String() string { return fmt.Sprintf("%s (%d)", r.Name, r.Age) }
+
+func TestStructRowWithStringMethodRendersFields(t *testing.T) {
+	got := autoHeaderTable(t, []stringerRow{{Name: "Alice", Age: 30}})
+	for _, want := range []string{"NAME", "AGE", "Alice", "30"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("struct row with String method must render its fields, missing %q:\ngot:\n%s", want, got)
+		}
+	}
+}
+
+func TestEmbeddedTimeRendersAsColumn(t *testing.T) {
+	type Row struct {
+		time.Time
+		Name string
+	}
+	got := autoHeaderTable(t, []Row{{Time: time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC), Name: "Alice"}})
+	for _, want := range []string{"TIME", "NAME", "2026-01-02 03:04:05 +0000 UTC", "Alice"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("embedded time.Time must render as a column beside Name, missing %q:\ngot:\n%s", want, got)
+		}
+	}
+}
