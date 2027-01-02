@@ -990,6 +990,79 @@ func TestMergeHierarchicalUnicode(t *testing.T) {
 	}
 }
 
+// A column that AutoHide hides is not in the table, so it does not stop the
+// column after it from merging under the column before it.
+func TestMergeHierarchicalAutoHide(t *testing.T) {
+	tests := []struct {
+		name     string
+		header   []string
+		rows     [][]string
+		expected string
+	}{
+		{
+			name:   "middle column hidden",
+			header: []string{"Department", "Note", "Division", "Lead"},
+			rows: [][]string{
+				{"Engineering", "", "Backend", "Alice"},
+				{"Engineering", "", "Backend", "Bob"},
+				{"Engineering", "", "Frontend", "Charlie"},
+			},
+			expected: `
+┌─────────────┬──────────┬─────────┐
+│ DEPARTMENT  │ DIVISION │  LEAD   │
+├─────────────┼──────────┼─────────┤
+│ Engineering │ Backend  │ Alice   │
+│             │          ├─────────┤
+│             │          │ Bob     │
+│             ├──────────┼─────────┤
+│             │ Frontend │ Charlie │
+└─────────────┴──────────┴─────────┘
+`,
+		},
+		{
+			name:   "first column hidden",
+			header: []string{"Note", "Department", "Division", "Lead"},
+			rows: [][]string{
+				{"", "Engineering", "Backend", "Alice"},
+				{"", "Engineering", "Backend", "Bob"},
+				{"", "Engineering", "Frontend", "Charlie"},
+			},
+			expected: `
+┌─────────────┬──────────┬─────────┐
+│ DEPARTMENT  │ DIVISION │  LEAD   │
+├─────────────┼──────────┼─────────┤
+│ Engineering │ Backend  │ Alice   │
+│             │          ├─────────┤
+│             │          │ Bob     │
+│             ├──────────┼─────────┤
+│             │ Frontend │ Charlie │
+└─────────────┴──────────┴─────────┘
+`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			table := tablewriter.NewTable(&buf,
+				tablewriter.WithConfig(tablewriter.Config{
+					Row: tw.CellConfig{Merging: tw.CellMerging{Mode: tw.MergeHierarchical}},
+				}),
+				tablewriter.WithAutoHide(tw.On),
+				tablewriter.WithRenderer(renderer.NewBlueprint(tw.Rendition{
+					Settings: tw.Settings{Separators: tw.Separators{BetweenRows: tw.On}},
+				})),
+			)
+			table.Header(tt.header)
+			table.Bulk(tt.rows)
+			table.Render()
+
+			if !visualCheck(t, "MergeHierarchicalAutoHide", buf.String(), tt.expected) {
+				t.Error(table.Debug())
+			}
+		})
+	}
+}
+
 // ByColumnIndex limits vertical and hierarchical merges to the columns it
 // lists. Horizontal merges did not read it and merged every column.
 func TestMergeHorizontalByColumnIndex(t *testing.T) {
