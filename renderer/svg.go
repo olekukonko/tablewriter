@@ -614,7 +614,7 @@ func (s *SVG) renderBufferedData() {
 				s.debug("Error: Missing context for section %d line %d", sectionIdx, visualLineIdx)
 				continue
 			}
-			s.renderVisualLine(visualLineData, s.allVisualLineCtx[sectionIdx][visualLineIdx], position)
+			s.renderVisualLine(visualLineData, s.allVisualLineCtx[sectionIdx][visualLineIdx], position, sectionIdx, visualLineIdx)
 		}
 	}
 	renderSection(sectionTypeHeader, tw.Header)
@@ -622,10 +622,35 @@ func (s *SVG) renderBufferedData() {
 	renderSection(sectionTypeFooter, tw.Footer)
 }
 
+// visualLineSpan converts a logical row span starting at startIdx in sectionIdx
+// into the number of buffered visual lines covering those logical rows.
+func (s *SVG) visualLineSpan(sectionIdx, startIdx, logicalSpan int) int {
+	if logicalSpan <= 0 {
+		return 1
+	}
+	ctxs := s.allVisualLineCtx[sectionIdx]
+	if startIdx < 0 || startIdx >= len(ctxs) {
+		return logicalSpan
+	}
+	logicalRows := 1
+	visualSpan := 1
+	for k := startIdx + 1; k < len(ctxs); k++ {
+		if !ctxs[k].IsSubRow {
+			logicalRows++
+			if logicalRows > logicalSpan {
+				break
+			}
+		}
+		visualSpan++
+	}
+	return visualSpan
+}
+
 // renderVisualLine renders a single visual line as SVG elements.
-// Parameters include lineData (cell content), ctx (formatting), and position (section type).
+// Parameters include lineData (cell content), ctx (formatting), position (section type),
+// sectionIdx, and visualLineIdx within the buffered section.
 // No return value; handles horizontal and vertical merges.
-func (s *SVG) renderVisualLine(visualLineData []string, ctx tw.Formatting, position tw.Position) {
+func (s *SVG) renderVisualLine(visualLineData []string, ctx tw.Formatting, position tw.Position, sectionIdx, visualLineIdx int) {
 	if s.maxCols == 0 || len(s.calculatedColWidths) == 0 {
 		s.debug("Skipping line rendering: maxCols=%d, widths=%d", s.maxCols, len(s.calculatedColWidths))
 		return
@@ -721,12 +746,14 @@ func (s *SVG) renderVisualLine(visualLineData []string, ctx tw.Formatting, posit
 		}
 		vSpan := 1
 		isVSpanStart := false
-		if cellCtx.Merge.Vertical.Present && cellCtx.Merge.Vertical.Start {
-			vSpan = cellCtx.Merge.Vertical.Span
-			isVSpanStart = true
-		} else if cellCtx.Merge.Hierarchical.Present && cellCtx.Merge.Hierarchical.Start {
-			vSpan = cellCtx.Merge.Hierarchical.Span
-			isVSpanStart = true
+		if !ctx.IsSubRow {
+			if cellCtx.Merge.Vertical.Present && cellCtx.Merge.Vertical.Start && cellCtx.Merge.Vertical.Span > 1 {
+				vSpan = s.visualLineSpan(sectionIdx, visualLineIdx, cellCtx.Merge.Vertical.Span)
+				isVSpanStart = true
+			} else if cellCtx.Merge.Hierarchical.Present && cellCtx.Merge.Hierarchical.Start && cellCtx.Merge.Hierarchical.Span > 1 {
+				vSpan = s.visualLineSpan(sectionIdx, visualLineIdx, cellCtx.Merge.Hierarchical.Span)
+				isVSpanStart = true
+			}
 		}
 		if vSpan <= 0 {
 			vSpan = 1
