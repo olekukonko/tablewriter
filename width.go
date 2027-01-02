@@ -1,7 +1,7 @@
 package tablewriter
 
 import (
-	"math"
+	"slices"
 	"strings"
 
 	"github.com/olekukonko/errors"
@@ -15,18 +15,25 @@ func (t *Table) analyzeHeaderMergeSpans(ctx *renderContext) map[int]int {
 	// Analyze header merges for optimization
 	var headerMergeSpans map[int]int
 	if effectiveMergeMode(t.config.Header)&tw.MergeHorizontal != 0 && len(ctx.headerLines) > 0 {
+		mergeColumnMapper := t.config.Header.Merging.ByColumnIndex
+		if mergeColumnMapper.Len() == 0 {
+			mergeColumnMapper = nil
+		}
 		headerMergeSpans = make(map[int]int)
 		visitedCols := make(map[int]bool)
 		firstHeaderLine := ctx.headerLines[0]
 		if len(firstHeaderLine) > 0 {
 			for i := 0; i < len(firstHeaderLine); {
-				if visitedCols[i] {
+				if visitedCols[i] || (mergeColumnMapper != nil && !mergeColumnMapper.Has(i)) {
 					i++
 					continue
 				}
 				currentHeaderCellContent := t.Trimmer(cellText(ctx.headerLines, i))
 				span := 1
 				for j := i + 1; j < len(firstHeaderLine); j++ {
+					if mergeColumnMapper != nil && !mergeColumnMapper.Has(j) {
+						break
+					}
 					nextHeaderCellContent := t.Trimmer(cellText(ctx.headerLines, j))
 					if currentHeaderCellContent == nextHeaderCellContent && currentHeaderCellContent != "" && currentHeaderCellContent != "-" {
 						span++
@@ -367,84 +374,81 @@ func (t *Table) ensureStreamWidthsCalculated(sampleData []string, sectionConfig 
 }
 
 func (t *Table) expandMergedHeaderWidths(ctx *renderContext, naturalColumnWidths tw.Mapper[int, int], headerMergeSpans map[int]int) tw.Mapper[int, int] {
-	// Expand columns for merged header content if needed
+	// Expand columns for merged header content if needed.
 	workingWidths := naturalColumnWidths.Clone()
-	if effectiveMergeMode(t.config.Header)&tw.MergeHorizontal != 0 && headerMergeSpans != nil {
-		if span, isOneBigMerge := headerMergeSpans[0]; isOneBigMerge && span == ctx.numCols && ctx.numCols > 0 {
-			var firstHeaderCellLogicalContentBuilder strings.Builder
-			for _, hLine := range ctx.headerLines {
-				if 0 < len(hLine) {
-					firstHeaderCellLogicalContentBuilder.WriteString(hLine[0])
-				}
+	if effectiveMergeMode(t.config.Header)&tw.MergeHorizontal == 0 || len(headerMergeSpans) == 0 || ctx.numCols <= 0 {
+		ctx.logger.Debugf("Widths after merged header expansion: %v", workingWidths)
+		return workingWidths
+	}
+
+	separatorWidth := 0
+	if t.renderer != nil {
+		rCfg := t.renderer.Config()
+		if rCfg.Settings.Separators.BetweenColumns.Enabled() {
+			separatorWidth = twwidth.Width(rCfg.Symbols.Column())
+		}
+	}
+
+	startCols := make([]int, 0, len(headerMergeSpans))
+	for startCol := range headerMergeSpans {
+		startCols = append(startCols, startCol)
+	}
+	slices.Sort(startCols)
+
+	autoHide := t.config.Behavior.AutoHide.Enabled()
+
+	for _, startCol := range startCols {
+		span := headerMergeSpans[startCol]
+		endCol := min(startCol+span, ctx.numCols)
+		if endCol <= startCol {
+			continue
+		}
+
+		requiredWidth := t.headerWidths.Get(startCol)
+		currentSpanWidth := 0
+		visibleCols := 0
+		expandableCols := make([]int, 0, endCol-startCol)
+		for col := startCol; col < endCol; col++ {
+			if autoHide && col < len(ctx.emptyColumns) && ctx.emptyColumns[col] {
+				continue
 			}
-			mergedContentString := t.Trimmer(firstHeaderCellLogicalContentBuilder.String())
-			headerCellPadding := resolveCellPadding(t.config.Header.Padding, 0)
-			actualMergedHeaderContentPhysicalWidth := twwidth.Width(mergedContentString) +
-				twwidth.Width(headerCellPadding.Left) +
-				twwidth.Width(headerCellPadding.Right)
-			currentSumOfColumnWidths := 0
-			workingWidths.Each(func(_, w int) { currentSumOfColumnWidths += w })
-			numSeparatorsInFullSpan := 0
-			if ctx.numCols > 1 {
-				if t.renderer != nil && t.renderer.Config().Settings.Separators.BetweenColumns.Enabled() {
-					numSeparatorsInFullSpan = (ctx.numCols - 1) * twwidth.Width(t.renderer.Config().Symbols.Column())
-				}
+			w := workingWidths.Get(col)
+			if w <= 0 {
+				continue
 			}
-			totalCurrentSpanPhysicalWidth := currentSumOfColumnWidths + numSeparatorsInFullSpan
-			if actualMergedHeaderContentPhysicalWidth > totalCurrentSpanPhysicalWidth {
-				ctx.logger.Debugf("Merged header content '%s' (width %d) exceeds total width %d. Expanding.",
-					mergedContentString, actualMergedHeaderContentPhysicalWidth, totalCurrentSpanPhysicalWidth)
-				shortfall := actualMergedHeaderContentPhysicalWidth - totalCurrentSpanPhysicalWidth
-				numNonZeroCols := 0
-				workingWidths.Each(func(_, w int) {
-					if w > 0 {
-						numNonZeroCols++
-					}
-				})
-				if numNonZeroCols == 0 && ctx.numCols > 0 {
-					numNonZeroCols = ctx.numCols
-				}
-				if numNonZeroCols > 0 && shortfall > 0 {
-					extraPerColumn := int(math.Ceil(float64(shortfall) / float64(numNonZeroCols)))
-					finalSumAfterExpansion := 0
-					workingWidths.Each(func(colIdx, currentW int) {
-						if currentW > 0 || (numNonZeroCols == ctx.numCols && ctx.numCols > 0) {
-							newWidth := currentW + extraPerColumn
-							workingWidths.Set(colIdx, newWidth)
-							finalSumAfterExpansion += newWidth
-							ctx.logger.Debugf("Col %d expanded by %d to %d", colIdx, extraPerColumn, newWidth)
-						} else {
-							finalSumAfterExpansion += currentW
-						}
-					})
-					overDistributed := (finalSumAfterExpansion + numSeparatorsInFullSpan) - actualMergedHeaderContentPhysicalWidth
-					if overDistributed > 0 {
-						ctx.logger.Debugf("Correcting over-distribution of %d", overDistributed)
-						// Sort columns for deterministic reduction
-						sortedCols := workingWidths.SortedKeys()
-						for i := 0; i < overDistributed; i++ {
-							reduced := false
-							// Reduce from highest-indexed column
-							for j := len(sortedCols) - 1; j >= 0; j-- {
-								col := sortedCols[j]
-								if workingWidths.Get(col) > 1 && naturalColumnWidths.Get(col) < workingWidths.Get(col) {
-									workingWidths.Set(col, workingWidths.Get(col)-1)
-									ctx.logger.Debugf("Reduced col %d by 1 to %d", col, workingWidths.Get(col))
-									reduced = true
-									break
-								}
-							}
-							if !reduced {
-								break
-							}
-						}
-					}
-				}
+			if visibleCols > 0 {
+				currentSpanWidth += separatorWidth
+			}
+			currentSpanWidth += w
+			visibleCols++
+			if colWidth, fixed := t.config.Widths.PerColumn.OK(col); !fixed || colWidth < 0 {
+				expandableCols = append(expandableCols, col)
+			}
+		}
+
+		shortfall := requiredWidth - currentSpanWidth
+		if shortfall <= 0 || len(expandableCols) == 0 {
+			continue
+		}
+
+		ctx.logger.Debugf("Merged header at col %d (span %d, required width %d) exceeds span width %d. Expanding.",
+			startCol, span, requiredWidth, currentSpanWidth)
+		baseExtra := shortfall / len(expandableCols)
+		remainder := shortfall % len(expandableCols)
+		for idx, col := range expandableCols {
+			extra := baseExtra
+			if idx < remainder {
+				extra++
+			}
+			if extra > 0 {
+				newWidth := workingWidths.Get(col) + extra
+				workingWidths.Set(col, newWidth)
+				ctx.logger.Debugf("Col %d expanded by %d to %d", col, extra, newWidth)
 			}
 		}
 	}
-	ctx.logger.Debugf("Widths after merged header expansion: %v", workingWidths)
 
+	ctx.logger.Debugf("Widths after merged header expansion: %v", workingWidths)
 	return workingWidths
 }
 
