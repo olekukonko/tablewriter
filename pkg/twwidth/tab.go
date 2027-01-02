@@ -154,6 +154,9 @@ func editorConfigTabWidth() int {
 		if w := parseEditorConfig(path); w > 0 {
 			return clamp(w)
 		}
+		if isEditorConfigRoot(path) {
+			break
+		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
 			break
@@ -167,6 +170,24 @@ func envInt(k string) int {
 	v := os.Getenv(k)
 	w, _ := strconv.Atoi(v)
 	return w
+}
+
+func isEditorConfigRoot(path string) bool {
+	content, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(content), "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "[") {
+			break
+		}
+		key, val, ok := strings.Cut(line, "=")
+		if ok && strings.EqualFold(strings.TrimSpace(key), "root") {
+			return strings.EqualFold(strings.TrimSpace(val), "true")
+		}
+	}
+	return false
 }
 
 // parseEditorConfig reads tab_width or indent_size from a file.
