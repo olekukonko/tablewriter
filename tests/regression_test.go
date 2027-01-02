@@ -1112,3 +1112,19 @@ func TestWrapTruncateFillsColumnMaxWidth(t *testing.T) {
 `
 	visualCheck(t, "WrapTruncateFillsColumnMaxWidth", buf.String(), expected)
 }
+
+func TestWrapNormalKeepsTextJoinedByNoBreakSpaces(t *testing.T) {
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf, tablewriter.WithMaxWidth(12))
+	table.Append("distance\u00a0100\u00a0km")
+	if err := table.Render(); err != nil {
+		t.Fatal(err)
+	}
+	want := "┌──────────┐\n" +
+		"│ distance │\n" +
+		"│ \u00a0100\u00a0km  │\n" +
+		"└──────────┘\n"
+	if got := buf.String(); got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+}

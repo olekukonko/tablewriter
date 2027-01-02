@@ -355,3 +355,17 @@ func BenchmarkWrapWordsParagraph(b *testing.B) {
 		})
 	}
 }
+
+func TestSplitLongWordsSplitsAcrossNoBreakSpaces(t *testing.T) {
+	for _, space := range []string{"\u00a0", "\u2007", "\u202f"} {
+		in := "price" + space + "100" + space + "km"
+		const limit = 6
+		lines, got := WrapString(SplitLongWords(in, limit), limit)
+		if got != limit {
+			t.Errorf("WrapString(SplitLongWords(%q)) widened the limit to %d: %q", in, got, lines)
+		}
+		if joined := strings.Join(lines, ""); joined != in {
+			t.Errorf("lines of %q join to %q", in, joined)
+		}
+	}
+}
