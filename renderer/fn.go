@@ -185,21 +185,26 @@ func mergeSettings(defaults, overrides tw.Settings) tw.Settings {
 	return defaults
 }
 
-// appendRowLine adds one line of a body or footer row to the lines of each cell, leaving out
-// filler, so that the blank lines that remain are part of the cell content.
-func appendRowLine(cells [][]string, line []string, ctx tw.Formatting) [][]string {
+// appendRowLine adds one line of a row to the lines of each cell, leaving out filler, so that
+// the blank lines that remain are part of the cell content. With trim, spaces around the line
+// are removed.
+func appendRowLine(cells [][]string, line []string, ctx tw.Formatting, trim bool) [][]string {
 	for i, cell := range line {
 		if i >= len(cells) {
 			cells = append(cells, nil)
 		}
-		if !ctx.Row.Current[i].Filler {
-			cells[i] = append(cells[i], strings.TrimSpace(cell))
+		if ctx.Row.Current[i].Filler {
+			continue
 		}
+		if trim {
+			cell = strings.TrimSpace(cell)
+		}
+		cells[i] = append(cells[i], cell)
 	}
 	return cells
 }
 
-// isFillerLine reports whether no cell of a body or footer line has content of its own,
+// isFillerLine reports whether no cell of a line has content of its own,
 // which is the case for vertical padding.
 func isFillerLine(ctx tw.Formatting) bool {
 	for _, cell := range ctx.Row.Current {

@@ -151,7 +151,7 @@ func (m *Markdown) collectRow(row []string, ctx tw.Formatting) {
 		return
 	}
 	if ctx.IsSubRow && m.pendingRow != nil {
-		m.pendingRow = appendRowLine(m.pendingRow, row, ctx)
+		m.pendingRow = appendRowLine(m.pendingRow, row, ctx, true)
 		return
 	}
 	m.flushRow()
@@ -161,7 +161,7 @@ func (m *Markdown) collectRow(row []string, ctx tw.Formatting) {
 		m.renderDeferredHeader()
 	}
 
-	m.pendingRow = appendRowLine([][]string{}, row, ctx)
+	m.pendingRow = appendRowLine([][]string{}, row, ctx, true)
 	m.pendingRowCtx = ctx
 }
 

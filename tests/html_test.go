@@ -586,8 +586,8 @@ func TestHTMLMultiLineBlankLines(t *testing.T) {
 	}
 }
 
-// TestHTMLMultiLineHeaderFooter verifies that every line of a multi-line
-// header or footer goes into a single <thead> or <tfoot>.
+// TestHTMLMultiLineHeaderFooter verifies that the lines of a multi-line header or
+// footer cell stay in one cell, in a single <thead> or <tfoot>.
 func TestHTMLMultiLineHeaderFooter(t *testing.T) {
 	var buf bytes.Buffer
 	htmlCfg := renderer.HTMLConfig{HeaderClass: "my-thead", FooterClass: "my-tfoot"}
@@ -603,15 +603,13 @@ func TestHTMLMultiLineHeaderFooter(t *testing.T) {
 	expected := `
 <table>
 <thead class="my-thead">
-<tr><th style="text-align: center;">Name</th><th style="text-align: center;">Age</th></tr>
-<tr><th style="text-align: center;">first</th><th style="text-align: center;"></th></tr>
+<tr><th style="text-align: center;">Name<br>first</th><th style="text-align: center;">Age</th></tr>
 </thead>
 <tbody>
 <tr><td style="text-align: left;">Alice</td><td style="text-align: left;">25</td></tr>
 </tbody>
 <tfoot class="my-tfoot">
-<tr><td style="text-align: right;">Total</td><td style="text-align: right;">1</td></tr>
-<tr><td style="text-align: right;">all</td><td style="text-align: right;"></td></tr>
+<tr><td style="text-align: right;">Total<br>all</td><td style="text-align: right;">1</td></tr>
 </tfoot>
 </table>`
 	if !visualCheckHTML(t, "HTMLMultiLineHeaderFooter", buf.String(), expected) {
@@ -631,16 +629,65 @@ func TestHTMLMultiLineHeaderFooter(t *testing.T) {
 	expectedNoRows := `
 <table>
 <thead>
-<tr><th style="text-align: center;">A</th></tr>
-<tr><th style="text-align: center;">B</th></tr>
+<tr><th style="text-align: center;">A<br>B</th></tr>
 </thead>
 <tfoot>
-<tr><td style="text-align: right;">C</td></tr>
-<tr><td style="text-align: right;">D</td></tr>
+<tr><td style="text-align: right;">C<br>D</td></tr>
 </tfoot>
 </table>`
 	if !visualCheckHTML(t, "HTMLMultiLineHeaderFooter_NoRows", buf.String(), expectedNoRows) {
 		t.Error(noRows.Debug())
+	}
+
+	// Lines in several columns, blank lines and vertical padding.
+	buf.Reset()
+	padded := tablewriter.NewTable(&buf,
+		tablewriter.WithRenderer(renderer.NewHTML()),
+		tablewriter.WithHeaderAutoFormat(tw.Off),
+		tablewriter.WithHeaderPaddingPerColumn([]tw.Padding{
+			{Left: " ", Right: " ", Top: "^", Bottom: "v"},
+			{Left: " ", Right: " ", Top: "^", Bottom: "v"},
+			{Left: " ", Right: " ", Top: "^", Bottom: "v"},
+		}),
+	)
+	padded.Header([]string{"Price\n\n(EUR)", "Item", "In\nstock"})
+	padded.Append([]string{"1.50", "Apple", "yes"})
+	padded.Render()
+
+	expectedPadded := `
+<table>
+<thead>
+<tr><th style="text-align: center;">Price<br><br>(EUR)</th><th style="text-align: center;">Item</th><th style="text-align: center;">In<br>stock</th></tr>
+</thead>
+<tbody>
+<tr><td style="text-align: left;">1.50</td><td style="text-align: left;">Apple</td><td style="text-align: left;">yes</td></tr>
+</tbody>
+</table>`
+	if !visualCheckHTML(t, "HTMLMultiLineHeaderFooter_Padded", buf.String(), expectedPadded) {
+		t.Error(padded.Debug())
+	}
+
+	// Spaces are kept when trimming is off, visualCheckHTML would ignore them.
+	buf.Reset()
+	untrimmed := tablewriter.NewTable(&buf,
+		tablewriter.WithRenderer(renderer.NewHTML()),
+		tablewriter.WithHeaderAutoFormat(tw.Off),
+		tablewriter.WithFooterAutoFormat(tw.Off),
+		tablewriter.WithTrimSpace(tw.Off),
+		tablewriter.WithTrimTab(tw.Off),
+	)
+	untrimmed.Header([]string{"  Gross  ", "\u00a0Net\u00a0", "  A\n    B"})
+	untrimmed.Append([]string{"1", "2", "3"})
+	untrimmed.Footer([]string{"  Sum  ", "\u00a04\u00a0", "  C\n    D"})
+	untrimmed.Render()
+
+	for _, want := range []string{
+		`<tr><th style="text-align: center;">  Gross  </th><th style="text-align: center;">` + "\u00a0Net\u00a0" + `</th><th style="text-align: center;">  A<br>    B</th></tr>`,
+		`<tr><td style="text-align: right;">  Sum  </td><td style="text-align: right;">` + "\u00a04\u00a0" + `</td><td style="text-align: right;">  C<br>    D</td></tr>`,
+	} {
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("missing %q in:\n%s", want, buf.String())
+		}
 	}
 }
 

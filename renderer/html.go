@@ -37,7 +37,7 @@ type HTML struct {
 	vMergeTrack  map[int]int // Tracks vertical merge spans by column index
 	autoHidden   []bool      // Auto-hidden columns mask from batch AutoHide
 	logger       *ll.Logger
-	// Lines of the current body row, written as one <tr> once the row ends
+	// Lines of the current row, written as one <tr> once the row ends
 	pendingRow    [][]string
 	pendingRowCtx tw.Formatting
 }
@@ -117,7 +117,7 @@ func (h *HTML) Debug() []string {
 	return h.trace
 }
 
-// Footer renders the <tfoot> section with footer rows, supporting horizontal merges.
+// Footer opens the <tfoot> section and collects each footer row.
 func (h *HTML) Footer(footers [][]string, ctx tw.Formatting) {
 	if !h.tableStarted {
 		h.logger.Debug("WARN: Footer called before Start")
@@ -136,11 +136,12 @@ func (h *HTML) Footer(footers [][]string, ctx tw.Formatting) {
 			fmt.Fprintf(h.w, "<tfoot%s>\n", classAttr)
 			h.tfootStarted = true
 		}
-		h.renderRow(row, ctx.Row.Current, tw.Footer, h.config.FooterRowClass)
+		ctx.Row.Position = tw.Footer
+		h.collectRow(row, ctx, false)
 	}
 }
 
-// Header renders the <thead> section with header rows, supporting horizontal merges.
+// Header opens the <thead> section and collects each header row.
 func (h *HTML) Header(headers [][]string, ctx tw.Formatting) {
 	if !h.tableStarted {
 		h.logger.Debug("WARN: Header called before Start")
@@ -159,7 +160,8 @@ func (h *HTML) Header(headers [][]string, ctx tw.Formatting) {
 			fmt.Fprintf(h.w, "<thead%s>\n", classAttr)
 			h.theadStarted = true
 		}
-		h.renderRow(row, ctx.Row.Current, tw.Header, h.config.HeaderRowClass)
+		ctx.Row.Position = tw.Header
+		h.collectRow(row, ctx, false)
 	}
 }
 
@@ -193,23 +195,12 @@ func (h *HTML) isAutoHidden(colIdx int) bool {
 	return colIdx >= 0 && colIdx < len(h.autoHidden) && h.autoHidden[colIdx]
 }
 
-// Row collects a body row. Each line of a multi-line row arrives as its own call;
-// the lines are joined per cell and written as one <tr> when the next row starts
-// or the section closes.
+// Row collects a line of a body row.
 func (h *HTML) Row(row []string, ctx tw.Formatting) {
 	if !h.tableStarted {
 		h.logger.Debug("WARN: Row called before Start")
 		return
 	}
-	if isFillerLine(ctx) {
-		return
-	}
-	if ctx.IsSubRow && h.pendingRow != nil {
-		h.pendingRow = appendRowLine(h.pendingRow, row, ctx)
-		return
-	}
-	h.flushRow()
-
 	if !h.tbodyStarted {
 		h.closePreviousSection()
 		classAttr := tw.Empty
@@ -220,11 +211,27 @@ func (h *HTML) Row(row []string, ctx tw.Formatting) {
 		fmt.Fprintf(h.w, "<tbody%s>\n", classAttr)
 		h.tbodyStarted = true
 	}
-	h.pendingRow = appendRowLine([][]string{}, row, ctx)
+	ctx.Row.Position = tw.Row
+	h.collectRow(row, ctx, true)
+}
+
+// collectRow collects one line of a row. Each line of a multi-line row arrives as its own
+// call; the lines are joined per cell and written as one <tr> when the next row starts or
+// the section closes. Headers and footers aren't trimmed, their spaces are up to WithTrimSpace.
+func (h *HTML) collectRow(row []string, ctx tw.Formatting, trim bool) {
+	if isFillerLine(ctx) {
+		return
+	}
+	if ctx.IsSubRow && h.pendingRow != nil {
+		h.pendingRow = appendRowLine(h.pendingRow, row, ctx, trim)
+		return
+	}
+	h.flushRow()
+	h.pendingRow = appendRowLine([][]string{}, row, ctx, trim)
 	h.pendingRowCtx = ctx
 }
 
-// flushRow writes the collected body row as a <tr>, supporting horizontal and vertical merges.
+// flushRow writes the collected row as a <tr>, supporting horizontal and vertical merges.
 func (h *HTML) flushRow() {
 	if h.pendingRow == nil {
 		return
@@ -241,7 +248,14 @@ func (h *HTML) flushRow() {
 	h.pendingRow = nil
 
 	h.logger.Debugf("Rendering row data: %v", row)
-	h.renderRow(row, ctx.Row.Current, tw.Row, h.config.RowClass)
+	rowClass := h.config.RowClass
+	switch ctx.Row.Position {
+	case tw.Header:
+		rowClass = h.config.HeaderRowClass
+	case tw.Footer:
+		rowClass = h.config.FooterRowClass
+	}
+	h.renderRow(row, ctx.Row.Current, ctx.Row.Position, rowClass)
 }
 
 func (h *HTML) renderRow(row []string, cells map[int]tw.CellContext, pos tw.Position, class string) {
@@ -311,15 +325,15 @@ func (h *HTML) WriteCaption(caption tw.Caption) error {
 	return err
 }
 
-// closePreviousSection closes any open <thead>, <tbody> or <tfoot> sections.
+// closePreviousSection writes the collected row and closes any open <thead>, <tbody> or <tfoot> sections.
 func (h *HTML) closePreviousSection() {
+	h.flushRow()
 	if h.theadStarted {
 		h.logger.Debug("Closing <thead> tag")
 		fmt.Fprintln(h.w, "</thead>")
 		h.theadStarted = false
 	}
 	if h.tbodyStarted {
-		h.flushRow()
 		h.logger.Debug("Closing <tbody> tag")
 		fmt.Fprintln(h.w, "</tbody>")
 		h.tbodyStarted = false
