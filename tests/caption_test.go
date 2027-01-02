@@ -375,3 +375,88 @@ text.
 		}
 	})
 }
+
+func TestMarkdownCaptionIsNotTableRow(t *testing.T) {
+	tests := []struct {
+		name     string
+		stream   bool
+		spot     tw.Spot
+		expected string
+	}{
+		{
+			name:   "batch top",
+			stream: false,
+			spot:   tw.SpotTopCenter,
+			expected: `
+cap
+
+| NAME |    DESCRIPTION     |
+|:-----|:-------------------|
+| a    | a long enough cell |
+`,
+		},
+		{
+			name:   "batch bottom",
+			stream: false,
+			spot:   tw.SpotBottomCenter,
+			expected: `
+| NAME |    DESCRIPTION     |
+|:-----|:-------------------|
+| a    | a long enough cell |
+
+cap
+`,
+		},
+		{
+			name:   "streaming top",
+			stream: true,
+			spot:   tw.SpotTopCenter,
+			expected: `
+cap
+
+|  NAME  |  DESCRIPTION  |
+|:-------|:--------------|
+| a      | a long enough cell |
+`,
+		},
+		{
+			name:   "streaming bottom",
+			stream: true,
+			spot:   tw.SpotBottomCenter,
+			expected: `
+|  NAME  |  DESCRIPTION  |
+|:-------|:--------------|
+| a      | a long enough cell |
+
+cap
+`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			table := tablewriter.NewTable(&buf,
+				tablewriter.WithRenderer(renderer.NewMarkdown()),
+				tablewriter.WithStreaming(tw.StreamConfig{Enable: tt.stream}))
+			table.Caption(tw.Caption{Text: "cap", Spot: tt.spot})
+			if tt.stream {
+				if err := table.Start(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			table.Header("Name", "Description")
+			table.Append("a", "a long enough cell")
+			var err error
+			if tt.stream {
+				err = table.Close()
+			} else {
+				err = table.Render()
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			visualCheckCaption(t, t.Name(), buf.String(), tt.expected)
+		})
+	}
+}
