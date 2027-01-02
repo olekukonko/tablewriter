@@ -58,8 +58,9 @@ func TestWidthIgnoresShortEscapeSequences(t *testing.T) {
 			if got := Truncate(in, 3, "…"); got != in+"\x1b[0m" {
 				t.Fatalf("Truncate(%q, 3, …) = %q, want the whole cell back", in, got)
 			}
-			if got := Truncate(in, 2, "…"); got != tt.seq+"a\x1b[0m…" {
-				t.Fatalf("Truncate(%q, 2, …) = %q, want %q", in, got, tt.seq+"a\x1b[0m…")
+			// A dot takes one column in both width modes, leaving room for "a".
+			if got := Truncate(in, 2, "."); got != tt.seq+"a\x1b[0m." {
+				t.Fatalf("Truncate(%q, 2, %q) = %q, want %q", in, ".", got, tt.seq+"a\x1b[0m.")
 			}
 		})
 	}
@@ -140,14 +141,18 @@ func TestTerminatedSequencePastTheOldBodyBound(t *testing.T) {
 	if got := Width(in); got != 6 {
 		t.Fatalf("Width = %d, want 6", got)
 	}
-	got := Truncate(in, 5, "…")
+	// Reserve one column for the suffix so "d" fits in either width mode.
+	got := Truncate(in, 5, ".")
 	if !strings.Contains(got, seq) {
 		t.Fatalf("Truncate dropped a terminated %d-byte sequence: kept %d bytes", n, len(got))
 	}
 	if !strings.Contains(got, "d") {
 		t.Fatalf("Truncate over a %d-byte sequence kept %d bytes and dropped the text after it: the sequence consumed the budget", n, len(got))
 	}
-	if w := Width(strings.TrimSuffix(got, "…")); w > 4 {
+	if !strings.HasSuffix(got, ".") {
+		t.Fatal("Truncate dropped the suffix")
+	}
+	if w := Width(strings.TrimSuffix(got, ".")); w > 4 {
 		t.Fatalf("Truncate over budget: width %d", w)
 	}
 }

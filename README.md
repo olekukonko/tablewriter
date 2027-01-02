@@ -1115,7 +1115,7 @@ The `csv2table` tool converts CSV files to ASCII tables. See `cmd/csv2table/csv2
 Example usage:
 
 ```bash
-csv2table -f test.csv -h true -a left
+csv2table -f test.csv -h=true -a left
 ```
 
 ## Contributing

@@ -4,6 +4,7 @@ package tw
 
 import (
 	"math"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -188,6 +189,8 @@ func SplitCamelCase(src string) (entries []string) {
 			class = 2
 		case unicode.IsDigit(r):
 			class = 3
+		case unicode.IsMark(r) && lastClass != 0:
+			class = lastClass
 		default:
 			class = 4
 		}
@@ -202,9 +205,13 @@ func SplitCamelCase(src string) (entries []string) {
 	// Adjust for cases where an uppercase letter is followed by lowercase (e.g., CamelCase)
 	for i := 0; i < len(runes)-1; i++ {
 		if unicode.IsUpper(runes[i][0]) && unicode.IsLower(runes[i+1][0]) {
-			// Move the last uppercase rune to the next group for proper word splitting
-			runes[i+1] = append([]rune{runes[i][len(runes[i])-1]}, runes[i+1]...)
-			runes[i] = runes[i][:len(runes[i])-1]
+			// Move the last uppercase letter and its marks to the next word.
+			split := len(runes[i]) - 1
+			for split > 0 && unicode.IsMark(runes[i][split]) {
+				split--
+			}
+			runes[i+1] = slices.Concat(runes[i][split:], runes[i+1])
+			runes[i] = runes[i][:split]
 		}
 	}
 	// Convert rune groups to strings, excluding empty, underscore or whitespace-only groups

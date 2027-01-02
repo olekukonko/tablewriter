@@ -107,7 +107,7 @@ func NewSVG(configs ...SVGConfig) *SVG {
 		if userCfg.LineHeightFactor > 0 {
 			cfg.LineHeightFactor = userCfg.LineHeightFactor
 		}
-		if userCfg.Padding >= 0 {
+		if userCfg.Padding > 0 {
 			cfg.Padding = userCfg.Padding
 		}
 		if userCfg.StrokeWidth > 0 {
@@ -122,7 +122,9 @@ func NewSVG(configs ...SVGConfig) *SVG {
 		if userCfg.RowBG != tw.Empty {
 			cfg.RowBG = userCfg.RowBG
 		}
-		cfg.RowAltBG = userCfg.RowAltBG
+		if userCfg.RowAltBG != tw.Empty {
+			cfg.RowAltBG = userCfg.RowAltBG
+		}
 		if userCfg.FooterBG != tw.Empty {
 			cfg.FooterBG = userCfg.FooterBG
 		}
@@ -138,8 +140,11 @@ func NewSVG(configs ...SVGConfig) *SVG {
 		if userCfg.ApproxCharWidthFactor > 0 {
 			cfg.ApproxCharWidthFactor = userCfg.ApproxCharWidthFactor
 		}
-		if userCfg.MinColWidth >= 0 {
+		if userCfg.MinColWidth > 0 {
 			cfg.MinColWidth = userCfg.MinColWidth
+		}
+		if userCfg.ScaleFactor > 0 {
+			cfg.ScaleFactor = userCfg.ScaleFactor
 		}
 		cfg.RenderTWConfigOverrides = userCfg.RenderTWConfigOverrides
 		cfg.Debug = userCfg.Debug

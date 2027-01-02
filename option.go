@@ -374,15 +374,17 @@ func WithLineCounter() Option {
 }
 
 // WithLogger sets a custom logger for the table and updates the renderer if present.
+// A nil logger is ignored and the table keeps the logger it has.
 // Logs the change if debugging is enabled.
 func WithLogger(logger *ll.Logger) Option {
 	return func(target *Table) {
+		if logger == nil {
+			return
+		}
 		target.logger = logger
-		if target.logger != nil {
-			target.logger.Debug("Option: WithLogger applied to Table.")
-			if target.renderer != nil {
-				target.renderer.Logger(target.logger)
-			}
+		target.logger.Debug("Option: WithLogger applied to Table.")
+		if target.renderer != nil {
+			target.renderer.Logger(target.logger)
 		}
 	}
 }
@@ -415,9 +417,14 @@ func WithPadding(padding tw.Padding) Option {
 }
 
 // WithRenderer sets a custom renderer for the table and attaches the logger if present.
+// A nil renderer, a nil pointer to a renderer type included, is ignored and
+// the table keeps the renderer it has.
 // Logs the change if debugging is enabled.
 func WithRenderer(f tw.Renderer) Option {
 	return func(target *Table) {
+		if isNilRenderer(f) {
+			return
+		}
 		target.renderer = f
 		if target.logger != nil {
 			target.logger.Debugf("Option: WithRenderer applied to Table: %T", f)

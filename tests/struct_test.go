@@ -424,6 +424,55 @@ func TestAutoHeaderWithNilFirstRow(t *testing.T) {
 `)
 }
 
+// Append looked for headers in the first row only, so a nil row before the
+// first struct left the table without a header.
+func TestAutoHeaderAppendAfterNilRows(t *testing.T) {
+	appendRows := func(rows ...any) string {
+		t.Helper()
+		var buf bytes.Buffer
+		table := tablewriter.NewTable(&buf,
+			tablewriter.WithBehavior(tw.Behavior{Structs: tw.Struct{AutoHeader: tw.On}}))
+		for _, row := range rows {
+			if err := table.Append(row); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := table.Render(); err != nil {
+			t.Fatal(err)
+		}
+		return buf.String()
+	}
+	alice := autoHeaderPerson{Name: "Alice", Age: 30}
+
+	visualCheck(t, "nil row first", appendRows(nil, alice), `
+┌───────┬─────┐
+│ NAME  │ AGE │
+├───────┼─────┤
+│       │     │
+│ Alice │ 30  │
+└───────┴─────┘
+`)
+
+	visualCheck(t, "several nil rows first", appendRows(nil, (*autoHeaderPerson)(nil), &alice), `
+┌───────┬─────┐
+│ NAME  │ AGE │
+├───────┼─────┤
+│       │     │
+│       │     │
+│ Alice │ 30  │
+└───────┴─────┘
+`)
+
+	// A first row that is not a struct still gets no header.
+	visualCheck(t, "string row after nil", appendRows(nil, []string{"a", "b"}, alice), `
+┌───────┬────┐
+│       │    │
+│ a     │ b  │
+│ Alice │ 30 │
+└───────┴────┘
+`)
+}
+
 // When every row is nil the headers come from the type the slice holds.
 func TestAutoHeaderWithOnlyNilRows(t *testing.T) {
 	got := autoHeaderTable(t, []*autoHeaderPerson{nil})
@@ -791,6 +840,56 @@ func TestStructTagWithoutNameUsesFieldName(t *testing.T) {
 	if !visualCheck(t, "StructTagWithoutName", buf.String(), expected) {
 		t.Log(table.Debug())
 	}
+}
+
+// The tw tags set the column options on the first row only. A nil pointer there
+// has no fields to read them from, so every row after it lost its options.
+func TestStructTagsWithNilFirstRow(t *testing.T) {
+	type product struct {
+		Name  string `tw:"name=Product"`
+		Price int    `tw:"name=Price,align=right"`
+	}
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf)
+	render := func(rows any) string {
+		t.Helper()
+		buf.Reset()
+		table.Header("Product", "Price")
+		if err := table.Bulk(rows); err != nil {
+			t.Fatal(err)
+		}
+		if err := table.Render(); err != nil {
+			t.Fatal(err)
+		}
+		return buf.String()
+	}
+
+	got := render([]*product{nil, {"tea", 1}, {"coffee", 12345}})
+	visualCheck(t, "nil first pointer", got, `
+┌─────────┬───────┐
+│ PRODUCT │ PRICE │
+├─────────┼───────┤
+│         │       │
+│ tea     │     1 │
+│ coffee  │ 12345 │
+└─────────┴───────┘
+`)
+
+	// Nil rows from before a Reset do not count for the next table.
+	// PRICE stays right-aligned: Reset keeps the column configuration.
+	type stock struct {
+		Name  string `tw:"align=right"`
+		Count int
+	}
+	table.Reset()
+	got = render([]stock{{"tea", 1}})
+	visualCheck(t, "after Reset", got, `
+┌─────────┬───────┐
+│ PRODUCT │ PRICE │
+├─────────┼───────┤
+│     tea │     1 │
+└─────────┴───────┘
+`)
 }
 
 func TestStructUnexportedEmbedded(t *testing.T) {

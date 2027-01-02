@@ -1,7 +1,9 @@
 package tablewriter
 
 import (
+	"bytes"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"io"
 	"reflect"
@@ -266,6 +268,23 @@ func (t *Table) convertToString(value any) string {
 			return fmt.Sprintf("[reader error: %v]", err) // Keep fmt.Sprintf for rare error case
 		}
 		if buf.Len() == maxReadSize {
+			// A further Read may block on a stream or consume another byte.
+			// Only concrete, finite in-memory readers can tell us whether
+			// the preview exhausted their contents without reading again.
+			switch r := v.(type) {
+			case *strings.Reader:
+				if r.Len() == 0 {
+					return buf.String()
+				}
+			case *bytes.Reader:
+				if r.Len() == 0 {
+					return buf.String()
+				}
+			case *bytes.Buffer:
+				if r.Len() == 0 {
+					return buf.String()
+				}
+			}
 			// The cut may fall inside a multi-byte character; drop the
 			// partial bytes so the cell stays valid UTF-8.
 			return trimIncompleteRune(buf.String()) + tw.CharEllipsis
@@ -313,6 +332,12 @@ func (t *Table) convertToString(value any) string {
 		return ""
 	case []byte:
 		return string(v)
+	// Since Go 1.27 json.RawMessage has a String method that reports a nil
+	// value as "null", so match it before fmt.Stringer to keep the cell empty.
+	case json.RawMessage:
+		return string(v)
+	case *json.RawMessage:
+		return string(*v)
 	case error:
 		return v.Error()
 	case fmt.Stringer:
@@ -348,6 +373,11 @@ func (t *Table) convertToString(value any) string {
 	default:
 		if rv.Kind() == reflect.Ptr {
 			return t.convertToString(rv.Elem().Interface())
+		}
+		// The []byte case does not match named types such as json.RawMessage
+		// and sql.RawBytes, but they hold text just the same.
+		if rv.Kind() == reflect.Slice && rv.Type().Elem() == reflect.TypeFor[byte]() {
+			return string(rv.Bytes())
 		}
 		t.logger.Debugf("convertToString: Falling back to fmt.Sprintf for type %T", value)
 		return fmt.Sprintf("%v", value) // Fallback for rare types

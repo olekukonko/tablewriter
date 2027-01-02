@@ -75,9 +75,10 @@ func TestHTMLDropsANSISequences(t *testing.T) {
 
 func TestHTMLLiteralBreakPlaceholder(t *testing.T) {
 	const marker = "[[--HTML_RENDERER_BR_PLACEHOLDER--]]"
-	h := &HTML{config: HTMLConfig{EscapeContent: true}}
-	_, _, got := h.renderRowCell(marker+"\nA&B", tw.CellContext{}, false, 0)
-	if got != marker+"<br>A&amp;B" {
+	var buf strings.Builder
+	h := &HTML{config: HTMLConfig{EscapeContent: true}, w: &buf}
+	h.renderRowCell([]string{marker + "\nA&B"}, nil, tw.Row, 0)
+	if got := buf.String(); !strings.Contains(got, ">"+marker+"<br>A&amp;B</td>") {
 		t.Fatalf("unexpected content: %q", got)
 	}
 }

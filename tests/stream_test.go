@@ -1210,6 +1210,93 @@ func TestStreamOnlyHeader(t *testing.T) {
 	}
 }
 
+// A nil row has no cells, but as the first row of a stream it set the table to
+// one column and every later row lost the rest of its cells.
+func TestStreamNilFirstRow(t *testing.T) {
+	type product struct {
+		Name  string
+		Price int
+	}
+	tea := &product{"tea", 1}
+	header := func(table *tablewriter.Table) error { table.Header("Name", "Price"); return nil }
+	footer := func(table *tablewriter.Table) error { table.Footer("Total", "1"); return nil }
+	row := func(row any) func(*tablewriter.Table) error {
+		return func(table *tablewriter.Table) error { return table.Append(row) }
+	}
+
+	tests := []struct {
+		name  string
+		steps []func(*tablewriter.Table) error
+		want  string
+	}{
+		{"nil pointer then row", []func(*tablewriter.Table) error{row((*product)(nil)), row(tea)}, `
+┌────────┬────────┐
+│        │        │
+│ tea    │ 1      │
+└────────┴────────┘
+`},
+		{"several nil rows then row", []func(*tablewriter.Table) error{row(nil), row((*product)(nil)), row(tea), row(nil)}, `
+┌────────┬────────┐
+│        │        │
+│        │        │
+│ tea    │ 1      │
+│        │        │
+└────────┴────────┘
+`},
+		{"nil then empty row", []func(*tablewriter.Table) error{row(nil), row([]string{}), row(tea)}, `
+┌────────┬────────┐
+│        │        │
+│ tea    │ 1      │
+└────────┴────────┘
+`},
+		{"nil then header", []func(*tablewriter.Table) error{row(nil), header, row(tea)}, `
+┌────────┬─────────┐
+│        │         │
+│  NAME  │  PRICE  │
+├────────┼─────────┤
+│ tea    │ 1       │
+└────────┴─────────┘
+`},
+		{"nil then footer", []func(*tablewriter.Table) error{row(nil), footer}, `
+┌─────────┬────────┐
+│         │        │
+├─────────┼────────┤
+│   Total │      1 │
+└─────────┴────────┘
+`},
+		{"only nil", []func(*tablewriter.Table) error{row(nil)}, `
+┌────────┐
+│        │
+└────────┘
+`},
+	}
+	for _, tt := range tests {
+		for _, strict := range []bool{false, true} {
+			// A nil row after the column count is set is an error in strict mode.
+			if strict && tt.name == "several nil rows then row" {
+				continue
+			}
+			t.Run(fmt.Sprintf("%s/strict=%t", tt.name, strict), func(t *testing.T) {
+				var buf bytes.Buffer
+				table := tablewriter.NewTable(&buf,
+					tablewriter.WithStreaming(tw.StreamConfig{Enable: true, StrictColumns: strict}))
+				if err := table.Start(); err != nil {
+					t.Fatalf("Start: %v", err)
+				}
+				for _, step := range tt.steps {
+					if err := step(table); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := table.Close(); err != nil {
+					t.Fatalf("Close: %v", err)
+				}
+				visualCheck(t, tt.name, buf.String(), tt.want)
+			})
+		}
+	}
+}
+
 // TestStreamOnlyHeaderNoHeaderLine tests streaming table with only a header and no header line.
 func TestStreamOnlyHeaderNoHeaderLine(t *testing.T) {
 	var buf bytes.Buffer

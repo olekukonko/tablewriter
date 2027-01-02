@@ -26,6 +26,9 @@ var mu sync.Mutex
 // ansi is a compiled regular expression for stripping ANSI escape codes from strings.
 var ansi = Filter()
 
+// Only SGR changes text styling. Other CSI commands can move the cursor or erase text.
+var sgr = regexp.MustCompile("\x1b\\[[0-9;:]*m")
+
 // Options allows for configuring width calculation on a per-call basis.
 type Options struct {
 	EastAsianWidth bool
@@ -180,6 +183,9 @@ func Truncate(s string, maxWidth int, suffix ...string) string {
 	s = stripDanglingOpeners(s)
 
 	suffixStr := stripDanglingOpeners(strings.Join(suffix, ""))
+	if sgr.MatchString(suffixStr) && !strings.HasSuffix(suffixStr, "\x1b[0m") && !strings.HasSuffix(suffixStr, "\x1b[m") {
+		suffixStr += "\x1b[0m"
+	}
 	sDisplayWidth := Width(s)              // Uses global cached Width
 	suffixDisplayWidth := Width(suffixStr) // Uses global cached Width
 
