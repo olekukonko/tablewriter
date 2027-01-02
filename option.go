@@ -137,6 +137,7 @@ func WithFooter(footers []string) Option {
 func WithFooterAlignmentConfig(alignment tw.CellAlignment) Option {
 	return func(target *Table) {
 		target.config.Footer.Alignment = alignment
+		target.config.Footer.Alignment.PerColumn = clonePerColumn(alignment.PerColumn)
 		if target.logger != nil {
 			target.logger.Debugf("Option: WithFooterAlignmentConfig applied to Table: %+v", alignment)
 		}
@@ -183,7 +184,7 @@ func WithFooterCallbacks(callbacks tw.CellCallbacks) Option {
 // Logs the change if debugging is enabled.
 func WithFooterConfig(config tw.CellConfig) Option {
 	return func(target *Table) {
-		target.config.Footer = config
+		target.config.Footer = cloneCellConfig(config)
 		if target.logger != nil {
 			target.logger.Debug("Option: WithFooterConfig applied to Table.")
 		}
@@ -230,7 +231,7 @@ func WithFooterMaxWidth(maxWidth int) Option {
 // Logs the change if debugging is enabled.
 func WithFooterPaddingPerColumn(padding []tw.Padding) Option {
 	return func(target *Table) {
-		target.config.Footer.Padding.PerColumn = padding
+		target.config.Footer.Padding.PerColumn = clonePerColumn(padding)
 		if target.logger != nil {
 			target.logger.Debugf("Option: WithFooterPaddingPerColumn applied to Table: %+v", padding)
 		}
@@ -263,6 +264,7 @@ func WithHeaderAlignment(align tw.Align) Option {
 func WithHeaderAlignmentConfig(alignment tw.CellAlignment) Option {
 	return func(target *Table) {
 		target.config.Header.Alignment = alignment
+		target.config.Header.Alignment.PerColumn = clonePerColumn(alignment.PerColumn)
 		if target.logger != nil {
 			target.logger.Debugf("Option: WithHeaderAlignmentConfig applied to Table: %+v", alignment)
 		}
@@ -309,7 +311,7 @@ func WithHeaderCallbacks(callbacks tw.CellCallbacks) Option {
 // Logs the change if debugging is enabled.
 func WithHeaderConfig(config tw.CellConfig) Option {
 	return func(target *Table) {
-		target.config.Header = config
+		target.config.Header = cloneCellConfig(config)
 		if target.logger != nil {
 			target.logger.Debug("Option: WithHeaderConfig applied to Table.")
 		}
@@ -356,7 +358,7 @@ func WithHeaderMaxWidth(maxWidth int) Option {
 // Logs the change if debugging is enabled.
 func WithHeaderPaddingPerColumn(padding []tw.Padding) Option {
 	return func(target *Table) {
-		target.config.Header.Padding.PerColumn = padding
+		target.config.Header.Padding.PerColumn = clonePerColumn(padding)
 		if target.logger != nil {
 			target.logger.Debugf("Option: WithHeaderPaddingPerColumn applied to Table: %+v", padding)
 		}
@@ -475,6 +477,7 @@ func WithRowAlignment(align tw.Align) Option {
 func WithRowAlignmentConfig(alignment tw.CellAlignment) Option {
 	return func(target *Table) {
 		target.config.Row.Alignment = alignment
+		target.config.Row.Alignment.PerColumn = clonePerColumn(alignment.PerColumn)
 		if target.logger != nil {
 			target.logger.Debugf("Option: WithRowAlignmentConfig applied to Table: %+v", alignment)
 		}
@@ -521,7 +524,7 @@ func WithRowCallbacks(callbacks tw.CellCallbacks) Option {
 // Logs the change if debugging is enabled.
 func WithRowConfig(config tw.CellConfig) Option {
 	return func(target *Table) {
-		target.config.Row = config
+		target.config.Row = cloneCellConfig(config)
 		if target.logger != nil {
 			target.logger.Debug("Option: WithRowConfig applied to Table.")
 		}
@@ -557,7 +560,7 @@ func WithRowMaxWidth(maxWidth int) Option {
 // Logs the change if debugging is enabled.
 func WithRowPaddingPerColumn(padding []tw.Padding) Option {
 	return func(target *Table) {
-		target.config.Row.Padding.PerColumn = padding
+		target.config.Row.Padding.PerColumn = clonePerColumn(padding)
 		if target.logger != nil {
 			target.logger.Debugf("Option: WithRowPaddingPerColumn applied to Table: %+v", padding)
 		}
