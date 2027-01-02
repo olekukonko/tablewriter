@@ -418,7 +418,7 @@ func (t *Table) render() error {
 	isTopOrBottomCaption := hasCaption &&
 		(t.caption.Spot >= tw.SpotTopLeft && t.caption.Spot <= tw.SpotBottomRight)
 
-	// HTML has an element for the caption, inside the table. Let such a renderer
+	// HTML and SVG keep the caption inside their root element. Let such a renderer
 	// write it instead of printing plain text above or below the output.
 	captionRenderer, rendersCaption := t.renderer.(interface{ WriteCaption(tw.Caption) error })
 	rendersCaption = rendersCaption && isTopOrBottomCaption

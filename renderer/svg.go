@@ -56,6 +56,7 @@ type SVG struct {
 	allVisualLineCtx  [][]tw.Formatting // [section][line]Formatting
 
 	autoHidden          []bool
+	caption             tw.Caption
 	maxCols             int
 	calculatedColWidths []float64
 	svgElements         strings.Builder
@@ -171,7 +172,8 @@ func (s *SVG) Close() error {
 	s.debug("Finalizing SVG output")
 	s.calculateAllColumnWidths()
 	s.renderBufferedData()
-	if (s.numVisualRowsDrawn == 0 && s.maxCols == 0) || (s.maxCols > 0 && s.visibleColumnCount() == 0) {
+	empty := (s.numVisualRowsDrawn == 0 && s.maxCols == 0) || (s.maxCols > 0 && s.visibleColumnCount() == 0)
+	if empty && s.caption.Text == "" {
 		fmt.Fprintf(s.w, `<svg xmlns="http://www.w3.org/2000/svg" width="%.2f" height="%.2f"></svg>`, s.config.StrokeWidth*2, s.config.StrokeWidth*2)
 		return nil
 	}
@@ -203,15 +205,39 @@ func (s *SVG) Close() error {
 			totalHeight = s.config.StrokeWidth * 2
 		}
 	}
+	if empty { // only the caption is left to draw
+		totalWidth, totalHeight = 0, 0
+	}
+
+	// The caption goes inside the <svg> element, above or below the table,
+	// which is as wide as the wider of the two.
+	svgWidth, svgHeight := totalWidth, totalHeight
+	var captionLines []string
+	captionLineHeight := s.config.FontSize * s.config.LineHeightFactor
+	captionHeight := 0.0
+	captionTop := s.caption.Spot >= tw.SpotTopLeft && s.caption.Spot <= tw.SpotTopRight
+	if s.caption.Text != "" {
+		text := svgValidText(svgANSI.ReplaceAllLiteralString(s.caption.Text, tw.Empty))
+		captionLines = strings.Split(text, tw.NewLine)
+		captionHeight = float64(len(captionLines))*captionLineHeight + 2*s.config.Padding
+		for _, line := range captionLines {
+			svgWidth = max(svgWidth, s.estimateTextWidth(line)+2*s.config.Padding)
+		}
+		svgHeight += captionHeight
+	}
+
 	fmt.Fprintf(s.w, `<svg xmlns="http://www.w3.org/2000/svg" width="%.2f" height="%.2f" font-family="%s" font-size="%.2f">`,
-		totalWidth, totalHeight, html.EscapeString(s.config.FontFamily), s.config.FontSize)
+		svgWidth, svgHeight, html.EscapeString(s.config.FontFamily), s.config.FontSize)
 	fmt.Fprintln(s.w)
 	fmt.Fprintln(s.w, "<style>text { stroke: none; }</style>")
+	if captionTop && captionHeight > 0 {
+		fmt.Fprintf(s.w, `  <g transform="translate(0,%.2f)">%s`, captionHeight, "\n")
+	}
 	if _, err := io.WriteString(s.w, s.svgElements.String()); err != nil {
 		fmt.Fprintln(s.w, `</svg>`)
 		return fmt.Errorf("failed to write SVG elements: %w", err)
 	}
-	if s.maxCols > 0 || s.numVisualRowsDrawn > 0 {
+	if !empty && (s.maxCols > 0 || s.numVisualRowsDrawn > 0) {
 		fmt.Fprintf(s.w, `  <g class="table-borders" stroke="%s" stroke-width="%.2f" stroke-linecap="square">`,
 			html.EscapeString(s.config.StrokeColor), s.config.StrokeWidth)
 		fmt.Fprintln(s.w)
@@ -286,7 +312,35 @@ func (s *SVG) Close() error {
 		}
 		fmt.Fprintln(s.w, "  </g>")
 	}
+	if captionTop && captionHeight > 0 {
+		fmt.Fprintln(s.w, "  </g>")
+	}
+	if len(captionLines) > 0 {
+		x, anchor := svgWidth/2, "middle"
+		switch s.caption.Align {
+		case tw.AlignLeft:
+			x, anchor = s.config.Padding, "start"
+		case tw.AlignRight:
+			x, anchor = svgWidth-s.config.Padding, "end"
+		}
+		y := s.config.Padding + captionLineHeight/2
+		if !captionTop {
+			y += totalHeight
+		}
+		for _, line := range captionLines {
+			fmt.Fprintf(s.w, `  <text x="%.2f" y="%.2f" fill="%s" text-anchor="%s" dominant-baseline="middle">%s</text>%s`,
+				x, y, html.EscapeString(s.config.RowColor), anchor, html.EscapeString(line), "\n")
+			y += captionLineHeight
+		}
+	}
 	fmt.Fprintln(s.w, `</svg>`)
+	return nil
+}
+
+// WriteCaption keeps the caption for Close to draw inside the <svg> element,
+// as text printed around it leaves a file that is not well formed XML.
+func (s *SVG) WriteCaption(caption tw.Caption) error {
+	s.caption = caption
 	return nil
 }
 
@@ -355,6 +409,7 @@ func (s *SVG) Reset() {
 		s.allVisualLineCtx[i] = s.allVisualLineCtx[i][:0]
 	}
 	s.autoHidden = nil
+	s.caption = tw.Caption{}
 	s.maxCols = 0
 	s.calculatedColWidths = nil
 	s.svgElements.Reset()
