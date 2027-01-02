@@ -377,14 +377,70 @@ text.
 }
 
 func TestMarkdownCaptionIsNotTableRow(t *testing.T) {
-	for _, stream := range []bool{false, true} {
-		for _, spot := range []tw.Spot{tw.SpotTopCenter, tw.SpotBottomCenter} {
+	tests := []struct {
+		name     string
+		stream   bool
+		spot     tw.Spot
+		expected string
+	}{
+		{
+			name:   "batch top",
+			stream: false,
+			spot:   tw.SpotTopCenter,
+			expected: `
+cap
+
+| NAME |    DESCRIPTION     |
+|:-----|:-------------------|
+| a    | a long enough cell |
+`,
+		},
+		{
+			name:   "batch bottom",
+			stream: false,
+			spot:   tw.SpotBottomCenter,
+			expected: `
+| NAME |    DESCRIPTION     |
+|:-----|:-------------------|
+| a    | a long enough cell |
+
+cap
+`,
+		},
+		{
+			name:   "streaming top",
+			stream: true,
+			spot:   tw.SpotTopCenter,
+			expected: `
+cap
+
+|  NAME  |  DESCRIPTION  |
+|:-------|:--------------|
+| a      | a long enough cell |
+`,
+		},
+		{
+			name:   "streaming bottom",
+			stream: true,
+			spot:   tw.SpotBottomCenter,
+			expected: `
+|  NAME  |  DESCRIPTION  |
+|:-------|:--------------|
+| a      | a long enough cell |
+
+cap
+`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
 			var buf bytes.Buffer
 			table := tablewriter.NewTable(&buf,
 				tablewriter.WithRenderer(renderer.NewMarkdown()),
-				tablewriter.WithStreaming(tw.StreamConfig{Enable: stream}))
-			table.Caption(tw.Caption{Text: "cap", Spot: spot})
-			if stream {
+				tablewriter.WithStreaming(tw.StreamConfig{Enable: tt.stream}))
+			table.Caption(tw.Caption{Text: "cap", Spot: tt.spot})
+			if tt.stream {
 				if err := table.Start(); err != nil {
 					t.Fatal(err)
 				}
@@ -392,7 +448,7 @@ func TestMarkdownCaptionIsNotTableRow(t *testing.T) {
 			table.Header("Name", "Description")
 			table.Append("a", "a long enough cell")
 			var err error
-			if stream {
+			if tt.stream {
 				err = table.Close()
 			} else {
 				err = table.Render()
@@ -400,21 +456,7 @@ func TestMarkdownCaptionIsNotTableRow(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			body := strings.Trim(buf.String(), "\n")
-			if spot == tw.SpotTopCenter {
-				body = strings.TrimPrefix(body, "cap\n\n")
-			} else {
-				body = strings.TrimSuffix(body, "\n\ncap")
-			}
-			lines := strings.Split(body, "\n")
-			if len(lines) != 3 {
-				t.Errorf("stream=%v spot=%v: caption is not separated from the table:\n%s", stream, spot, buf.String())
-			}
-			for _, line := range lines {
-				if !strings.HasPrefix(line, "|") {
-					t.Errorf("stream=%v spot=%v: line %q is not a table row", stream, spot, line)
-				}
-			}
-		}
+			visualCheckCaption(t, t.Name(), buf.String(), tt.expected)
+		})
 	}
 }
