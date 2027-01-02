@@ -1025,3 +1025,50 @@ func TestWithAlignmentKeepsSectionsIndependent(t *testing.T) {
 		})
 	}
 }
+
+// omitzero and omitempty on a legacy tag blank the cell as encoding/json
+// would omit the field: omitzero uses the type's IsZero method, and
+// omitempty also covers empty but non-nil slices and maps.
+func TestStructTagOmitZeroAndEmpty(t *testing.T) {
+	type Row struct {
+		Name    string            `json:"name"`
+		Created time.Time         `json:"created,omitzero"`
+		Updated *time.Time        `json:"updated,omitzero"`
+		Tags    []string          `json:"tags,omitempty"`
+		Meta    map[string]string `json:"meta,omitempty"`
+		Count   int               `json:"count,omitzero"`
+	}
+
+	when := time.Date(2025, 1, 2, 3, 4, 5, 0, time.UTC)
+	zeroLocal := time.Time{}.In(time.FixedZone("X", 3600))
+
+	var buf bytes.Buffer
+	table := tablewriter.NewTable(&buf)
+	table.Configure(func(cfg *tablewriter.Config) {
+		cfg.Behavior.Structs.AutoHeader = tw.On
+	})
+	rows := []Row{
+		{"full", when, &when, []string{"a"}, map[string]string{"k": "v"}, 1},
+		{"empty", zeroLocal, &time.Time{}, []string{}, map[string]string{}, 0},
+		{"nil", time.Time{}, nil, nil, nil, 0},
+	}
+	if err := table.Bulk(rows); err != nil {
+		t.Fatalf("Bulk failed: %v", err)
+	}
+	if err := table.Render(); err != nil {
+		t.Fatal(err)
+	}
+
+	expected := `
+	┌───────┬───────────────────────────────┬───────────────────────────────┬──────┬──────────┬───────┐
+	│ NAME  │            CREATED            │            UPDATED            │ TAGS │   META   │ COUNT │
+	├───────┼───────────────────────────────┼───────────────────────────────┼──────┼──────────┼───────┤
+	│ full  │ 2025-01-02 03:04:05 +0000 UTC │ 2025-01-02 03:04:05 +0000 UTC │ [a]  │ map[k:v] │ 1     │
+	│ empty │                               │                               │      │          │       │
+	│ nil   │                               │                               │      │          │       │
+	└───────┴───────────────────────────────┴───────────────────────────────┴──────┴──────────┴───────┘
+`
+	if !visualCheck(t, "StructTagOmitZeroAndEmpty", buf.String(), expected) {
+		t.Log(table.Debug())
+	}
+}

@@ -2,6 +2,7 @@ package tablewriter
 
 import (
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -30,6 +31,12 @@ const (
 	twKeyTrimTab     = "trim_tab"
 	twKeyWrap        = "wrap"
 	twTagSkip        = "-" // valid as the entire tag, or as a bare key/part
+)
+
+// Options read from legacy tags (json, db, ...) that blank a field's cell.
+const (
+	legacyOptOmitEmpty = "omitempty"
+	legacyOptOmitZero  = "omitzero"
 )
 
 // extractFieldsAndValuesFromStruct is the single source of truth for struct
@@ -258,13 +265,58 @@ func (t *Table) extractStructFields(v reflect.Value, colOffset int, nilTypes map
 
 		// Extract value
 		value := ""
-		if !strings.Contains(legacyTagName, ",omitempty") || !fieldValue.IsZero() {
+		if !omitField(legacyTagName, fieldValue) {
 			value = t.convertToString(fieldValue.Interface())
 		}
 		values = append(values, value)
 	}
 
 	return headers, values
+}
+
+// omitField reports whether a field's cell should be left blank because its
+// legacy tag (json, db, ...) carries the omitempty or omitzero option.
+//
+// omitempty blanks zero values and, as encoding/json does, empty slices and
+// maps. omitzero blanks zero values, using the type's IsZero method when it
+// has one, so a time.Time with a location but no instant counts as zero too.
+func omitField(tag string, v reflect.Value) bool {
+	opts := strings.Split(tag, ",")[1:]
+	if slices.Contains(opts, legacyOptOmitEmpty) {
+		if v.IsZero() {
+			return true
+		}
+		switch v.Kind() {
+		case reflect.Slice, reflect.Map:
+			if v.Len() == 0 {
+				return true
+			}
+		}
+	}
+	if slices.Contains(opts, legacyOptOmitZero) {
+		return isZeroValue(v)
+	}
+	return false
+}
+
+// isZeroValue reports whether v is zero, preferring an IsZero() bool method,
+// on the value or its address, over reflect's field-by-field comparison.
+func isZeroValue(v reflect.Value) bool {
+	switch v.Kind() {
+	case reflect.Ptr, reflect.Interface:
+		if v.IsNil() {
+			return true
+		}
+	}
+	if z, ok := v.Interface().(interface{ IsZero() bool }); ok {
+		return z.IsZero()
+	}
+	if v.CanAddr() {
+		if z, ok := v.Addr().Interface().(interface{ IsZero() bool }); ok {
+			return z.IsZero()
+		}
+	}
+	return v.IsZero()
 }
 
 // Configuration Helper Methods
