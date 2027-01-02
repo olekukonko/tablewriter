@@ -104,6 +104,17 @@ func SplitLongWords(s string, limit int) string {
 	return b.String()
 }
 
+// SplitLongWordsWithSpaces is SplitLongWords for text that is wrapped with
+// WrapStringWithSpaces: the leading spaces are repeated on every line, so the
+// words only get what is left of limit. Leading spaces that take half of the
+// limit or more are shortened to leave room for the text.
+func SplitLongWordsWithSpaces(s string, limit int) string {
+	text := strings.TrimLeftFunc(s, isBreakSpace)
+	leading := s[:len(s)-len(text)]
+	wordLimit := max(limit-twwidth.Width(leading), limit/2+1)
+	return twwidth.Truncate(leading, limit-wordLimit) + SplitLongWords(text, wordLimit)
+}
+
 // trackSGR updates the active SGR sequence list for chunk. A reset clears it;
 // other SGR sequences are appended. Non-SGR sequences are ignored.
 func trackSGR(active []string, chunk string) []string {

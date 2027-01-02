@@ -1277,16 +1277,16 @@ func (t *Table) wrapCellLines(cellContent string, config tw.CellConfig, effectiv
 		if effectiveContentMaxWidth > 0 {
 			switch autoWrap {
 			case tw.WrapNormal:
-				wrap := twwarp.WrapStringWithSpaces
+				wrap, split := twwarp.WrapStringWithSpaces, twwarp.SplitLongWordsWithSpaces
 				if t.config.Behavior.TrimSpace.Enabled() && t.config.Behavior.TrimTab.Enabled() {
-					wrap = twwarp.WrapString
+					wrap, split = twwarp.WrapString, twwarp.SplitLongWords
 				}
 				wrapped, limit := wrap(line, effectiveContentMaxWidth)
 				if limit > effectiveContentMaxWidth && !joinsLines {
-					// A word is wider than the column, so the wrapper widened its
+					// A word does not fit in the column, so the wrapper widened its
 					// limit and the extra width would be cut off when rendering.
 					// Split the long words and wrap again.
-					wrapped, _ = wrap(twwarp.SplitLongWords(line, effectiveContentMaxWidth), effectiveContentMaxWidth)
+					wrapped, _ = wrap(split(line, effectiveContentMaxWidth), effectiveContentMaxWidth)
 				}
 				finalLinesForCell = append(finalLinesForCell, wrapped...)
 			case tw.WrapTruncate:
