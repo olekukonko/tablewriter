@@ -21,6 +21,9 @@ func TestHTMLClassEscaping(t *testing.T) {
 	h.Header([][]string{{"head"}}, tw.Formatting{})
 	h.Row([]string{"body"}, tw.Formatting{})
 	h.Footer([][]string{{"foot"}}, tw.Formatting{})
+	if err := h.Close(); err != nil {
+		t.Fatal(err)
+	}
 	if got := strings.Count(buf.String(), `class="a&#34;&amp;b"`); got != 7 {
 		t.Fatalf("escaped %d classes, want 7: %s", got, buf.String())
 	}

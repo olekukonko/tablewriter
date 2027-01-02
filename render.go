@@ -208,7 +208,7 @@ func (t *Table) prepareContexts() (*renderContext, *mergeContext, error) {
 	ctx.rowLines = processedRowLines
 
 	if len(t.rawHeaders) > 0 {
-		ctx.headerLines = t.prepareContent(t.rawHeaders, t.config.Header, nil)
+		ctx.headerLines, ctx.headerCounts = t.prepareContentLines(t.rawHeaders, t.config.Header, nil)
 	} else {
 		ctx.headerLines = nil
 	}
@@ -243,7 +243,8 @@ func (t *Table) prepareContexts() (*renderContext, *mergeContext, error) {
 
 	if globalLimitActive {
 		if len(t.rawHeaders) > 0 {
-			reWrappedHeader := t.prepareContent(t.rawHeaders, t.config.Header, ctx.widths[tw.Header])
+			reWrappedHeader, lineCounts := t.prepareContentLines(t.rawHeaders, t.config.Header, ctx.widths[tw.Header])
+			ctx.headerCounts = lineCounts
 			ctx.headerLines, mctx.headerMerges = t.prepareWithMerges(reWrappedHeader, t.config.Header, tw.Header)
 			t.headers = ctx.headerLines
 		} else {
@@ -949,6 +950,7 @@ func (t *Table) renderHeader(ctx *renderContext, mctx *mergeContext) error {
 	topPadChars := topPadding(t.config.Header.Padding, ctx.numCols)
 	bottomPadChars := bottomPadding(t.config.Header.Padding, ctx.numCols)
 	if topPadChars != nil {
+		hctx.lineIdx = -1
 		hctx.location = tw.LocationFirst
 		hctx.line = t.buildPaddingLine(topPadChars, ctx.widths[tw.Header], ctx.numCols, mctx.headerMerges)
 		t.renderPadding(ctx, mctx, hctx)
@@ -967,6 +969,7 @@ func (t *Table) renderHeader(ctx *renderContext, mctx *mergeContext) error {
 	}
 
 	if bottomPadChars != nil {
+		hctx.lineIdx = len(ctx.headerLines)
 		hctx.location = tw.LocationEnd
 		hctx.line = t.buildPaddingLine(bottomPadChars, ctx.widths[tw.Header], ctx.numCols, mctx.headerMerges)
 		t.renderPadding(ctx, mctx, hctx)
@@ -1043,6 +1046,7 @@ func (t *Table) renderLine(ctx *renderContext, mctx *mergeContext, hctx *helperC
 	switch hctx.position {
 	case tw.Header:
 		isPaddingLine = hctx.lineIdx == -1 || hctx.lineIdx == len(ctx.headerLines)
+		markFillerCells(resp.cells, ctx.headerCounts, hctx.lineIdx)
 	case tw.Footer:
 		isPaddingLine = hctx.lineIdx == -1 || hctx.lineIdx == len(ctx.footerLines)
 		markFillerCells(resp.cells, ctx.footerCounts, hctx.lineIdx)
